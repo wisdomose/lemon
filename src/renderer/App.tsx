@@ -22,6 +22,7 @@ import { CanvasMenu, deleteSelection, reorder, setLayout } from "./chrome/Canvas
 import { BrowserLiveBar, BrowserUrlField, CardKindMenu } from "./chrome/CanvasFields.js";
 import { pageKey } from "./canvas/live-pages.js";
 import { exportSelection, type ExportFormat } from "./export.js";
+import { exportSelectionPdf } from "./pdf.js";
 import { sharedCommand } from "./settings.js";
 import { CommentLayer, CommentsPanel } from "./chrome/Comments.js";
 import { ShortcutsDialog } from "./chrome/ShortcutsDialog.js";
@@ -105,6 +106,7 @@ export function App({ initial }: { initial: string }) {
       if (command === "settings") store.set({ settingsOpen: true });
       else if (command === "toggle-ui") setPanelOpen((o) => !o);
       else if (sharedCommand(command)) return;
+      else if (command === "export-pdf") void exportSelectionPdf();
       else if (command.startsWith("export-")) void exportSelection(command.slice(7) as ExportFormat);
       else if (typing) document.execCommand(command === "select-all" ? "selectAll" : command);
       else if (command === "undo") history.undo();

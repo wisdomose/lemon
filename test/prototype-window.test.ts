@@ -49,6 +49,7 @@ type W = {
     scene: typeof import("../src/renderer/scene.js");
     store: typeof import("../src/renderer/store.js");
     canvas: typeof import("../src/renderer/canvas/canvas.js");
+    present: typeof import("../src/renderer/present.js");
   };
 };
 
@@ -154,7 +155,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await page.goto(url);
     // As text: the test runner would rewrite an import() written as code.
     await page.evaluate(`(async () => {
-      window.lemon = { scene: await import("/scene.ts"), store: await import("/store.ts"), canvas: await import("/canvas/canvas.ts") };
+      window.lemon = { scene: await import("/scene.ts"), store: await import("/store.ts"), canvas: await import("/canvas/canvas.ts"), present: await import("/present.ts") };
     })()`);
     // The drawing engine starts after the page: wait for it, then for the document.
     await page.waitForFunction(() => {
@@ -445,6 +446,39 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
       return find(currentScene()!.tree as N)?.props.interactions;
     }, await id("Logo"));
     expect(links).toEqual([{ trigger: "click", action: "navigate", destination: await id("Home"), transition: "instant" }]);
+  });
+
+  it("exports every slide as a page of a PDF from the Slides panel", async () => {
+    // The browser's bridge saves nothing: keep what it is asked to save.
+    await page.evaluate(() => {
+      const w = window as unknown as W & { saved?: { name: string; ext: string; data: string } };
+      w.lemon.scene.bridge.saveExport = async (bytes, name, ext) => {
+        let data = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) data += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        w.saved = { name, ext, data: btoa(data) };
+        return true;
+      };
+    });
+    const expected = await page.evaluate(() => {
+      const { scene, present } = (window as unknown as W).lemon;
+      const s = scene.currentScene()!;
+      return present.slides(s.tree).map((f) => s.boxes.get(f.id)!).map((b) => `/MediaBox [0 0 ${b.w} ${b.h}]`);
+    });
+    await page.getByRole("button", { name: "Slides" }).click();
+    await page.locator("[data-export-pdf]").click();
+    await page.getByRole("menuitem", { name: "All slides" }).click();
+    const read = () => page.evaluate(() => (window as unknown as { saved?: { name: string; ext: string; data: string } }).saved);
+    await expect.poll(read, { timeout: 15000 }).toBeTruthy();
+    const saved = (await read())!;
+    expect(saved.ext).toBe("pdf");
+    const pdf = Buffer.from(saved.data, "base64");
+    writeFileSync(join(dirname(DOC), "prototype-window.pdf"), pdf);
+    const text = pdf.toString("latin1");
+    expect(text.startsWith("%PDF-")).toBe(true);
+    // One page per slide, in order, each the slide's size, each a JPEG twice as sharp.
+    expect([...text.matchAll(/\/MediaBox \[[^\]]*\]/g)].map((m) => m[0])).toEqual(expected);
+    expect(text.match(/\/Filter \/DCTDecode/g)).toHaveLength(expected.length);
+    expect(text.split("stream\n\xff\xd8").length - 1).toBe(expected.length);
   });
 
   it("edits links and scrolling in the Properties panel", async () => {

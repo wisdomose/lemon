@@ -9,6 +9,23 @@ import { store } from "./store.js";
 import { unionBox } from "./canvas/pick.js";
 import { toast } from "sonner";
 
+/**
+ * The pictures nodes `ids` show, fetched whole (the canvas holds them only as big as they show), for
+ * drawing them at full size.
+ */
+export async function wholePictures(tree: TreeNode, ids: readonly string[]) {
+  const urls: string[] = [];
+  const walk = (n: TreeNode) => {
+    for (const f of [...imageFills(n.props.fill), ...imageFills(n.props.stroke)]) if (isLocalUrl(f.url)) urls.push(f.url);
+    n.children.forEach(walk);
+  };
+  for (const id of ids) {
+    const node = findNode(tree, id);
+    if (node) walk(node);
+  }
+  return pictureBytes.all(urls);
+}
+
 export type ExportFormat = "png" | "jpeg" | "webp";
 
 /**
@@ -21,17 +38,7 @@ export async function renderSelection(format: ExportFormat, what = "export", sca
   const box = s && unionBox(s.boxes, ids);
   if (!s || !box) return (toast(`Select something to ${what} first.`), null);
   const { ck } = engine;
-  // The pictures it shows are fetched whole first (the canvas holds them only as big as they show).
-  const urls: string[] = [];
-  const walk = (n: TreeNode) => {
-    for (const f of [...imageFills(n.props.fill), ...imageFills(n.props.stroke)]) if (isLocalUrl(f.url)) urls.push(f.url);
-    n.children.forEach(walk);
-  };
-  for (const id of ids) {
-    const node = findNode(s.tree, id);
-    if (node) walk(node);
-  }
-  const assets = await pictureBytes.all(urls);
+  const assets = await wholePictures(s.tree, ids);
   const width = Math.max(1, Math.round(box.w * scale));
   const height = Math.max(1, Math.round(box.h * scale));
   const surface = ck.MakeSurface(width, height);

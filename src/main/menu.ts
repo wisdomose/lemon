@@ -21,7 +21,8 @@ export type WindowCommand =
   | "chat-large"
   | "export-png"
   | "export-jpeg"
-  | "export-webp";
+  | "export-webp"
+  | "export-pdf";
 
 /** File commands a tab can ask for (the command palette), as the menu runs them; and the clipboard ones, which the tab then gets as copy, cut and paste events. */
 export type AppCommand = "home" | "new-file" | "open" | "save" | "save-as" | "close-tab" | "copy" | "cut" | "paste";
@@ -77,7 +78,7 @@ export function buildMenu(a: MenuActions, state: MenuState): void {
         {
           label: "Export Selection to…",
           submenu: [
-            { label: "PDF", ...notYet },
+            { label: "PDF", click: () => a.toWindow("export-pdf") },
             { label: "PNG", click: () => a.toWindow("export-png") },
             { label: "JPEG", click: () => a.toWindow("export-jpeg") },
             { label: "WebP", click: () => a.toWindow("export-webp") },

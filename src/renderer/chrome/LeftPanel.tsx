@@ -34,7 +34,9 @@ import { store, useEditor, type Tab } from "../store.js";
 import { schedule } from "../canvas/canvas.js";
 import { ICON, Island, cx } from "../ui/kit.js";
 import { COMPONENT_DRAG, COPY_COLOUR, mainComponents, makeComponents, reveal } from "../components.js";
-import { ContextRoot, ContextTrigger } from "../ui/menu.js";
+import { ContextRoot, ContextTrigger, MenuContent, MenuItem } from "../ui/menu.js";
+import { DropdownMenu } from "radix-ui";
+import { exportSlidesPdf } from "../pdf.js";
 import { CanvasMenu } from "./CanvasMenu.js";
 import { slides, startPresenting } from "../present.js";
 
@@ -454,7 +456,17 @@ function SlidesPanel() {
         <button type="button" disabled={!thumbs.length} onClick={() => startPresenting(picked)} className="flex items-center gap-2 disabled:opacity-50">
           <Play size={14} strokeWidth={1.5} /> Present
         </button>
-        <button type="button" className="flex items-center gap-2">Export PDF <ChevronDown size={14} strokeWidth={1.5} /></button>
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button type="button" disabled={!thumbs.length} data-export-pdf className="flex items-center gap-2 disabled:opacity-50">
+              Export PDF <ChevronDown size={14} strokeWidth={1.5} />
+            </button>
+          </DropdownMenu.Trigger>
+          <MenuContent side="top" align="end">
+            <MenuItem label="All slides" onSelect={() => void exportSlidesPdf()} />
+            <MenuItem label="Selected slides" disabled={!picked} onSelect={() => void exportSlidesPdf(selection)} />
+          </MenuContent>
+        </DropdownMenu.Root>
       </div>
     </div>
   );
