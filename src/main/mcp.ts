@@ -65,6 +65,8 @@ export interface McpHost {
   editors(): Editor[];
   /** Opens `path` in a tab (or shows its tab). */
   open(path: string): Editor | undefined;
+  /** Brings the file's tab to the front (to show the person what an agent points at). */
+  reveal?(editor: Editor): void;
   log(msg: string): void;
 }
 
@@ -287,6 +289,8 @@ export function serveAgent(host: McpHost, link: AgentLink, agentId: string): () 
     const missing = nodeIds.filter((id) => !known.has(id));
     if (!found.length) return { content: [{ type: "text" as const, text: `None of these ids are in the file: ${missing.join(", ")}.` }], isError: true };
     if (!editor.highlight) return { content: [{ type: "text" as const, text: "Nothing is showing this file, so there is no one to show it to." }], isError: true };
+    // The person sees it where they are looking: its tab comes to the front first.
+    host.reveal?.(editor);
     editor.highlight(found, note?.trim() || undefined, agent);
     return { content: [{ type: "text" as const, text: `Showing ${found.length} element${found.length === 1 ? "" : "s"} to the person.${missing.length ? ` Not found: ${missing.join(", ")}.` : ""}` }] };
   });

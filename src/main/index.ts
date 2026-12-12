@@ -488,6 +488,10 @@ async function main() {
     shown: focused,
     editors: () => [...editors.values()],
     open: (path) => openEditor(path),
+    reveal: (e) => {
+      const tab = [...editors.values()].find((x) => x === e);
+      if (tab && window?.shown() !== tab) window?.show(tab);
+    },
     log,
   });
   app.on("will-quit", stopMcp);

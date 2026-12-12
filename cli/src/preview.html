@@ -56,9 +56,11 @@ a { color: inherit; }
 /* Floating islands, as in the app. */
 .island { position: fixed; background: var(--island); box-shadow: var(--shadow); border-radius: 20px; color: var(--fg); }
 /* Two islands up top, as the app has: the files on the left, the rest on the right. */
-#top, #topRight { top: 8px; height: 42px; display: flex; align-items: center; gap: 10px; border-radius: 14px; }
-#top { left: 8px; max-width: calc(100vw - 200px); padding: 0 6px 0 14px; }
-#topRight { right: 8px; padding: 0 6px 0 14px; }
+/* The top row, on the left as in the app: the bar, then the follow pill beside it (never over the design). */
+#topRow { position: fixed; top: 8px; left: 8px; right: 360px; display: flex; align-items: center; gap: 8px; pointer-events: none; }
+#topRow > * { pointer-events: auto; }
+#top { position: relative; height: 42px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px; border-radius: 14px; min-width: 0; flex: none; max-width: 100%; }
+.sep { width: 1px; height: 20px; background: var(--line); flex: none; }
 .logo { display: flex; align-items: center; gap: 8px; font-weight: 600; white-space: nowrap; }
 .logo i { width: 10px; height: 10px; border-radius: 50%; background: #facc15; box-shadow: 0 0 0 3px #facc1533; }
 .seg { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--field); min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -83,7 +85,7 @@ a { color: inherit; }
 #bar a { height: 28px; padding: 0 9px; border-radius: 8px; display: inline-flex; align-items: center; text-decoration: none; color: var(--text); background: var(--field); font-size: 12px; font-weight: 600; }
 #bar a:hover { color: var(--fg); background: var(--seg); }
 
-#follow { top: 58px; left: 50%; transform: translateX(-50%); height: 34px; display: none; align-items: center; gap: 8px; padding: 0 14px 0 12px; border-radius: 999px; font-weight: 600; }
+#follow { position: relative; height: 42px; display: none; align-items: center; gap: 8px; padding: 0 16px 0 14px; border-radius: 14px; font-weight: 600; white-space: nowrap; flex: none; }
 #follow.show { display: flex; }
 #follow i { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--blue)); }
 #follow.busy i { animation: pulse 1.4s infinite; }
@@ -124,8 +126,9 @@ a { color: inherit; }
 .note.end { text-align: center; margin: 10px 0 4px; }
 .note.bad { color: var(--bad); }
 .file-tag { color: var(--muted); font-weight: 400; font-size: 11px; }
-#activity.min { top: auto; bottom: 56px; width: auto; max-width: 340px; height: 40px; border-radius: 12px; cursor: pointer; }
-#activity.min header { border: 0; height: 40px; padding: 0 6px 0 12px; }
+/* Folded, it waits in the top-right corner, in line with the top bar. */
+#activity.min { top: 8px; bottom: auto; width: auto; max-width: 340px; height: 42px; border-radius: 14px; cursor: pointer; }
+#activity.min header { border: 0; height: 42px; padding: 0 6px 0 12px; }
 #activity.min #log { display: none; }
 #activity.min .status { max-width: 200px; }
 .busy-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--muted)); flex: none; }
@@ -139,16 +142,16 @@ a { color: inherit; }
 <div id="stage"><div id="world"></div></div>
 <div id="center"></div>
 
-<div id="top" class="island">
-  <div class="logo"><i></i>Lemon</div>
-  <div class="seg" id="tabs"></div>
+<div id="topRow">
+  <div id="top" class="island">
+    <div class="logo"><i></i>Lemon</div>
+    <div class="seg" id="tabs"></div>
+    <span class="sep"></span>
+    <div class="live" id="live"><i></i><span>Live</span></div>
+    <button class="icon" id="theme" title="Light or dark (T)"></button>
+  </div>
+  <button id="follow" class="island"><i></i><span></span></button>
 </div>
-<div id="topRight" class="island">
-  <div class="live" id="live"><i></i><span>Live</span></div>
-  <button class="icon" id="theme" title="Light or dark (T)"></button>
-</div>
-
-<button id="follow" class="island"><i></i><span></span></button>
 
 <div id="zoom" class="island">
   <button class="icon" id="zoomOut" title="Zoom out (−)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 8h9"/></svg></button>

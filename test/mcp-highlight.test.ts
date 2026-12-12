@@ -10,8 +10,8 @@ import { serveAgent, type Editor, type McpHost } from "../src/main/mcp.js";
 import { insert } from "../src/doc/store.js";
 import { ROOT_ID } from "../src/doc/schema.js";
 
-async function connect(editor: Editor): Promise<Client> {
-  const host = { shown: () => editor, editors: () => [editor], open: () => undefined, log: () => {} } as unknown as McpHost;
+async function connect(editor: Editor, reveal?: McpHost["reveal"]): Promise<Client> {
+  const host = { shown: () => editor, editors: () => [editor], open: () => undefined, log: () => {}, ...(reveal ? { reveal } : {}) } as unknown as McpHost;
   const input = new PassThrough();
   const output = new PassThrough();
   const end = serveAgent(host, { input, output, close: () => (input.end(), output.end()), onClose: (fn) => input.once("end", fn) }, "claudeCodeCLI");
@@ -51,6 +51,14 @@ describe("highlight", () => {
     expect(r.isError).toBeFalsy();
     expect(text(r)).toMatch(/Showing 1 element.*Not found: gone/);
     expect(shown).toHaveBeenCalledWith([id], "Too tight", "Claude Code");
+  });
+
+  it("brings the file's tab to the front before showing it", async () => {
+    const order: string[] = [];
+    const { editor, id } = file(() => order.push("highlight"));
+    const client = await connect(editor, (e) => order.push(e === editor ? "reveal" : "other"));
+    await client.callTool({ name: "highlight", arguments: { filePath: "/tmp/x.pen", nodeIds: [id] } });
+    expect(order).toEqual(["reveal", "highlight"]);
   });
 
   it("is an error when none of the ids are in the file", async () => {
