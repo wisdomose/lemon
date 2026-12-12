@@ -109,6 +109,8 @@ export interface EditorState {
   browserLive: string | null;
   /** Presenting (Ctrl+Enter): the frame shown, how, and the frames shown before (present.ts). */
   presenting: Presenting | null;
+  /** Present browser: a browser node's page over the whole screen, fitted or at 100%. */
+  presentingBrowser: { id: string; fit: boolean } | null;
   /** A comment being written where the Comment tool clicked (on a node, from its corner, or on the page). */
   commentDraft: { node?: string; x: number; y: number } | null;
   /** The comment thread shown beside its pin. */
@@ -164,6 +166,7 @@ const initial: EditorState = {
   urlEdit: null,
   browserLive: null,
   presenting: null,
+  presentingBrowser: null,
   commentDraft: null,
   commentOpen: null,
   showComments: true,

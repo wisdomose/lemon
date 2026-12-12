@@ -11,6 +11,7 @@ import { zoomToFit } from "./canvas/canvas.js";
 import { bridge, currentScene } from "./scene.js";
 import { store } from "./store.js";
 import { overlayFrames } from "../doc/prototype.js";
+import { findNode } from "../render/screenshot.js";
 
 export interface Presenting {
   /** The top-level frame shown. */
@@ -124,6 +125,29 @@ export function stopPresenting(): void {
   if (!p) return;
   store.set({ presenting: null, selection: [p.slide] });
   const box = currentScene()?.boxes.get(p.slide);
+  if (box) zoomToFit(true, box);
+  if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+}
+
+/** A node Present browser can show: a browser with an address. */
+export function presentableBrowser(id: string | undefined): boolean {
+  const s = currentScene();
+  const node = s && id ? findNode(s.tree, id) : undefined;
+  return node?.type === "browser" && !!node.props.url;
+}
+
+/** Present browser: the selected browser node's page over the whole screen, usable (as in Pen). */
+export function presentBrowser(id = store.get().selection[0]): void {
+  if (!id || !presentableBrowser(id)) return;
+  store.set({ presentingBrowser: { id, fit: true }, presenting: null, browserLive: null });
+}
+
+/** Back to the canvas from Present browser, with the browser selected and in view. */
+export function stopPresentingBrowser(): void {
+  const p = store.get().presentingBrowser;
+  if (!p) return;
+  store.set({ presentingBrowser: null, selection: [p.id] });
+  const box = currentScene()?.boxes.get(p.id);
   if (box) zoomToFit(true, box);
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
 }

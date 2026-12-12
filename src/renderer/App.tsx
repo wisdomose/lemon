@@ -29,6 +29,7 @@ import { ShortcutsDialog } from "./chrome/ShortcutsDialog.js";
 import { CommandPalette } from "./chrome/CommandPalette.js";
 import { BrowserSidebar, startSidebar } from "./chrome/BrowserSidebar.js";
 import { Presentation } from "./chrome/Presentation.js";
+import { BrowserPresentation } from "./chrome/BrowserPresentation.js";
 import { startPresenting } from "./present.js";
 import { duplicateSelection, frameSelection, groupSelection, onCopy, onPaste, pasteToReplace, ungroupSelection } from "./editing.js";
 
@@ -171,6 +172,7 @@ export function App({ initial }: { initial: string }) {
         <ShortcutsDialog />
         <CommandPalette />
         <Presentation />
+        <BrowserPresentation />
       </div>
       <Toaster position="bottom-center" theme="dark" />
     </TipProvider>

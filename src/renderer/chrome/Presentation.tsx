@@ -18,6 +18,8 @@ import { contentBox, delayed, fixedLayers, fixedTop, hotspots, overlaySpot, scro
 import { assets, currentScene, engine } from "../scene.js";
 import { store, useEditor } from "../store.js";
 import { cx } from "../ui/kit.js";
+import { pageKey } from "../canvas/live-pages.js";
+import { focusedPage, LivePage } from "./LivePage.js";
 
 export function Presentation() {
   const presenting = useEditor((s) => s.presenting);
@@ -199,6 +201,14 @@ function Shown({ p }: { p: Presenting }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       e.stopImmediatePropagation();
+      // A page in the screen that was pressed takes the keys; Escape gives them back.
+      const page = focusedPage();
+      if (page) {
+        e.preventDefault();
+        if (e.key === "Escape") (document.activeElement as HTMLElement).blur(), root.current?.focus();
+        else pageKey(page, e, "keyDown");
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const next = ["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"];
       const back = ["ArrowLeft", "ArrowUp", "PageUp"];
@@ -218,8 +228,14 @@ function Shown({ p }: { p: Presenting }) {
       else return;
       e.preventDefault();
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      e.stopImmediatePropagation();
+      const page = focusedPage();
+      if (page) pageKey(page, e, "keyUp");
+    };
     addEventListener("keydown", onKey, true);
-    return () => removeEventListener("keydown", onKey, true);
+    addEventListener("keyup", onKeyUp, true);
+    return () => (removeEventListener("keydown", onKey, true), removeEventListener("keyup", onKeyUp, true));
   }, []);
 
   // The controls show while the pointer moves, and fade two seconds after it stops.
@@ -395,8 +411,25 @@ function Layer({ nodes, region, transparent, cut = [] }: { nodes: TreeNode[]; re
       {areas.map((area) => (
         <ScrollArea key={area.id} node={area} region={region} />
       ))}
+      {livePages(nodes, new Set([...skip, ...Object.keys(swaps)])).map((n) => {
+        const b = s.boxes.get(n.id)!;
+        return <LivePage key={n.id} id={n.id} width={b.w} height={b.h} scale={scale} className="absolute" style={{ left: (b.x - region.x) * scale, top: (b.y - region.y) * scale }} />;
+      })}
     </div>
   );
+}
+
+/** The browser nodes showing a page among `nodes` (and in them), but for what `skip` leaves out: used live. */
+function livePages(nodes: TreeNode[], skip: ReadonlySet<string>): TreeNode[] {
+  const s = currentScene();
+  const out: TreeNode[] = [];
+  const walk = (n: TreeNode) => {
+    if (skip.has(n.id) || n.props.enabled === false) return;
+    if (n.type === "browser" && n.props.url && s?.boxes.get(n.id)) out.push(n);
+    n.children.forEach(walk);
+  };
+  nodes.forEach(walk);
+  return out;
 }
 
 /** A frame whose content reaches past it, scrolling that content inside its box. */

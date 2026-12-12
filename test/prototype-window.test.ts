@@ -22,9 +22,12 @@ interface Locator {
   boundingBox(): Promise<Box | null>;
   getAttribute(name: string): Promise<string | null>;
   textContent(): Promise<string | null>;
-  evaluate<R>(fn: (e: Element) => R): Promise<R>;
+  evaluate<R, E extends Element = Element>(fn: (e: E) => R): Promise<R>;
   locator(selector: string, options?: { hasText?: string }): Locator;
   first(): Locator;
+  inputValue(): Promise<string>;
+  fill(value: string): Promise<void>;
+  press(key: string): Promise<void>;
 }
 interface Page {
   goto(url: string): Promise<unknown>;
@@ -94,9 +97,12 @@ function app(): Uint8Array {
   const modal = frame("Modal", 2800, 300, 200, { fill: "#eeeeee" });
   const tip = frame("Tip", 3200, 160, 60, { fill: "#111111" });
   frame("Plain", 3500, 390, 844);
+  // A browser on the page (Present browser shows it), and one inside a screen (used live in Present).
+  add(ROOT_ID, { type: "browser", name: "Site", x: 4200, y: 0, width: 800, height: 600, url: "https://example.com" });
   const likeOn = add(ROOT_ID, { type: "rectangle", name: "Like on", reusable: true, x: 4000, y: 0, width: 120, height: 44, fill: "#e5534b" });
 
   doc.transact(() => {
+    add(detail, { type: "browser", name: "Web", x: 20, y: 300, width: 350, height: 300, url: "https://example.org" });
     add(splash, { type: "rectangle", name: "Logo", x: 145, y: 372, width: 100, height: 100, fill: "#111111" });
     button(home, "Open", 16, 700, [{ trigger: "click", action: "navigate", destination: detail, transition: "slide-left", duration: 400 }], 358);
     button(home, "Menu button", 300, 16, [{ trigger: "click", action: "overlay", destination: menu, position: "below", dim: false }], 60, 40);
@@ -446,6 +452,101 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
       return find(currentScene()!.tree as N)?.props.interactions;
     }, await id("Logo"));
     expect(links).toEqual([{ trigger: "click", action: "navigate", destination: await id("Home"), transition: "instant" }]);
+  });
+
+  // ---- Live pages ----
+  type Traffic = { input: { id: string; type: string; x?: number; y?: number; keyCode?: string }[]; commands: { id: string; what: string }[] };
+  /** What was sent to the pages (the stand-in keeps it). */
+  const traffic = () =>
+    page.evaluate(() => {
+      const p = (window as unknown as { standInPages: Traffic }).standInPages;
+      return { input: p.input, commands: p.commands };
+    });
+  /** Sends browser node `name` a whole picture of `width` × `height` in one colour, as the host does. */
+  const paint = async (name: string, width: number, height: number) => {
+    const node = await id(name);
+    await page.evaluate(
+      ({ node, width, height }) => {
+        const pixels = new Uint8Array(width * height * 4);
+        // BGRA: red.
+        for (let i = 0; i < pixels.length; i += 4) (pixels[i] = 0), (pixels[i + 1] = 0), (pixels[i + 2] = 255), (pixels[i + 3] = 255);
+        const p = (window as unknown as { standInPages: { frames: ((id: string, f: unknown) => void)[] } }).standInPages;
+        for (const fn of p.frames) fn(node, { width, height, x: 0, y: 0, w: width, h: height, pixels });
+      },
+      { node, width, height },
+    );
+  };
+  /** The colour at the middle of a live page's picture. */
+  const middle = (node: string) =>
+    page.locator(`[data-live-page="${node}"]`).evaluate((c: HTMLCanvasElement) => [...c.getContext("2d")!.getImageData(c.width / 2, c.height / 2, 1, 1).data]);
+
+  it("presents a browser over the whole screen, used as a browser, and returns to it with Escape", async () => {
+    const site = await id("Site");
+    // From the bar over a page in use, as in Pen.
+    await page.evaluate((site) => (window as unknown as W).lemon.store.store.set({ browserLive: site, selection: [site] }), site);
+    await page.getByRole("button", { name: "Present browser" }).click();
+    const live = page.locator(`[data-present-browser] [data-live-page="${site}"]`);
+    await expect.poll(() => live.count()).toBe(1);
+    await paint("Site", 800, 600);
+    await expect.poll(() => middle(site)).toEqual([255, 0, 0, 255]);
+    // Fitted under the bar: a press goes to the page in the node's own units.
+    const box = (await live.boundingBox())!;
+    expect(box.width / box.height).toBeCloseTo(800 / 600, 2);
+    await page.mouse.click(box.x + box.width / 4, box.y + box.height / 2);
+    await expect.poll(async () => (await traffic()).input.filter((i) => i.type === "mouseDown").length).toBe(1);
+    const pressed = (await traffic()).input.find((i) => i.type === "mouseDown")!;
+    expect(pressed.id).toBe(site);
+    expect(Math.abs(pressed.x! - 200)).toBeLessThanOrEqual(1);
+    expect(Math.abs(pressed.y! - 300)).toBeLessThanOrEqual(1);
+    // Keys go to the page, not the editor (Delete would delete the selected browser).
+    await page.keyboard.press("a");
+    await page.keyboard.press("Delete");
+    await expect.poll(async () => (await traffic()).input.filter((i) => i.type === "keyDown").map((i) => i.keyCode)).toEqual(["a", "Delete"]);
+    // Back, forward and reload; a new address.
+    await page.getByRole("button", { name: "Back" }).click();
+    await page.getByRole("button", { name: "Reload" }).click();
+    expect((await traffic()).commands).toEqual([
+      { id: site, what: "back" },
+      { id: site, what: "reload" },
+    ]);
+    const address = page.getByRole("textbox", { name: "Address" });
+    expect(await address.inputValue()).toBe("https://example.com");
+    await address.fill("example.net");
+    await address.press("Enter");
+    await expect.poll(() => page.evaluate((site) => (window as unknown as W).lemon.scene.currentScene()!.tree.children.find((n) => n.id === site)?.props.url, site)).toBe("example.net");
+    // 100%: the page at its own size.
+    await page.getByRole("button", { name: "Show at 100%" }).click();
+    await expect.poll(async () => (await live.boundingBox())!.width).toBe(800);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator("[data-present-browser]").count()).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as W).lemon.store.store.get().selection)).toEqual([site]);
+  });
+
+  it("uses a browser inside a screen live, its keys going to the page until Escape", async () => {
+    await present("Detail");
+    const web = await id("Web");
+    const live = page.locator(`[data-presentation] [data-live-page="${web}"]`);
+    await expect.poll(() => live.count()).toBe(1);
+    await paint("Web", 350, 300);
+    await expect.poll(() => middle(web)).toEqual([255, 0, 0, 255]);
+    const box = (await live.boundingBox())!;
+    // Pressing the page uses it: no flash of hotspots, the screen stays.
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(async () => (await traffic()).input.filter((i) => i.type === "mouseDown").length).toBe(1);
+    const pressed = (await traffic()).input.find((i) => i.type === "mouseDown")!;
+    expect(pressed.id).toBe(web);
+    expect(Math.abs(pressed.x! - 175)).toBeLessThanOrEqual(1);
+    expect(Math.abs(pressed.y! - 150)).toBeLessThanOrEqual(1);
+    expect(await page.locator("[data-flash]").count()).toBe(0);
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(async () => (await traffic()).input.filter((i) => i.type === "keyDown").map((i) => i.keyCode)).toEqual(["Right"]);
+    await until({ slide: "Detail" });
+    // Escape gives the keys back to the presentation; the next Escape leaves it.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("ArrowRight");
+    await until({ slide: "Feed" });
+    await page.keyboard.press("Escape");
+    await expect.poll(shown).toBeNull();
   });
 
   it("exports every slide as a page of a PDF from the Slides panel", async () => {

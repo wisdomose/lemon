@@ -100,7 +100,7 @@ import { exportSelectionPdf, exportSlidesPdf } from "../pdf.js";
 import { cx } from "../ui/kit.js";
 import { clipboardCommand, duplicateSelection, frameSelection, groupSelection, pasteToReplace, ungroupSelection } from "../editing.js";
 import { toggleSidebar } from "./BrowserSidebar.js";
-import { startPresenting } from "../present.js";
+import { presentableBrowser, presentBrowser, startPresenting } from "../present.js";
 
 interface Action {
   group: string;
@@ -271,7 +271,7 @@ function actions(): Action[] {
       },
     }),
     a("View", "Start presentation", Play, { keys: "Ctrl Enter", run: () => startPresenting() }),
-    a("View", "Present browser", Play, { blocked: NOT_YET }),
+    a("View", "Present browser", Play, { blocked: () => (presentableBrowser(sel()[0]) ? null : "Select a browser showing a page"), run: () => presentBrowser() }),
     a("View", "Hide left sidebar", PanelLeft, { run: () => store.set((s) => ({ panelOpen: !s.panelOpen })) }),
     a("View", "Hide right sidebar", PanelRight, { blocked: NOT_YET }),
     a("View", "Hide UI", Eye, { keys: "Ctrl \\", run: () => store.set((s) => ({ panelOpen: !s.panelOpen })) }),
