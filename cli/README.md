@@ -2,8 +2,14 @@
 
 Lemon without the window. Same engine, same agents, same MCP tools.
 
-Build: `pnpm build:cli` (needs Node 22+ and Rust). Binary: `cli/target/release/lemon`.
-It runs the TypeScript engine (`out/cli/host.mjs`) as a hidden helper.
+**Install:** download the archive for your computer from the repo's Releases (`lemon-cli-v…`), unpack
+it and run `lemon` inside it (keep the `engine` folder beside it). Node comes with it. Agents use the
+Claude Code (`claude`) or Codex (`codex`) already installed and signed in on the computer
+(`LEMON_CLAUDE` / `LEMON_CODEX` to point at others); `lemon status` checks.
+
+**Build from source:** `pnpm build:cli` (needs Node 22+ and Rust). Binary: `cli/target/release/lemon`.
+It runs the TypeScript engine (`out/cli/host.mjs`) as a hidden helper. `node scripts/package-cli.mjs
+<target>` packages it as a release does.
 
 | Command | What it does |
 | --- | --- |

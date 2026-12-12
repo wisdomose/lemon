@@ -28,6 +28,7 @@ import { claudeContent, type Attachment } from "./attachments.js";
 import { runOpenAICompat } from "./openai.js";
 import { connectServers } from "./mcp-client.js";
 import type { ResolvedProvider } from "./providers.js";
+import { claudeOption } from "./programs.js";
 
 const TOOL_NAME = `mcp__${PRODUCT.slug}__execute`;
 const BROWSER_TOOL_NAME = `mcp__${PRODUCT.slug}__browser`;
@@ -609,6 +610,7 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
       for await (const m of query({
         prompt: streamed ? turns() : message,
         options: {
+          ...claudeOption(),
           model: apiModel,
           ...(effort ? { effort } : {}),
           ...(o.provider ? { env: providerEnv(o.provider) } : {}),

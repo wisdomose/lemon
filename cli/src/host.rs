@@ -63,8 +63,18 @@ pub fn engine_path() -> Result<PathBuf> {
     bail!("Lemon's engine wasn't found. Build it with `pnpm build:cli` in the Lemon folder, or set LEMON_ENGINE to out/cli/host.mjs.")
 }
 
-fn node() -> String {
-    std::env::var("LEMON_NODE").unwrap_or_else(|_| "node".into())
+/// The Node that runs the engine: LEMON_NODE, else the one packaged beside it (a release), else the one on PATH.
+pub fn node() -> String {
+    if let Ok(n) = std::env::var("LEMON_NODE") {
+        return n;
+    }
+    if let Ok(engine) = engine_path() {
+        let packaged = engine.with_file_name(if cfg!(windows) { "node.exe" } else { "node" });
+        if packaged.exists() {
+            return packaged.to_string_lossy().into_owned();
+        }
+    }
+    "node".into()
 }
 
 impl Host {

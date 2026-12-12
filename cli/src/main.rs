@@ -853,7 +853,7 @@ fn read_secret(what: &str) -> Result<String> {
 
 fn status(json: bool, v: bool) -> Result<i32> {
     let engine = host::engine_path();
-    let node = std::process::Command::new(std::env::var("LEMON_NODE").unwrap_or_else(|_| "node".into())).arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    let node = std::process::Command::new(host::node()).arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
     let app_open = app::running();
     let mut out = json!({ "engine": engine.as_ref().map(|p| p.display().to_string()).ok(), "node": node, "app": app_open, "home": home().display().to_string() });
     if engine.is_ok() && node.is_some() {
@@ -878,7 +878,7 @@ fn status(json: bool, v: bool) -> Result<i32> {
     line(app_open, "app", if app_open { "open: `lemon mcp` and `lemon shell --app` work in it".into() } else { "not open: everything runs headless".into() });
     if out.get("claude").is_some() {
         let c = &out["claude"];
-        line(c["ok"].as_bool() == Some(true), "claude", if c["ok"].as_bool() == Some(true) { format!("signed in ({} models)", c["models"]) } else { format!("{} — sign in with `claude` (Claude Code)", c["error"].as_str().unwrap_or("not available")) });
+        line(c["ok"].as_bool() == Some(true), "claude", if c["ok"].as_bool() == Some(true) { format!("signed in ({} models)", c["models"]) } else { { let e = c["error"].as_str().unwrap_or("not available"); if e.contains("install") { e.to_string() } else { format!("{e} — sign in with `claude` (Claude Code)") } } });
         let x = &out["codex"];
         line(x["loggedIn"].as_bool() == Some(true), "codex", if x["loggedIn"].as_bool() == Some(true) { format!("signed in{}", x["email"].as_str().map(|e| format!(" as {e}")).unwrap_or_default()) } else { "not signed in — `lemon codex login`".into() });
         let i = &out["images"];
