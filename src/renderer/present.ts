@@ -5,7 +5,8 @@
 //
 // It is also the prototype player (prototype.ts): pressing a node with a link goes where the link
 // says, with its transition, and "back" returns along the frames shown.
-import type { Interaction, Transition, TreeNode } from "../doc/schema.js";
+import type { Interaction, OverlayPosition, Transition, TreeNode } from "../doc/schema.js";
+import type { Box } from "../layout/layout.js";
 import { zoomToFit } from "./canvas/canvas.js";
 import { bridge, currentScene } from "./scene.js";
 import { store } from "./store.js";
@@ -18,7 +19,25 @@ export interface Presenting {
   history: string[];
   /** How the last move animates (none: at once). */
   transition?: { kind: Transition; duration: number; back: boolean };
+  /** Frames open over the screen, bottom first. */
+  overlays: Overlay[];
 }
+
+export interface Overlay {
+  /** Tells overlays apart (one frame can be open twice). */
+  key: number;
+  frame: string;
+  position: OverlayPosition;
+  dim: boolean;
+  closeOutside: boolean;
+  /** The node pressed to open it, in the screen's pixels ("below" opens under it). */
+  anchor?: Box;
+  transition?: { kind: Transition; duration: number };
+  /** Opened by the pointer over this node: it closes when the pointer leaves. */
+  hover?: string;
+}
+
+let overlayKeys = 0;
 
 /** The slides: top-level frames not hidden, in layer order (the Slides panel's order). */
 export function slides(tree: TreeNode): TreeNode[] {
@@ -33,7 +52,7 @@ export function startPresenting(from?: string): void {
   if (!all.length) return;
   const picked = from ?? store.get().selection.at(-1);
   const slide = (picked && all.find((f) => f.id === picked || holds(f, picked))) || all[0]!;
-  store.set({ presenting: { slide: slide.id, fit: true, history: [] }, cardMenu: null, urlEdit: null, browserLive: null });
+  store.set({ presenting: { slide: slide.id, fit: true, history: [], overlays: [] }, cardMenu: null, urlEdit: null, browserLive: null });
 }
 
 /** Moves by `step` slides in the Slides order, stopping at either end. */
@@ -44,31 +63,56 @@ export function stepSlide(step: number): void {
   const all = slides(s.tree);
   const i = all.findIndex((f) => f.id === p.slide);
   const next = all[Math.min(all.length - 1, Math.max(0, (i < 0 ? 0 : i) + step))];
-  if (next && next.id !== p.slide) store.set({ presenting: { ...p, slide: next.id, history: [...p.history, p.slide], transition: undefined } });
+  if (next && next.id !== p.slide) store.set({ presenting: { ...p, slide: next.id, history: [...p.history, p.slide], transition: undefined, overlays: [] } });
 }
 
-/** Does what a link says: go to its frame, go back, or open its address. */
-export function follow(link: Interaction): void {
+/**
+ * Does what a link says: go to its frame (closing overlays), open or close an overlay, go back (the top
+ * overlay first), or open its address. Swaps are the frame's own business (Presentation.tsx).
+ */
+export function follow(link: Interaction, from: { anchor?: Box; hover?: string } = {}): void {
   const p = store.get().presenting;
   const s = currentScene();
   if (!p || !s) return;
-  const transition = (back: boolean) =>
-    link.transition && link.transition !== "instant" ? { kind: link.transition, duration: Math.max(0, link.duration ?? 300), back } : undefined;
+  const moving = link.transition && link.transition !== "instant" ? { kind: link.transition, duration: Math.max(0, link.duration ?? 300) } : undefined;
+  const top = p.overlays.at(-1);
   if (link.action === "url") {
     if (link.url) void bridge.browser.sidebar("open-external", link.url);
+  } else if (link.action === "close" || (link.action === "back" && top)) {
+    if (top) store.set({ presenting: { ...p, overlays: p.overlays.slice(0, -1) } });
   } else if (link.action === "back") {
     const to = p.history.at(-1);
-    if (to) store.set({ presenting: { ...p, slide: to, history: p.history.slice(0, -1), transition: transition(true) } });
-  } else if (link.destination && link.destination !== p.slide && isScreen(s.tree, link.destination)) {
-    store.set({ presenting: { ...p, slide: link.destination, history: [...p.history, p.slide], transition: transition(false) } });
+    if (to) store.set({ presenting: { ...p, slide: to, history: p.history.slice(0, -1), transition: moving && { ...moving, back: true }, overlays: [] } });
+  } else if (link.action === "overlay") {
+    if (!link.destination || !isScreen(s.tree, link.destination) || top?.frame === link.destination) return;
+    const overlay: Overlay = {
+      key: ++overlayKeys,
+      frame: link.destination,
+      position: link.position ?? "center",
+      dim: from.hover ? false : link.dim !== false,
+      closeOutside: link.closeOutside !== false,
+      anchor: from.anchor,
+      transition: moving,
+      hover: from.hover,
+    };
+    store.set({ presenting: { ...p, overlays: [...p.overlays, overlay] } });
+  } else if (link.action === "navigate" && link.destination && isScreen(s.tree, link.destination)) {
+    if (link.destination === p.slide) return void (p.overlays.length && store.set({ presenting: { ...p, overlays: [] } }));
+    store.set({ presenting: { ...p, slide: link.destination, history: [...p.history, p.slide], transition: moving && { ...moving, back: false }, overlays: [] } });
   }
+}
+
+/** Closes an overlay (one the pointer opened, once it leaves). */
+export function closeOverlay(key: number): void {
+  const p = store.get().presenting;
+  if (p?.overlays.some((o) => o.key === key)) store.set({ presenting: { ...p, overlays: p.overlays.filter((o) => o.key !== key) } });
 }
 
 /** Back to the first frame shown (R). */
 export function restart(): void {
   const p = store.get().presenting;
   const first = p?.history[0];
-  if (p && first) store.set({ presenting: { ...p, slide: first, history: [], transition: undefined } });
+  if (p && first) store.set({ presenting: { ...p, slide: first, history: [], transition: undefined, overlays: [] } });
 }
 
 /** Back to the canvas, with the last frame shown selected and in view. */

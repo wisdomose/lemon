@@ -1,0 +1,115 @@
+// Prototype links read from the document (a node's `interactions`, a frame's `viewportHeight`, a
+// layer's `fixed`): what the canvas draws as arrows and what Present makes pressable, scrollable and
+// where it opens overlays. No drawing and no editing here (see renderer/prototype.ts).
+import type { Box } from "../layout/layout.js";
+import type { Interaction, OverlayPosition, TreeNode } from "./schema.js";
+
+export const interactionsOf = (n: TreeNode): Interaction[] => (Array.isArray(n.props.interactions) ? n.props.interactions : []);
+
+/** Actions that lead to another node (shown as arrows, edited with a destination). */
+export const LEADS = new Set<Interaction["action"]>(["navigate", "overlay", "swap"]);
+
+/** Every link from these nodes and what is inside them that leads to another node (the canvas's arrows). */
+export function linksFrom(roots: TreeNode[]): { from: string; to: string; action: Interaction["action"] }[] {
+  const out: { from: string; to: string; action: Interaction["action"] }[] = [];
+  const walk = (n: TreeNode) => {
+    for (const i of interactionsOf(n)) if (LEADS.has(i.action) && i.destination) out.push({ from: n.id, to: i.destination, action: i.action });
+    n.children.forEach(walk);
+  };
+  roots.forEach(walk);
+  return out;
+}
+
+/** The top-level frame holding a node (the node itself when it is one). */
+export function screenOf(tree: TreeNode, id: string): TreeNode | undefined {
+  const holds = (n: TreeNode): boolean => n.id === id || n.children.some(holds);
+  return tree.children.find((f) => f.type === "frame" && holds(f));
+}
+
+const inside = (b: Box, x: number, y: number) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+
+/** The top-level frame under a page point, other than `except` (a link's target). */
+export function frameAt(tree: TreeNode, boxes: Map<string, Box>, x: number, y: number, except?: string): TreeNode | undefined {
+  for (let i = tree.children.length - 1; i >= 0; i--) {
+    const f = tree.children[i]!;
+    const b = boxes.get(f.id);
+    if (f.type === "frame" && f.id !== except && f.props.enabled !== false && b && inside(b, x, y)) return f;
+  }
+  return undefined;
+}
+
+export interface Hotspot {
+  id: string;
+  /** From the top-left of the node the hotspots were asked of, in its own pixels. */
+  box: Box;
+  /** Its links that a press or the pointer sets off. */
+  links: Interaction[];
+}
+
+/**
+ * What can be pressed or pointed at inside `root` (visible nodes with a click or hover link), topmost
+ * last; what is inside `skip` is left out (fixed layers, asked separately).
+ */
+export function hotspots(root: TreeNode, boxes: Map<string, Box>, skip: ReadonlySet<string> = new Set()): Hotspot[] {
+  const origin = boxes.get(root.id);
+  if (!origin) return [];
+  const out: Hotspot[] = [];
+  const walk = (n: TreeNode) => {
+    if (n.props.enabled === false || (n !== root && skip.has(n.id))) return;
+    const links = interactionsOf(n).filter((i) => i.trigger !== "delay");
+    const b = boxes.get(n.id);
+    if (links.length && b) out.push({ id: n.id, links, box: { x: b.x - origin.x, y: b.y - origin.y, w: b.w, h: b.h } });
+    n.children.forEach(walk);
+  };
+  walk(root);
+  return out;
+}
+
+/** The frame's "after a delay" link, if it has one. */
+export const delayed = (frame: TreeNode): Interaction | undefined => interactionsOf(frame).find((i) => i.trigger === "delay");
+
+/** How much of a top-level frame Present shows at a time, when it scrolls. */
+export function viewportOf(frame: TreeNode, box: Box): number | undefined {
+  const h = frame.props.viewportHeight;
+  return typeof h === "number" && h > 0 && h < box.h ? h : undefined;
+}
+
+/** The layers of a scrolling frame that stay put while it scrolls. */
+export function fixedLayers(frame: TreeNode, box: Box): TreeNode[] {
+  return viewportOf(frame, box) ? frame.children.filter((c) => c.props.fixed === true && c.props.enabled !== false) : [];
+}
+
+/**
+ * Where a fixed layer sits in the visible part of its frame (from its top): one in the upper half of
+ * the frame stays that far from the top, one in the lower half that far from the bottom (a tab bar).
+ */
+export function fixedTop(layer: Box, frameHeight: number, viewport: number): number {
+  return layer.y + layer.h / 2 <= frameHeight / 2 ? layer.y : viewport - (frameHeight - layer.y);
+}
+
+/**
+ * Where an overlay opens over a screen of size `screen` (its top-left, in the screen's pixels). "below"
+ * opens under `anchor` (the pressed node, in the same pixels), above it when there is no room below.
+ */
+export function overlaySpot(position: OverlayPosition, screen: { w: number; h: number }, overlay: { w: number; h: number }, anchor?: Box): { x: number; y: number } {
+  const cx = (screen.w - overlay.w) / 2;
+  const cy = (screen.h - overlay.h) / 2;
+  switch (position) {
+    case "top":
+      return { x: cx, y: 0 };
+    case "bottom":
+      return { x: cx, y: screen.h - overlay.h };
+    case "left":
+      return { x: 0, y: cy };
+    case "right":
+      return { x: screen.w - overlay.w, y: cy };
+    case "below": {
+      if (!anchor) return { x: cx, y: cy };
+      const x = Math.max(0, Math.min(anchor.x, screen.w - overlay.w));
+      const below = anchor.y + anchor.h;
+      return { x, y: below + overlay.h <= screen.h || anchor.y < overlay.h ? below : anchor.y - overlay.h };
+    }
+    default:
+      return { x: cx, y: cy };
+  }
+}

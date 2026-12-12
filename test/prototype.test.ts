@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { ROOT_ID, type Interaction } from "../src/doc/schema.js";
+import { ROOT_ID, type Interaction, type TreeNode } from "../src/doc/schema.js";
+import { fixedLayers, fixedTop, hotspots, linksFrom, overlaySpot, viewportOf } from "../src/doc/prototype.js";
 import * as store from "../src/doc/store.js";
 import { fileText, readFile } from "../src/doc/file.js";
 
@@ -26,5 +27,49 @@ describe("prototype links", () => {
     const id = store.insert(doc, ROOT_ID, { type: "frame", interactions: [{ trigger: "click", action: "back" }] });
     store.update(doc, id, { interactions: null } as never);
     expect(store.toTree(doc).children[0]!.props.interactions).toBeUndefined();
+  });
+});
+
+const node = (id: string, props: TreeNode["props"] = {}, children: TreeNode[] = []): TreeNode => ({ id, type: "frame", props, children });
+
+describe("prototype model", () => {
+  it("finds what can be pressed, in the frame's own pixels, leaving out skipped and hidden layers", () => {
+    const go = { trigger: "click", action: "navigate", destination: "b" } as const;
+    const frame = node("a", {}, [
+      node("btn", { interactions: [go] }),
+      node("off", { enabled: false, interactions: [go] }),
+      node("bar", {}, [node("tab", { interactions: [go] })]),
+      node("wait", { interactions: [{ trigger: "delay", action: "back" }] }),
+    ]);
+    const boxes = new Map([
+      ["a", { x: 100, y: 50, w: 390, h: 844 }],
+      ["btn", { x: 120, y: 700, w: 300, h: 50 }],
+      ["off", { x: 0, y: 0, w: 1, h: 1 }],
+      ["tab", { x: 100, y: 800, w: 80, h: 40 }],
+      ["wait", { x: 0, y: 0, w: 1, h: 1 }],
+    ]);
+    expect(hotspots(frame, boxes).map((h) => [h.id, h.box.x, h.box.y])).toEqual([["btn", 20, 650], ["tab", 0, 750]]);
+    expect(hotspots(frame, boxes, new Set(["bar"])).map((h) => h.id)).toEqual(["btn"]);
+    expect(linksFrom([frame]).map((l) => l.from)).toEqual(["btn", "off", "tab"]);
+  });
+
+  it("scrolls a frame taller than its viewport, keeping fixed layers at the top or the bottom", () => {
+    const header = node("h", { fixed: true });
+    const frame = node("a", { viewportHeight: 800 }, [header, node("body")]);
+    expect(viewportOf(frame, { x: 0, y: 0, w: 390, h: 2000 })).toBe(800);
+    expect(viewportOf(frame, { x: 0, y: 0, w: 390, h: 600 })).toBeUndefined();
+    expect(fixedLayers(frame, { x: 0, y: 0, w: 390, h: 2000 })).toEqual([header]);
+    expect(fixedTop({ x: 0, y: 0, w: 390, h: 60 }, 2000, 800)).toBe(0);
+    expect(fixedTop({ x: 0, y: 1920, w: 390, h: 80 }, 2000, 800)).toBe(720);
+  });
+
+  it("places overlays over the screen, a menu under what opened it (above when there is no room)", () => {
+    const screen = { w: 400, h: 800 };
+    const sheet = { w: 400, h: 300 };
+    expect(overlaySpot("center", screen, { w: 200, h: 100 })).toEqual({ x: 100, y: 350 });
+    expect(overlaySpot("bottom", screen, sheet)).toEqual({ x: 0, y: 500 });
+    expect(overlaySpot("right", screen, { w: 300, h: 800 })).toEqual({ x: 100, y: 0 });
+    expect(overlaySpot("below", screen, { w: 150, h: 200 }, { x: 300, y: 100, w: 80, h: 40 })).toEqual({ x: 250, y: 140 });
+    expect(overlaySpot("below", screen, { w: 150, h: 200 }, { x: 20, y: 700, w: 80, h: 40 })).toEqual({ x: 20, y: 500 });
   });
 });

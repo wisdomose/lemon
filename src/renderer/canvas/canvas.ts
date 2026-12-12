@@ -1055,9 +1055,15 @@ function drawLinks(canvas: Canvas, s: Scene, ids: string[]) {
   if (!overlay.moving && !overlay.resizing) {
     const roots = ids.map((id) => nodeIn(s, id)).filter((n): n is TreeNode => !!n);
     for (const link of linksFrom(roots)) {
+      // Overlays and swaps dashed; going to a frame solid.
+      const dash = link.action === "navigate" ? null : ck.PathEffect.MakeDash([5, 4], 0);
+      stroke.setPathEffect(dash);
       const from = s.boxes.get(link.from);
       const to = s.boxes.get(link.to);
-      if (!from || !to || link.from === link.to) continue;
+      if (!from || !to || link.from === link.to) {
+        dash?.delete();
+        continue;
+      }
       const a = screenBox(from);
       const b = screenBox(to);
       // Out of the side facing the frame, into the frame's near side, level where they overlap.
@@ -1067,6 +1073,8 @@ function drawLinks(canvas: Canvas, s: Scene, ids: string[]) {
       const x2 = right ? b.x : b.x + b.w;
       const y2 = Math.min(b.y + b.h - 12, Math.max(b.y + 12, y1));
       arrow(x1, y1, x2, y2, right ? 1 : -1, right ? 1 : -1);
+      stroke.setPathEffect(null);
+      dash?.delete();
     }
   }
   const drag = overlay.link;

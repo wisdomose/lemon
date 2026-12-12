@@ -1,12 +1,16 @@
-// The Properties panel's Interactions: a node's prototype links (prototype.ts), one card each. A link
-// says when (on click, or after a delay on a frame), what (go to a frame, go back, open a link) and
-// how it animates. The canvas's link handle makes "on click → go to" links by dragging onto a frame.
-import { Minus, MousePointerClick, Plus, Timer } from "lucide-react";
+// The Properties panel's Prototype section: how a frame scrolls in Present (a top-level frame's
+// viewport, a layer fixed while it scrolls) and a node's links (doc/prototype.ts), one card each. A
+// link says when (on click, on hover, after a delay), what (go to a frame, open an overlay, swap in
+// another node, close an overlay, go back, open a link) and how it animates. The canvas's link handle
+// makes "on click → go to" links by dragging onto a frame.
+import { Minus, MousePointer2, MousePointerClick, Plus, Timer } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { Interaction, Transition, TreeNode } from "../../doc/schema.js";
-import { interactionsOf, newLink, screenOf, setInteractions } from "../prototype.js";
-import { currentScene } from "../scene.js";
-import { Dropdown, FIELD, NumberField, Section } from "./panel-parts.js";
+import { ROOT_ID, type Interaction, type OverlayPosition, type Transition, type TreeNode } from "../../doc/schema.js";
+import * as docStore from "../../doc/store.js";
+import { mainComponents } from "../components.js";
+import { LEADS, interactionsOf, newLink, screenOf, setInteractions, viewportOf } from "../prototype.js";
+import { currentScene, doc } from "../scene.js";
+import { Check2, Dropdown, FIELD, NumberField, Section, set } from "./panel-parts.js";
 import { cx } from "../ui/kit.js";
 
 const TRANSITIONS: { value: Transition; label: string }[] = [
@@ -22,22 +26,69 @@ const TRANSITIONS: { value: Transition; label: string }[] = [
   { value: "push-down", label: "Push ↓" },
 ];
 
+const POSITIONS: { value: OverlayPosition; label: string }[] = [
+  { value: "center", label: "Centre" },
+  { value: "top", label: "Top" },
+  { value: "bottom", label: "Bottom" },
+  { value: "left", label: "Left" },
+  { value: "right", label: "Right" },
+  { value: "below", label: "Below this layer" },
+];
+
+const ACTIONS: { value: Interaction["action"]; label: string }[] = [
+  { value: "navigate", label: "Navigate to" },
+  { value: "overlay", label: "Open overlay" },
+  { value: "swap", label: "Swap with" },
+  { value: "close", label: "Close overlay" },
+  { value: "back", label: "Back" },
+  { value: "url", label: "Open link" },
+];
+
 export function InteractionsSection({ node }: { node: TreeNode }) {
-  const tree = currentScene()?.tree;
-  if (!tree) return null;
+  const s = currentScene();
+  if (!s) return null;
+  const { tree, boxes } = s;
   const list = interactionsOf(node);
-  const own = screenOf(tree, node.id)?.id;
-  const frames = tree.children.filter((f) => f.type === "frame" && f.id !== own);
+  const own = screenOf(tree, node.id);
+  const parent = docStore.parentOf(doc, node.id);
+  const topLevel = parent === ROOT_ID && node.type === "frame";
+  const ownBox = boxes.get(node.id);
+  const parentFrame = own && parent === own.id ? own : undefined;
+  const parentScrolls = !!parentFrame && !!boxes.get(parentFrame.id) && !!viewportOf(parentFrame, boxes.get(parentFrame.id)!);
+  const frames = tree.children.filter((f) => f.type === "frame" && f.id !== own?.id);
+  // What a swap can show: other frames and the components (a button's hover state, say).
+  const pieces = [...frames, ...mainComponents(tree).filter((m) => m.id !== node.id && !frames.includes(m))];
   const change = (i: number, patch: Partial<Interaction>) => setInteractions(node.id, list.map((l, j) => (j === i ? tidy({ ...l, ...patch }) : l)));
+  const destinations = (link: Interaction) => {
+    const choices = link.action === "swap" ? pieces : frames;
+    return [
+      ...choices.map((f) => ({ value: f.id, label: f.props.name || (f.type === "frame" ? "Frame" : "Layer") })),
+      ...(link.destination && !choices.some((f) => f.id === link.destination) ? [{ value: link.destination, label: "Missing layer", disabled: true }] : []),
+      ...(!choices.length ? [{ value: "", label: link.action === "swap" ? "No frames or components" : "No other frames", disabled: true }] : []),
+    ];
+  };
   return (
     <Section
-      title="Interactions"
+      title="Prototype"
       action={
         <button type="button" aria-label="Add interaction" className="hover:text-foreground" onClick={() => setInteractions(node.id, [...list, newLink(frames[0]?.id)])}>
           <Plus size={16} strokeWidth={1.5} />
         </button>
       }
     >
+      {topLevel && ownBox && (
+        <div className="flex h-6 items-center justify-between gap-[6px]">
+          <Check2
+            label="Scroll"
+            checked={typeof node.props.viewportHeight === "number"}
+            onChange={(on) => set([node.id], { viewportHeight: on ? Math.min(844, Math.round(ownBox.h / 2)) : null } as never)}
+          />
+          {typeof node.props.viewportHeight === "number" && (
+            <NumberField lead="H" title="Height shown at a time (the rest scrolls)" suffix="px" className="w-[96px] shrink-0" value={node.props.viewportHeight} onCommit={(h) => set([node.id], { viewportHeight: Math.max(1, Math.round(h)) } as never)} />
+          )}
+        </div>
+      )}
+      {parentScrolls && <Check2 label="Fixed while scrolling" checked={node.props.fixed === true} onChange={(on) => set([node.id], { fixed: on || null } as never)} />}
       {list.length === 0 && <p className="text-[10px] leading-4 text-muted-foreground">Drag the blue + beside the selection onto a frame to link them, then press Ctrl ↵ to try it.</p>}
       {list.map((link, i) => (
         <div key={i} data-interaction={i} className="space-y-[6px] rounded-md border border-line p-[6px]">
@@ -47,6 +98,7 @@ export function InteractionsSection({ node }: { node: TreeNode }) {
               onChange={(trigger) => change(i, { trigger, delay: trigger === "delay" ? (link.delay ?? 800) : undefined })}
               options={[
                 { value: "click", label: "On click", icon: <MousePointerClick size={12} strokeWidth={1.5} /> },
+                { value: "hover", label: "On hover", icon: <MousePointer2 size={12} strokeWidth={1.5} /> },
                 { value: "delay", label: "After delay", icon: <Timer size={12} strokeWidth={1.5} /> },
               ]}
             />
@@ -57,26 +109,27 @@ export function InteractionsSection({ node }: { node: TreeNode }) {
           </div>
           <Dropdown
             value={link.action}
-            onChange={(action) => change(i, { action, destination: action === "navigate" ? (link.destination ?? frames[0]?.id) : undefined, url: action === "url" ? (link.url ?? "") : undefined })}
-            options={[
-              { value: "navigate", label: "Navigate to" },
-              { value: "back", label: "Back" },
-              { value: "url", label: "Open link" },
-            ]}
+            onChange={(action) => {
+              const choices = action === "swap" ? pieces : frames;
+              const keep = link.destination && choices.some((f) => f.id === link.destination);
+              change(i, { action, destination: LEADS.has(action) ? (keep ? link.destination : choices[0]?.id) : undefined, url: action === "url" ? (link.url ?? "") : undefined });
+            }}
+            options={ACTIONS}
           />
-          {link.action === "navigate" && (
-            <Dropdown
-              value={link.destination ?? ""}
-              onChange={(destination) => change(i, { destination })}
-              options={[
-                ...frames.map((f) => ({ value: f.id, label: f.props.name || "Frame" })),
-                ...(link.destination && !frames.some((f) => f.id === link.destination) ? [{ value: link.destination, label: "Missing frame", disabled: true }] : []),
-                ...(!frames.length ? [{ value: "", label: "No other frames", disabled: true }] : []),
-              ]}
-            />
-          )}
+          {LEADS.has(link.action) && <Dropdown value={link.destination ?? ""} onChange={(destination) => change(i, { destination })} options={destinations(link)} />}
           {link.action === "url" && <UrlField value={link.url ?? ""} onSet={(url) => change(i, { url })} />}
-          {link.action !== "url" && (
+          {link.action === "overlay" && (
+            <>
+              <Dropdown value={link.position ?? "center"} onChange={(position) => change(i, { position })} options={POSITIONS} />
+              {link.trigger !== "hover" && (
+                <>
+                  <Check2 label="Dim the screen behind" checked={link.dim !== false} onChange={(dim) => change(i, { dim })} />
+                  <Check2 label="Close on outside click" checked={link.closeOutside !== false} onChange={(closeOutside) => change(i, { closeOutside })} />
+                </>
+              )}
+            </>
+          )}
+          {(link.action === "navigate" || link.action === "back" || link.action === "overlay") && (
             <div className="flex items-center gap-[6px] [&>*:first-child]:min-w-0 [&>*:first-child]:flex-1">
               <Dropdown value={link.transition ?? "instant"} onChange={(transition) => change(i, { transition })} options={TRANSITIONS} />
               {(link.transition ?? "instant") !== "instant" && (
@@ -94,9 +147,14 @@ export function InteractionsSection({ node }: { node: TreeNode }) {
 function tidy(l: Interaction): Interaction {
   const out: Interaction = { trigger: l.trigger, action: l.action };
   if (l.trigger === "delay") out.delay = l.delay ?? 800;
-  if (l.action === "navigate" && l.destination) out.destination = l.destination;
+  if (LEADS.has(l.action) && l.destination) out.destination = l.destination;
   if (l.action === "url") out.url = l.url ?? "";
-  if (l.action !== "url") {
+  if (l.action === "overlay") {
+    out.position = l.position ?? "center";
+    if (l.dim === false) out.dim = false;
+    if (l.closeOutside === false) out.closeOutside = false;
+  }
+  if (l.action === "navigate" || l.action === "back" || l.action === "overlay") {
     out.transition = l.transition ?? "instant";
     if (out.transition !== "instant") out.duration = l.duration ?? 300;
   }

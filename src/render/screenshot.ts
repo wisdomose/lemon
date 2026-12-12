@@ -35,6 +35,8 @@ export function screenshot(
   assets: Assets,
   id: string,
   maxSide = 1568,
+  /** `transparent`: no white behind (overlays, pieces); `hide`: nodes inside left out (Present's fixed layers). */
+  options: { transparent?: boolean; hide?: ReadonlySet<string> } = {},
 ): Picture {
   const node = findNode(page, id);
   const box = boxes.get(id);
@@ -46,10 +48,10 @@ export function screenshot(
   if (!surface) throw new Error("Could not create a drawing surface.");
   try {
     const canvas = surface.getCanvas();
-    canvas.clear(ck.WHITE);
+    canvas.clear(options.transparent ? ck.TRANSPARENT : ck.WHITE);
     canvas.scale(scale, scale);
     canvas.translate(-box.x, -box.y);
-    drawNode({ ck, text, vars, boxes, assets, scale }, canvas, node);
+    drawNode({ ck, text, vars, boxes, assets, scale }, canvas, options.hide?.size ? without(node, options.hide) : node);
     const image = surface.makeImageSnapshot();
     const png = image.encodeToBytes();
     image.delete();
@@ -58,4 +60,9 @@ export function screenshot(
   } finally {
     surface.delete();
   }
+}
+
+/** A copy of a subtree with some nodes (not the root) left out. */
+function without(node: TreeNode, hide: ReadonlySet<string>): TreeNode {
+  return { ...node, children: node.children.filter((c) => !hide.has(c.id)).map((c) => without(c, hide)) };
 }

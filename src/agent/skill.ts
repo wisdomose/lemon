@@ -112,11 +112,17 @@ Every node: \`name\`, \`x\`, \`y\` (relative to the parent; ignored inside a lay
 everything it needs.
 
 Prototype links (played in Present, Ctrl+Enter): \`interactions\`, a list of
-\`{ trigger: "click" | "delay", delay?: ms, action: "navigate" | "back" | "url", destination?: id of a
-top-level frame, url?, transition?: "instant" | "dissolve" | "slide-left" | "slide-right" | "slide-up" |
-"slide-down" | "push-left" | "push-right" | "push-up" | "push-down", duration?: ms }\`. Put "click"
-links on the buttons, tabs and rows people press; "delay" on a frame (a splash screen moving on).
-Each screen of a flow is its own top-level frame.
+\`{ trigger: "click" | "hover" | "delay", delay?: ms, action, destination?, url?, transition?, duration?: ms }\`.
+Actions: "navigate" (destination: a top-level frame), "overlay" (a top-level frame shown over the
+screen; \`position\`: "center" | "top" | "bottom" | "left" | "right" | "below" (under the pressed node,
+for menus); \`dim: false\` to not darken behind; \`closeOutside: false\` to stay open), "close" (the top
+overlay), "swap" (destination: any node, e.g. a component, shown in this node's place: while hovered,
+or toggled by clicks — hover states), "back", "url" (\`url\`). Transitions: "instant" | "dissolve" |
+"slide-left|right|up|down" | "push-left|right|up|down". Put "click" links on the buttons, tabs and rows
+people press; "delay" on a frame (a splash screen moving on). Each screen of a flow is its own
+top-level frame, and so is each overlay (a sheet, a dialog, a menu: only as big as it is).
+Scrolling: a top-level frame taller than a screen gets \`viewportHeight\` (e.g. 844) and scrolls in
+Present; its direct children with \`fixed: true\` (header, tab bar) stay put.
 
 Sizes: pixels, \`"fill_container"\` (the parent's space; the parent needs a layout) or
 \`"fit_content"\` (hug the children; needs a layout and children), optionally with a fallback:

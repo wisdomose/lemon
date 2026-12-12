@@ -1,24 +1,27 @@
 // The presentation (present.ts): one frame at a time over the whole screen, fitted or at 100%, with a
 // bar of controls that shows while the pointer moves. Keys: ← → ↑ ↓ PageUp PageDown move through the
-// slides, Space and Enter go on, Home and End jump to the ends, Backspace goes back to the frame shown
-// before, R to the first, F switches fit / 100%, Escape leaves.
+// slides, Space and Enter go on, Home and End jump to the ends, Backspace goes back (closing the top
+// overlay first), R to the first frame, F switches fit / 100%, Escape leaves.
 //
-// As a prototype (prototype.ts): nodes with an "on click" link can be pressed and go where it says,
-// with its transition; a press anywhere else flashes what can be pressed; a frame's "after a delay"
-// link fires on its own. Frames are drawn by the same engine as the canvas, sharp at the screen's
-// pixel density, and redrawn when the document changes.
+// As a prototype (doc/prototype.ts): nodes with links can be pressed or pointed at and do what the
+// link says, with its transition; a press on nothing flashes what can be pressed; a frame's "after a
+// delay" link fires on its own. A frame with a viewport scrolls, its fixed layers staying put; overlays
+// open over the screen, dimming it. Frames are drawn by the same engine as the canvas, sharp at the
+// screen's pixel density, and redrawn when the document changes.
 import { ChevronLeft, ChevronRight, Maximize, Scaling, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { Transition } from "../../doc/schema.js";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import type { Interaction, Transition, TreeNode } from "../../doc/schema.js";
+import type { Box } from "../../layout/layout.js";
 import { screenshot } from "../../render/screenshot.js";
-import { follow, isScreen, restart, slides, stepSlide, stopPresenting, type Presenting } from "../present.js";
-import { delayed, hotspots } from "../prototype.js";
+import { closeOverlay, follow, isScreen, restart, slides, stepSlide, stopPresenting, type Overlay, type Presenting } from "../present.js";
+import { delayed, fixedLayers, fixedTop, hotspots, overlaySpot, viewportOf, type Hotspot } from "../prototype.js";
 import { assets, currentScene, engine } from "../scene.js";
 import { store, useEditor } from "../store.js";
 import { cx } from "../ui/kit.js";
 
 export function Presentation() {
   const presenting = useEditor((s) => s.presenting);
+  useEffect(() => (presenting ? undefined : clearPictures()), [presenting]);
   return presenting ? <Shown p={presenting} /> : null;
 }
 
@@ -28,64 +31,73 @@ interface Screen {
   dpr: number;
 }
 
-/** A frame as shown: its picture and its size on screen. */
-interface Shot {
-  id: string;
-  url: string | null;
-  w: number;
-  h: number;
-  scale: number;
+// ---- Pictures ----------------------------------------------------------------------------------------
+/** Pictures of nodes, by node, document version, pixel density and what they leave out. */
+const pictures = new Map<string, string | null>();
+const MOST_PICTURES = 48;
+
+function pictureOf(id: string, version: number, pixels: number, options: { transparent?: boolean; hide?: string[] } = {}): string | null {
+  const key = `${id}|${version}|${pixels.toFixed(3)}|${options.transparent ? 1 : 0}|${options.hide?.join(",") ?? ""}`;
+  let url = pictures.get(key);
+  if (url !== undefined) return url;
+  const s = currentScene();
+  const b = s?.boxes.get(id);
+  if (!s || !b) return null;
+  try {
+    const pic = screenshot(engine.ck, s.tree, s.boxes, s.vars, engine.text, assets, id, Math.max(b.w, b.h, 1) * pixels, {
+      transparent: options.transparent,
+      hide: options.hide && new Set(options.hide),
+    });
+    url = URL.createObjectURL(new Blob([pic.png as BlobPart], { type: "image/png" }));
+  } catch {
+    url = null;
+  }
+  pictures.set(key, url);
+  // The oldest go first (a picture on screen stays shown when its address is let go).
+  for (const [k, u] of pictures) {
+    if (pictures.size <= MOST_PICTURES) break;
+    if (u) URL.revokeObjectURL(u);
+    pictures.delete(k);
+  }
+  return url;
 }
 
-/** Pictures of frames, by frame, document version and pixel density (the last dozen kept). */
-function usePictures() {
-  const cache = useRef(new Map<string, string | null>());
-  useEffect(() => () => cache.current.forEach((url) => url && URL.revokeObjectURL(url)), []);
-  return (id: string, version: number, fit: boolean, screen: Screen, keep: string[]): Shot | null => {
-    const s = currentScene();
-    const b = s?.boxes.get(id);
-    if (!s || !b) return null;
-    const scale = fit ? Math.min(screen.w / b.w, screen.h / b.h) : 1;
-    const pixels = Math.min(2, scale * screen.dpr);
-    const key = `${id}|${version}|${pixels.toFixed(3)}`;
-    let url = cache.current.get(key);
-    if (url === undefined) {
-      try {
-        const pic = screenshot(engine.ck, s.tree, s.boxes, s.vars, engine.text, assets, id, Math.max(b.w, b.h, 1) * pixels);
-        url = URL.createObjectURL(new Blob([pic.png as BlobPart], { type: "image/png" }));
-      } catch {
-        url = null;
-      }
-      cache.current.set(key, url);
-      for (const [k, u] of cache.current) {
-        if (cache.current.size <= 12) break;
-        if (k === key || keep.some((id) => k.startsWith(`${id}|`))) continue;
-        if (u) URL.revokeObjectURL(u);
-        cache.current.delete(k);
-      }
-    }
-    return { id, url, w: b.w * scale, h: b.h * scale, scale };
-  };
+function clearPictures() {
+  pictures.forEach((u) => u && URL.revokeObjectURL(u));
+  pictures.clear();
 }
+
+// ---- The presentation ----------------------------------------------------------------------------------
+/** What frames inside the presentation share: the scale, the pixel density, the flash, and the screen's box. */
+interface Stage {
+  scale: number;
+  pixels: number;
+  version: number;
+  flash: boolean;
+  /** The screen as shown (overlays open over it; "below" anchors are measured from it). */
+  screen: RefObject<HTMLDivElement | null>;
+}
+const StageContext = createContext<Stage | null>(null);
 
 function Shown({ p }: { p: Presenting }) {
   const { slide, fit } = p;
   const version = useEditor((s) => s.docVersion);
   const root = useRef<HTMLDivElement>(null);
-  const current = useRef<HTMLDivElement>(null);
+  const device = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLDivElement>(null);
   const [screen, setScreen] = useState<Screen>(() => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1 }));
   const [controls, setControls] = useState(true);
   const [flash, setFlash] = useState(0);
-  const [leaving, setLeaving] = useState<Shot | null>(null);
-  const picture = usePictures();
+  const [leaving, setLeaving] = useState<string | null>(null);
 
   const s = currentScene();
   const frame = s?.tree.children.find((f) => f.id === slide);
+  const box = s?.boxes.get(slide);
   const all = s ? slides(s.tree) : [];
   const index = all.findIndex((f) => f.id === slide);
-  const shot = picture(slide, version, fit, screen, [slide, leaving?.id ?? ""]);
-  const spots = frame && s ? hotspots(frame, s.boxes) : [];
+  const shownHeight = frame && box ? (viewportOf(frame, box) ?? box.h) : 0;
+  const scale = box ? (fit ? Math.min(screen.w / box.w, screen.h / shownHeight) : 1) : 1;
+  const stage: Stage = { scale, pixels: Math.min(2, scale * screen.dpr), version, flash: flash > 0, screen: device };
 
   // The frame went away (deleted, no longer top-level): back to the canvas.
   const gone = !s || !isScreen(s.tree, slide);
@@ -94,27 +106,18 @@ function Shown({ p }: { p: Presenting }) {
   }, [gone]);
 
   // A move between frames: the frame left stays under the new one while the transition runs.
-  const shown = useRef<{ id: string; shot: Shot | null }>({ id: slide, shot });
+  const last = useRef(slide);
   useLayoutEffect(() => {
-    const before = shown.current;
-    shown.current = { id: slide, shot };
-    if (before.id === slide) return;
+    const before = last.current;
+    last.current = slide;
+    if (before === slide) return;
     const t = p.transition;
-    if (!t || !before.shot || !current.current) return setLeaving(null);
-    setLeaving(before.shot);
-    const anim = animate(t.kind, t.back, t.duration, current.current, () => previous.current);
+    if (!t || !device.current) return setLeaving(null);
+    setLeaving(before);
+    const anim = animateScreen(t.kind, t.back, t.duration, device.current, () => previous.current);
     const done = () => setLeaving(null);
     anim.finished.then(done, done);
     return () => anim.cancel();
-  }, [slide]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (shown.current.id === slide) shown.current.shot = shot;
-
-  // A frame's "after a delay" link fires once it has shown that long.
-  useEffect(() => {
-    const link = frame && delayed(frame);
-    if (!link) return;
-    const timer = setTimeout(() => follow(link), Math.max(0, link.delay ?? 800));
-    return () => clearTimeout(timer);
   }, [slide]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Full screen while presenting; leaving full screen (Escape, the system) ends the presentation.
@@ -174,85 +177,269 @@ function Shown({ p }: { p: Presenting }) {
     return () => clearTimeout(timer);
   }, [flash]);
 
-  const w = shot?.w ?? 0;
-  const h = shot?.h ?? 0;
+  const w = box ? box.w * scale : 0;
+  const h = shownHeight * scale;
   return (
-    <div
-      ref={root}
-      tabIndex={-1}
-      data-presentation
-      onClick={() => setFlash((n) => n + 1)}
-      className={cx("fixed inset-0 z-50 bg-black outline-none", fit ? "overflow-hidden" : "overflow-auto", !controls && "cursor-none")}
-    >
-      {leaving && (
-        <div ref={previous} className="pointer-events-none fixed inset-0 flex items-center justify-center">
-          {leaving.url && <img src={leaving.url} alt="" draggable={false} style={{ width: leaving.w, height: leaving.h }} className="block max-w-none select-none" />}
-        </div>
-      )}
+    <StageContext.Provider value={stage}>
       <div
-        ref={current}
-        className="relative flex min-h-full min-w-full items-center justify-center"
-        style={{ width: fit ? undefined : Math.max(w, screen.w), height: fit ? undefined : Math.max(h, screen.h) }}
+        ref={root}
+        tabIndex={-1}
+        data-presentation
+        onClick={() => setFlash((n) => n + 1)}
+        className={cx("fixed inset-0 z-50 bg-black outline-none", fit ? "overflow-hidden" : "overflow-auto", !controls && "cursor-none")}
       >
-        <div data-frame={slide} className="relative overflow-hidden bg-black" style={{ width: w, height: h }}>
-          {shot?.url && <img src={shot.url} alt={frame?.props.name ?? "Frame"} draggable={false} style={{ width: w, height: h }} className="block max-w-none select-none" />}
-          {shot &&
-            spots.map((spot) => (
-              <div
-                key={spot.id}
-                data-hotspot={spot.id}
-                onClick={(e) => (e.stopPropagation(), follow(spot.link))}
-                className={cx(
-                  "absolute cursor-pointer rounded-[2px] transition-[background-color,box-shadow] duration-300",
-                  flash ? "bg-[#3d99ff]/25 shadow-[inset_0_0_0_2px_#3d99ff]" : "bg-transparent",
-                )}
-                style={{ left: spot.box.x * shot.scale, top: spot.box.y * shot.scale, width: spot.box.w * shot.scale, height: spot.box.h * shot.scale }}
-              />
-            ))}
-        </div>
-      </div>
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className={cx(
-          "fixed bottom-6 left-1/2 z-10 flex h-10 -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-[#1e1f22]/90 px-1.5 text-[13px] text-white/90 shadow-lg backdrop-blur transition-opacity duration-300",
-          controls ? "opacity-100" : "pointer-events-none opacity-0",
+        {leaving && (
+          <div ref={previous} className="pointer-events-none fixed inset-0 flex items-center justify-center">
+            <Still id={leaving} />
+          </div>
         )}
-      >
-        <BarButton label="Previous slide (←)" disabled={index === 0 || !all.length} onClick={() => stepSlide(-1)}>
-          <ChevronLeft size={18} strokeWidth={1.5} />
-        </BarButton>
-        <span className="max-w-[160px] min-w-[52px] truncate text-center tabular-nums">{index >= 0 ? `${index + 1} / ${all.length}` : (frame?.props.name ?? "Frame")}</span>
-        <BarButton label="Next slide (→)" disabled={index >= all.length - 1} onClick={() => stepSlide(1)}>
-          <ChevronRight size={18} strokeWidth={1.5} />
-        </BarButton>
-        <span className="mx-1 h-5 w-px bg-white/15" />
-        <BarButton label={fit ? "Show at 100% (F)" : "Fit to screen (F)"} onClick={toggleFit}>
-          {fit ? <Scaling size={16} strokeWidth={1.5} /> : <Maximize size={16} strokeWidth={1.5} />}
-        </BarButton>
-        <BarButton label="Stop presenting (Esc)" onClick={stopPresenting}>
-          <X size={16} strokeWidth={1.5} />
-        </BarButton>
+        <div className="relative flex min-h-full min-w-full items-center justify-center" style={{ width: fit ? undefined : Math.max(w, screen.w), height: fit ? undefined : Math.max(h, screen.h) }}>
+          <div ref={device} data-frame={slide} className="relative overflow-hidden bg-black" style={{ width: w, height: h }}>
+            {frame && <FrameView key={slide} node={frame} />}
+            {p.overlays.map((o) => (
+              <OverlayView key={o.key} overlay={o} />
+            ))}
+          </div>
+        </div>
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={cx(
+            "fixed bottom-6 left-1/2 z-10 flex h-10 -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-[#1e1f22]/90 px-1.5 text-[13px] text-white/90 shadow-lg backdrop-blur transition-opacity duration-300",
+            controls ? "opacity-100" : "pointer-events-none opacity-0",
+          )}
+        >
+          <BarButton label="Previous slide (←)" disabled={index === 0 || !all.length} onClick={() => stepSlide(-1)}>
+            <ChevronLeft size={18} strokeWidth={1.5} />
+          </BarButton>
+          <span className="max-w-[160px] min-w-[52px] truncate text-center tabular-nums">{index >= 0 ? `${index + 1} / ${all.length}` : (frame?.props.name ?? "Frame")}</span>
+          <BarButton label="Next slide (→)" disabled={index >= all.length - 1} onClick={() => stepSlide(1)}>
+            <ChevronRight size={18} strokeWidth={1.5} />
+          </BarButton>
+          <span className="mx-1 h-5 w-px bg-white/15" />
+          <BarButton label={fit ? "Show at 100% (F)" : "Fit to screen (F)"} onClick={toggleFit}>
+            {fit ? <Scaling size={16} strokeWidth={1.5} /> : <Maximize size={16} strokeWidth={1.5} />}
+          </BarButton>
+          <BarButton label="Stop presenting (Esc)" onClick={stopPresenting}>
+            <X size={16} strokeWidth={1.5} />
+          </BarButton>
+        </div>
       </div>
+    </StageContext.Provider>
+  );
+}
+
+// ---- Frames --------------------------------------------------------------------------------------------
+/** A frame left behind during a transition: its picture, at the top, not pressable. */
+function Still({ id }: { id: string }) {
+  const stage = useContext(StageContext)!;
+  const s = currentScene();
+  const frame = s?.tree.children.find((f) => f.id === id);
+  const box = s?.boxes.get(id);
+  if (!frame || !box) return null;
+  const shown = viewportOf(frame, box) ?? box.h;
+  const url = pictureOf(id, stage.version, stage.pixels);
+  return (
+    <div className="overflow-hidden" style={{ width: box.w * stage.scale, height: shown * stage.scale }}>
+      {url && <img src={url} alt="" draggable={false} style={{ width: box.w * stage.scale, height: box.h * stage.scale }} className="block max-w-none select-none" />}
     </div>
   );
 }
 
 /**
- * Runs a transition: the new frame (`into`) comes in over the one left (`from`, mounted by the next
- * render). "slide" moves only the new frame, "push" both; going back runs it the other way.
+ * A frame as a prototype screen (or overlay): its picture with its hotspots; when it has a viewport,
+ * a scrolling picture under its fixed layers. Swaps (a node shown in another's place) live here.
  */
-function animate(kind: Transition, back: boolean, duration: number, into: HTMLElement, from: () => HTMLElement | null): Animation {
-  const options: KeyframeAnimationOptions = { duration, easing: "cubic-bezier(0.3, 0, 0.2, 1)" };
-  if (kind === "dissolve") return into.animate([{ opacity: 0 }, { opacity: 1 }], options);
-  const [type, way] = kind.split("-") as ["slide" | "push", "left" | "right" | "up" | "down"];
-  // Where the new frame starts, as a share of the screen: "left" comes in from the right.
-  const ways: Record<typeof way, [number, number]> = { left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1] };
-  let [dx, dy] = ways[way];
+function FrameView({ node, transparent }: { node: TreeNode; transparent?: boolean }) {
+  const stage = useContext(StageContext)!;
+  const [swaps, setSwaps] = useState<Record<string, string>>({});
+  const s = currentScene();
+  const box = s?.boxes.get(node.id);
+
+  // The frame's "after a delay" link fires once it has shown that long.
+  useEffect(() => {
+    const link = delayed(node);
+    if (!link) return;
+    const timer = setTimeout(() => follow(link), Math.max(0, link.delay ?? 800));
+    return () => clearTimeout(timer);
+  }, [node.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!s || !box) return null;
+  const { scale } = stage;
+  const viewport = viewportOf(node, box);
+  const fixed = fixedLayers(node, box);
+  const fixedIds = fixed.map((f) => f.id);
+  const url = pictureOf(node.id, stage.version, stage.pixels, { transparent, hide: fixedIds.length ? fixedIds : undefined });
+  const swap = (id: string, to: string | null) => setSwaps((all) => (to ? { ...all, [id]: to } : Object.fromEntries(Object.entries(all).filter(([k]) => k !== id))));
+  const spotsOf = (root: TreeNode, skip?: ReadonlySet<string>) => <Spots spots={hotspots(root, s.boxes, skip)} swaps={swaps} onSwap={swap} />;
+
+  const body = (
+    <div className="relative" style={{ width: box.w * scale, height: box.h * scale }}>
+      {url && <img src={url} alt={node.props.name ?? "Frame"} draggable={false} style={{ width: box.w * scale, height: box.h * scale }} className="block max-w-none select-none" />}
+      {spotsOf(node, new Set(fixedIds))}
+    </div>
+  );
+  if (!viewport) return body;
+  return (
+    <div className="relative overflow-hidden" style={{ width: box.w * scale, height: viewport * scale }}>
+      <div data-scroll className="absolute inset-0 overflow-x-hidden overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {body}
+      </div>
+      {fixed.map((layer) => {
+        const b = s.boxes.get(layer.id);
+        if (!b) return null;
+        const pic = pictureOf(layer.id, stage.version, stage.pixels, { transparent: true });
+        const top = fixedTop({ ...b, y: b.y - box.y }, box.h, viewport);
+        return (
+          <div key={layer.id} data-fixed={layer.id} className="absolute" style={{ left: (b.x - box.x) * scale, top: top * scale, width: b.w * scale, height: b.h * scale }}>
+            {pic && <img src={pic} alt="" draggable={false} style={{ width: b.w * scale, height: b.h * scale }} className="block max-w-none select-none" />}
+            {spotsOf(layer)}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Where the pointer leaving a node closes the overlay it opened: a moment later, unless it went into the overlay. */
+const hoverClosing = new Map<number, ReturnType<typeof setTimeout>>();
+function closeSoon(key: number) {
+  clearTimeout(hoverClosing.get(key));
+  hoverClosing.set(key, setTimeout(() => (hoverClosing.delete(key), closeOverlay(key)), 120));
+}
+function keepOpen(key: number) {
+  clearTimeout(hoverClosing.get(key));
+  hoverClosing.delete(key);
+}
+
+/** The pressable parts of a frame (and what is swapped in for them). */
+function Spots({ spots, swaps, onSwap }: { spots: Hotspot[]; swaps: Record<string, string>; onSwap: (id: string, to: string | null) => void }) {
+  const stage = useContext(StageContext)!;
+  const { scale } = stage;
+  const s = currentScene();
+  /** The node's box in the screen's pixels (for overlays that open under it). */
+  const anchorOf = (el: HTMLElement): Box | undefined => {
+    const screen = stage.screen.current?.getBoundingClientRect();
+    if (!screen) return undefined;
+    const r = el.getBoundingClientRect();
+    return { x: (r.left - screen.left) / scale, y: (r.top - screen.top) / scale, w: r.width / scale, h: r.height / scale };
+  };
+  const run = (spot: Hotspot, link: Interaction, el: HTMLElement, hover: boolean) => {
+    if (link.action === "swap") return link.destination && onSwap(spot.id, hover || !swaps[spot.id] ? link.destination : null);
+    follow(link, { anchor: anchorOf(el), hover: hover && link.action === "overlay" ? spot.id : undefined });
+  };
+  return (
+    <>
+      {spots.map((spot) => {
+        const clicks = spot.links.filter((l) => l.trigger === "click");
+        const hovers = spot.links.filter((l) => l.trigger === "hover");
+        const swapped = swaps[spot.id];
+        const swapBox = swapped ? s?.boxes.get(swapped) : undefined;
+        const swapUrl = swapped ? pictureOf(swapped, stage.version, stage.pixels, { transparent: true }) : null;
+        return (
+          <div
+            key={spot.id}
+            data-hotspot={spot.id}
+            onClick={(e) => {
+              if (!clicks.length) return;
+              e.stopPropagation();
+              clicks.forEach((l) => run(spot, l, e.currentTarget, false));
+            }}
+            onMouseEnter={(e) => hovers.forEach((l) => run(spot, l, e.currentTarget, true))}
+            onMouseLeave={() => {
+              for (const l of hovers) {
+                if (l.action === "swap") onSwap(spot.id, null);
+                if (l.action === "overlay") {
+                  const open = store.get().presenting?.overlays.find((o) => o.hover === spot.id);
+                  if (open) closeSoon(open.key);
+                }
+              }
+            }}
+            className={cx(
+              "absolute rounded-[2px] transition-[background-color,box-shadow] duration-300",
+              clicks.length > 0 && "cursor-pointer",
+              stage.flash && clicks.length > 0 ? "bg-[#3d99ff]/25 shadow-[inset_0_0_0_2px_#3d99ff]" : "bg-transparent",
+            )}
+            style={{ left: spot.box.x * scale, top: spot.box.y * scale, width: spot.box.w * scale, height: spot.box.h * scale }}
+          >
+            {swapUrl && swapBox && (
+              <img src={swapUrl} alt="" draggable={false} style={{ width: swapBox.w * scale, height: swapBox.h * scale }} className="pointer-events-none absolute top-0 left-0 block max-w-none select-none" />
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** A frame open over the screen: the dimmed screen behind (a press there closes it), the frame where its position says. */
+function OverlayView({ overlay }: { overlay: Overlay }) {
+  const stage = useContext(StageContext)!;
+  const panel = useRef<HTMLDivElement>(null);
+  const s = currentScene();
+  const node = s?.tree.children.find((f) => f.id === overlay.frame);
+  const box = s?.boxes.get(overlay.frame);
+  const device = stage.screen.current;
+  useLayoutEffect(() => {
+    const t = overlay.transition;
+    if (t && panel.current) animateOverlay(t.kind, t.duration, panel.current);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!node || !box || !device) return null;
+  const { scale } = stage;
+  const screen = { w: device.clientWidth / scale, h: device.clientHeight / scale };
+  const size = { w: box.w, h: viewportOf(node, box) ?? box.h };
+  const at = overlaySpot(overlay.position, screen, size, overlay.anchor);
+  return (
+    <>
+      {!overlay.hover && (
+        <div
+          data-backdrop
+          onClick={(e) => (e.stopPropagation(), overlay.closeOutside && closeOverlay(overlay.key))}
+          className={cx("absolute inset-0", overlay.dim && "bg-black/40")}
+        />
+      )}
+      <div
+        ref={panel}
+        data-overlay={overlay.frame}
+        onClick={(e) => e.stopPropagation()}
+        onMouseEnter={() => overlay.hover && keepOpen(overlay.key)}
+        onMouseLeave={() => overlay.hover && closeSoon(overlay.key)}
+        className="absolute"
+        style={{ left: at.x * scale, top: at.y * scale }}
+      >
+        <FrameView node={node} transparent />
+      </div>
+    </>
+  );
+}
+
+// ---- Transitions -----------------------------------------------------------------------------------------
+const EASE = "cubic-bezier(0.3, 0, 0.2, 1)";
+type Way = "left" | "right" | "up" | "down";
+/** Where something coming in "towards `way`" starts from, as a share of a size: "left" comes in from the right. */
+const FROM: Record<Way, [number, number]> = { left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1] };
+
+/**
+ * A screen transition: the new screen (`into`) comes in over the one left (`from`, mounted by the next
+ * render). "slide" moves only the new screen, "push" both; going back runs it the other way.
+ */
+function animateScreen(kind: Transition, back: boolean, duration: number, into: HTMLElement, from: () => HTMLElement | null): Animation {
+  const options: KeyframeAnimationOptions = { duration, easing: EASE };
+  if (kind === "dissolve" || kind === "instant") return into.animate([{ opacity: 0 }, { opacity: 1 }], { ...options, duration: kind === "instant" ? 0 : duration });
+  const [type, way] = kind.split("-") as ["slide" | "push", Way];
+  let [dx, dy] = FROM[way];
   if (back) [dx, dy] = [-dx, -dy];
   const at = (x: number, y: number) => ({ transform: `translate(${x * 100}vw, ${y * 100}vh)` });
   const anim = into.animate([at(dx, dy), at(0, 0)], options);
   if (type === "push") requestAnimationFrame(() => from()?.animate([at(0, 0), at(-dx, -dy)], { ...options, fill: "forwards" }));
   return anim;
+}
+
+/** An overlay coming in: fading, or moving in from its own size away. */
+function animateOverlay(kind: Transition, duration: number, el: HTMLElement): void {
+  if (kind === "instant") return;
+  if (kind === "dissolve") return void el.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: EASE });
+  const [dx, dy] = FROM[kind.split("-")[1] as Way];
+  el.animate([{ transform: `translate(${dx * 100}%, ${dy * 100}%)`, opacity: 0 }, { transform: "translate(0, 0)", opacity: 1 }], { duration, easing: EASE });
 }
 
 function toggleFit() {

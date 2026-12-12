@@ -179,6 +179,10 @@ export interface NodeProps {
   metadata?: { type: string; [key: string]: unknown };
   /** Prototype links (Lemon's own; not in Pen's schema): what pressing the node, or time on a frame, does in Present. */
   interactions?: Interaction[];
+  /** A top-level frame taller than this shows this much at a time in Present, and scrolls (Lemon's own). */
+  viewportHeight?: number;
+  /** A child of a scrolling top-level frame stays put while it scrolls: a header, a tab bar (Lemon's own). */
+  fixed?: boolean;
   /** Degrees counter-clockwise around the top-left corner. */
   rotation?: NumberOrVariable;
   /** Relative to the parent's top-left; ignored inside a layout. */
@@ -266,20 +270,34 @@ export interface NodeProps {
 export type PropName = keyof NodeProps;
 
 /**
- * One prototype link. `trigger`: "click" (pressing the node) or "delay" (`delay` ms after the frame
- * holding it shows). `action`: "navigate" to `destination` (a top-level frame's id), "back" to the
- * frame shown before, or "url" to open `url` in the browser. `transition` animates "navigate" and
- * "back" over `duration` ms: "slide-*" moves the new frame in over the old, "push-*" moves both.
+ * One prototype link.
+ *
+ * `trigger`: "click" (pressing the node), "hover" (the pointer over it: an overlay or swap lasts while
+ * it stays, anything else happens as it arrives) or "delay" (`delay` ms after the frame holding it shows).
+ *
+ * `action`: "navigate" to `destination` (a top-level frame's id); "overlay": show `destination` over the
+ * screen at `position` ("center" by default; "below" opens under the pressed node, as a menu), with the
+ * screen dimmed unless `dim` is false, closed by a press outside it unless `closeOutside` is false;
+ * "close" the top overlay; "swap": show `destination` (any node) in this node's place, while hovered
+ * or until pressed again; "back" (closes the top overlay, else returns to the frame shown before);
+ * "url" opens `url` in the browser.
+ *
+ * `transition` animates navigate, back and overlay over `duration` ms: "slide-*" moves the new frame in
+ * over the old, "push-*" moves both.
  */
 export interface Interaction {
-  trigger: "click" | "delay";
+  trigger: "click" | "hover" | "delay";
   delay?: number;
-  action: "navigate" | "back" | "url";
+  action: "navigate" | "overlay" | "close" | "swap" | "back" | "url";
   destination?: string;
   url?: string;
+  position?: OverlayPosition;
+  dim?: boolean;
+  closeOutside?: boolean;
   transition?: Transition;
   duration?: number;
 }
+export type OverlayPosition = "center" | "top" | "bottom" | "left" | "right" | "below";
 export type Transition =
   | "instant"
   | "dissolve"
