@@ -4,6 +4,7 @@
 // One document holds a small app: a splash that moves on by itself, screens linked by clicks with
 // transitions, a menu, a bottom sheet, a modal and a tooltip as overlays, hover and click swaps, and a
 // feed that scrolls under a fixed header and tab bar.
+import { execSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -50,18 +51,27 @@ type W = {
   };
 };
 
-/** Playwright: the project's, the one beside Node, or the global one. */
+/** Playwright: the project's, the one beside Node, or npm's global one (as CI installs it). */
 function findPlaywright(): Playwright | null {
   const require = createRequire(import.meta.url);
-  const global = join(dirname(process.execPath), "..", "lib", "node_modules", "playwright");
-  for (const at of ["playwright", "/opt/node-tools/node_modules/playwright", global]) {
+  const globalRoot = () => {
     try {
-      return require(at) as Playwright;
+      return execSync("npm root -g", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      return "";
+    }
+  };
+  const places = ["playwright", "/opt/node-tools/node_modules/playwright", join(dirname(process.execPath), "..", "lib", "node_modules", "playwright")];
+  for (const at of [...places, () => join(globalRoot(), "playwright")]) {
+    try {
+      return require(typeof at === "string" ? at : at()) as Playwright;
     } catch {}
   }
   return null;
 }
 const playwright = findPlaywright();
+// CI sets LEMON_WINDOW_TESTS: there a missing browser is a failure, not a reason to skip.
+if (!playwright && process.env.LEMON_WINDOW_TESTS) throw new Error("LEMON_WINDOW_TESTS is set but Playwright isn't installed");
 const here = join(import.meta.dirname, "..");
 const DOC = join(here, ".cache", "prototype-window.yjs");
 
@@ -122,7 +132,8 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     const { config } = await resolveConfig({}, "serve");
     server = await createServer({ ...config!.renderer!, configFile: false, logLevel: "error", server: { ...config!.renderer!.server, port: 0, strictPort: false } });
     await server.listen();
-    url = `${server.resolvedUrls!.local[0]}?doc=/@fs${DOC}`;
+    // Vite serves files by absolute path under /@fs/, with forward slashes (C:/… on Windows).
+    url = `${server.resolvedUrls!.local[0]}?doc=${encodeURIComponent(`/@fs/${DOC.replace(/\\/g, "/").replace(/^\//, "")}`)}`;
     browser = await playwright!.chromium.launch();
   });
 
