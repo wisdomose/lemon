@@ -17,6 +17,7 @@ import { findNode, picture, without } from "../../render/screenshot.js";
 import { drawNode } from "../../render/draw.js";
 import { moves, presentShaders } from "../present-shaders.js";
 import { closeOverlay, follow, isScreen, restart, slides, stepSlide, stopPresenting, type Overlay, type Presenting } from "../present.js";
+import { smartParts } from "../../doc/prototype.js";
 import { contentBox, delayed, fixedLayers, fixedTop, hotspots, overlaySpot, scrollAreas, scrollOf, viewportOf, type Hotspot } from "../prototype.js";
 import { assets, currentScene, engine } from "../scene.js";
 import { store, useEditor } from "../store.js";
@@ -154,6 +155,7 @@ function Shown({ p }: { p: Presenting }) {
   const [controls, setControls] = useState(true);
   const [flash, setFlash] = useState(0);
   const [leaving, setLeaving] = useState<string | null>(null);
+  const [smart, setSmart] = useState<{ from: string; to: string; duration: number } | null>(null);
 
   const s = currentScene();
   const frame = s?.tree.children.find((f) => f.id === slide);
@@ -178,6 +180,9 @@ function Shown({ p }: { p: Presenting }) {
     if (before === slide) return;
     const t = p.transition;
     if (!t || !device.current) return setLeaving(null);
+    // Smart animate moves the layers the two screens share, over the screen shown.
+    if (t.kind === "smart-animate") return void (setLeaving(null), setSmart({ from: before, to: slide, duration: t.duration }));
+    setSmart(null);
     setLeaving(before);
     const anim = animateScreen(t.kind, t.back, t.duration, device.current, () => previous.current);
     const done = () => setLeaving(null);
@@ -286,7 +291,8 @@ function Shown({ p }: { p: Presenting }) {
         )}
         <div className="relative flex min-h-full min-w-full items-center justify-center" style={{ width: fit ? undefined : Math.max(w, screen.w), height: fit ? undefined : Math.max(h, screen.h) }}>
           <div ref={device} data-frame={slide} className="relative overflow-hidden bg-black" style={{ width: w, height: h }}>
-            {frame && <FrameView key={slide} node={frame} />}
+            <div data-screen style={{ visibility: smart?.to === slide ? "hidden" : undefined }}>{frame && <FrameView key={slide} node={frame} />}</div>
+            {smart?.to === slide && <Smart key={`${smart.from}>${smart.to}`} {...smart} done={() => setSmart(null)} />}
             {p.overlays.map((o) => (
               <OverlayView key={o.key} overlay={o} />
             ))}
@@ -634,7 +640,7 @@ const FROM: Record<Way, [number, number]> = { left: [1, 0], right: [-1, 0], up: 
  */
 function animateScreen(kind: Transition, back: boolean, duration: number, into: HTMLElement, from: () => HTMLElement | null): Animation {
   const options: KeyframeAnimationOptions = { duration, easing: EASE };
-  if (kind === "dissolve" || kind === "instant") return into.animate([{ opacity: 0 }, { opacity: 1 }], { ...options, duration: kind === "instant" ? 0 : duration });
+  if (kind === "dissolve" || kind === "instant" || kind === "smart-animate") return into.animate([{ opacity: 0 }, { opacity: 1 }], { ...options, duration: kind === "instant" ? 0 : duration });
   const [type, way] = kind.split("-") as ["slide" | "push", Way];
   let [dx, dy] = FROM[way];
   if (back) [dx, dy] = [-dx, -dy];
@@ -644,10 +650,92 @@ function animateScreen(kind: Transition, back: boolean, duration: number, into: 
   return anim;
 }
 
+/**
+ * Smart animate from screen `from` to screen `to` (smartParts): each layer they share moves and
+ * resizes from where it was to where it is, its old picture giving way to its new one; layers only in
+ * the screen left fade out, new ones fade in. The screen shown is under it, hidden until it is done.
+ */
+function Smart({ from, to, duration, done }: { from: string; to: string; duration: number; done: () => void }) {
+  const stage = useContext(StageContext)!;
+  const { scale, version, pixels } = stage;
+  const s = currentScene();
+  const a = s && findNode(s.tree, from);
+  const b = s && findNode(s.tree, to);
+  const parts = a && b ? smartParts(a, b) : [];
+  const els = useRef<(HTMLDivElement | null)[]>([]);
+  const finish = useRef(done);
+  finish.current = done;
+  useLayoutEffect(() => {
+    if (!a || !b) return void finish.current();
+    const options: KeyframeAnimationOptions = { duration, easing: EASE, fill: "both" };
+    const anims: Animation[] = [];
+    parts.forEach((part, i) => {
+      const el = els.current[i];
+      if (!el) return;
+      const [was, now] = [part.from && place(part.from, from), part.to && place(part.to, to)];
+      if (was && now) {
+        anims.push(el.animate([was, now], options));
+        const [old, next] = el.children as unknown as [HTMLElement, HTMLElement];
+        // The old picture stays until halfway, under the new one fading in: no dip as they cross.
+        anims.push(old.animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], options));
+        anims.push(next.animate([{ opacity: 0 }, { opacity: 1 }], options));
+      } else anims.push(el.animate([{ opacity: was ? 1 : 0 }, { opacity: was ? 0 : 1 }], options));
+    });
+    const all = Promise.all(anims.map((x) => x.finished));
+    let live = true;
+    all.then(
+      () => live && finish.current(),
+      () => {},
+    );
+    if (!anims.length) finish.current();
+    return () => ((live = false), anims.forEach((x) => x.cancel()));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!s || !a || !b) return null;
+  /** A layer's box in its screen, on screen. */
+  function place(id: string, screen: string) {
+    const box = s!.boxes.get(id);
+    const frame = s!.boxes.get(screen);
+    if (!box || !frame) return { left: "0px", top: "0px", width: "0px", height: "0px" };
+    return { left: `${(box.x - frame.x) * scale}px`, top: `${(box.y - frame.y) * scale}px`, width: `${box.w * scale}px`, height: `${box.h * scale}px` };
+  }
+  const pic = (id: string, own?: boolean) => {
+    const box = s.boxes.get(id);
+    const node = findNode(s.tree, id);
+    if (!box || !node) return null;
+    const hide = own ? node.children.map((c) => c.id) : undefined;
+    return pieceOf([id], box, version, pixels, { transparent: true, ...(hide?.length ? { hide } : {}) });
+  };
+  const img = (url: string | null, which: string) =>
+    url ? <img data-smart-picture={which} src={url} alt="" draggable={false} className="absolute inset-0 block h-full w-full max-w-none select-none" /> : <span className="absolute inset-0" />;
+  return (
+    <div data-smart className="pointer-events-none absolute inset-0 overflow-hidden">
+      {parts.map((part, i) => (
+        <div
+          key={`${part.from ?? ""}>${part.to ?? ""}`}
+          ref={(el) => void (els.current[i] = el)}
+          data-smart-part={`${part.from ?? ""}>${part.to ?? ""}`}
+          className="absolute"
+          style={part.to ? place(part.to, to) : place(part.from!, from)}
+        >
+          {part.from && part.to ? (
+            <>
+              {img(pic(part.from, part.own), "from")}
+              {img(pic(part.to, part.own), "to")}
+            </>
+          ) : (
+            img(pic((part.to ?? part.from)!, part.own), part.to ? "to" : "from")
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** An overlay coming in: fading, or moving in from its own size away. */
 function animateOverlay(kind: Transition, duration: number, el: HTMLElement): void {
   if (kind === "instant") return;
-  if (kind === "dissolve") return void el.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: EASE });
+  // An overlay has nothing to match: Smart animate fades it in.
+  if (kind === "dissolve" || kind === "smart-animate") return void el.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: EASE });
   const [dx, dy] = FROM[kind.split("-")[1] as Way];
   el.animate([{ transform: `translate(${dx * 100}%, ${dy * 100}%)`, opacity: 0 }, { transform: "translate(0, 0)", opacity: 1 }], { duration, easing: EASE });
 }

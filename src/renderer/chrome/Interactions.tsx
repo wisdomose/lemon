@@ -16,6 +16,7 @@ import { cx } from "../ui/kit.js";
 const TRANSITIONS: { value: Transition; label: string }[] = [
   { value: "instant", label: "Instant" },
   { value: "dissolve", label: "Dissolve" },
+  { value: "smart-animate", label: "Smart animate" },
   { value: "slide-left", label: "Slide in ←" },
   { value: "slide-right", label: "Slide in →" },
   { value: "slide-up", label: "Slide in ↑" },

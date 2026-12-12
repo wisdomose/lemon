@@ -121,6 +121,10 @@ function app(): Uint8Array {
     const carousel = add(home, { type: "frame", name: "Carousel", x: 16, y: 470, width: 358, height: 100, layout: "horizontal", gap: 10, clip: true, scroll: "horizontal" });
     for (let i = 0; i < 5; i++) add(carousel, { type: "rectangle", name: `Slide card ${i}`, width: 150, height: 100, fill: i % 2 ? "#dbe7ff" : "#e9f7ee" });
     button(carousel, "Last card link", 0, 0, [{ trigger: "click", action: "navigate", destination: detail }], 150, 100);
+    // Smart animate: "Hero" is on both screens, small on Home and big on Detail.
+    add(home, { type: "rectangle", name: "Hero", x: 100, y: 100, width: 100, height: 60, fill: "#e5534b" });
+    add(detail, { type: "rectangle", name: "Hero", x: 20, y: 80, width: 350, height: 200, fill: "#e5534b" });
+    button(home, "Smart button", 220, 100, [{ trigger: "click", action: "navigate", destination: detail, transition: "smart-animate", duration: 800 }], 120, 60);
     button(detail, "Back", 16, 16, [{ trigger: "click", action: "back" }], 80, 40);
     button(menu, "Go to detail", 10, 10, [{ trigger: "click", action: "navigate", destination: detail }], 180, 40);
     button(sheet, "Close sheet", 135, 230, [{ trigger: "click", action: "close" }]);
@@ -347,7 +351,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
   it("swaps in another node while hovered, and toggles it on clicks", async () => {
     await present("Home");
     const like = await spot("Like");
-    const screen = page.locator("[data-frame] > div > img").first();
+    const screen = page.locator("[data-screen] > div > img").first();
     const plain = await screen.getAttribute("src");
     await like.hover();
     await expect.poll(() => like.locator("img").count()).toBe(1);
@@ -557,6 +561,35 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await until({ slide: "Feed" });
     await page.keyboard.press("Escape");
     await expect.poll(shown).toBeNull();
+  });
+
+  // ---- Smart animate ----
+  it("smart-animates the layers two screens share from one to the other", async () => {
+    await present("Home");
+    const heroes = await page.evaluate(() => {
+      const s = (window as unknown as W).lemon.scene.currentScene()!;
+      type N = { id: string; props: { name?: string }; children: N[] };
+      const all: N[] = [];
+      const walk = (n: N) => (all.push(n), n.children.forEach(walk));
+      walk(s.tree as unknown as N);
+      return all.filter((n) => n.props.name === "Hero").map((n) => n.id);
+    });
+    await (await spot("Smart button")).click();
+    const hero = page.locator(`[data-smart-part="${heroes[0]}>${heroes[1]}"]`);
+    // Mid-way, the hero is between its two sizes (100 → 350 wide, at the screen's scale).
+    const k = await page.locator("[data-frame]").evaluate((d) => d.getBoundingClientRect().width / 390);
+    const widths: number[] = [];
+    for (let i = 0; i < 20 && (await page.locator("[data-smart]").count()); i++) {
+      const b = await hero.boundingBox();
+      if (b) widths.push(b.width / k);
+      await page.waitForTimeout(40);
+    }
+    expect(widths.some((w) => w > 110 && w < 340)).toBe(true);
+    expect(widths.every((w, i) => i === 0 || w >= widths[i - 1]! - 0.5)).toBe(true);
+    // Then the screen itself, and nothing over it.
+    await until({ slide: "Detail", history: ["Home"] });
+    await expect.poll(() => page.locator("[data-smart]").count()).toBe(0);
+    expect(await page.locator("[data-screen]").evaluate((d) => getComputedStyle(d).visibility)).toBe("visible");
   });
 
   // ---- Shaders ----

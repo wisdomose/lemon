@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { ROOT_ID, type Interaction, type TreeNode } from "../src/doc/schema.js";
-import { contentBox, fixedLayers, fixedTop, hotspots, linksFrom, overlayFrames, overlaySpot, scrollAreas, scrollOf, viewportOf } from "../src/doc/prototype.js";
+import { contentBox, fixedLayers, fixedTop, hotspots, linksFrom, overlayFrames, overlaySpot, scrollAreas, smartParts, scrollOf, viewportOf } from "../src/doc/prototype.js";
 import * as store from "../src/doc/store.js";
 import { fileText, readFile } from "../src/doc/file.js";
 
@@ -107,5 +107,38 @@ describe("prototype model", () => {
     expect(overlaySpot("right", screen, { w: 300, h: 800 })).toEqual({ x: 100, y: 0 });
     expect(overlaySpot("below", screen, { w: 150, h: 200 }, { x: 300, y: 100, w: 80, h: 40 })).toEqual({ x: 250, y: 140 });
     expect(overlaySpot("below", screen, { w: 150, h: 200 }, { x: 20, y: 700, w: 80, h: 40 })).toEqual({ x: 20, y: 500 });
+  });
+});
+
+describe("smart animate", () => {
+  const n = (id: string, name: string | undefined, children: TreeNode[] = [], more: Record<string, unknown> = {}): TreeNode =>
+    ({ id, type: children.length ? "frame" : "rectangle", props: { ...(name ? { name } : {}), ...more }, children }) as unknown as TreeNode;
+
+  it("matches layers by name, level by level, gone ones first and new ones fading in", () => {
+    const a = n("A", "One", [n("a1", "Title"), n("a2", "Card", [n("a3", "Image"), n("a4", "Label")]), n("a5", "Old")]);
+    const b = n("B", "Two", [n("b1", "Card", [n("b3", "Image"), n("b6", "Badge")]), n("b2", "Title"), n("b7", "New")]);
+    expect(smartParts(a, b)).toEqual([
+      { from: "A", to: "B", own: true },
+      { from: "a5" },
+      { from: "a2", to: "b1", own: true },
+      { from: "a4" },
+      { from: "a3", to: "b3" },
+      { to: "b6" },
+      { from: "a1", to: "b2" },
+      { to: "b7" },
+    ]);
+  });
+
+  it("pairs repeated names in order, and leaves unnamed and hidden layers unmatched", () => {
+    const a = n("A", "One", [n("a1", "Dot"), n("a2", "Dot"), n("a3", undefined), n("a4", "Off", [], { enabled: false })]);
+    const b = n("B", "Two", [n("b1", "Dot"), n("b2", undefined), n("b3", "Dot"), n("b4", "Off")]);
+    expect(smartParts(a, b)).toEqual([
+      { from: "A", to: "B", own: true },
+      { from: "a3" },
+      { from: "a1", to: "b1" },
+      { to: "b2" },
+      { from: "a2", to: "b3" },
+      { to: "b4" },
+    ]);
   });
 });

@@ -118,7 +118,8 @@ screen; \`position\`: "center" | "top" | "bottom" | "left" | "right" | "below" (
 for menus); \`dim: false\` to not darken behind; \`closeOutside: false\` to stay open), "close" (the top
 overlay), "swap" (destination: any node, e.g. a component, shown in this node's place: while hovered,
 or toggled by clicks — hover states), "back", "url" (\`url\`). Transitions: "instant" | "dissolve" |
-"slide-left|right|up|down" | "push-left|right|up|down". Put "click" links on the buttons, tabs and rows
+"smart-animate" | "slide-left|right|up|down" | "push-left|right|up|down". "smart-animate" moves and
+resizes the layers both screens have with the same name (match names level by level), fading the rest. Put "click" links on the buttons, tabs and rows
 people press; "delay" on a frame (a splash screen moving on). Each screen of a flow is its own
 top-level frame, and so is each overlay (a sheet, a dialog, a menu: only as big as it is).
 Scrolling: a top-level frame taller than a screen gets \`viewportHeight\` (e.g. 844) and scrolls in

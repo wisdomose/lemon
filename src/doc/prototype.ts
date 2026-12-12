@@ -170,3 +170,47 @@ export function overlaySpot(position: OverlayPosition, screen: { w: number; h: n
       return { x: cx, y: cy };
   }
 }
+
+/**
+ * One layer of a Smart animate move: what it was in the screen left (`from`) and what it is in the
+ * screen shown (`to`). Both: the same layer, moved, resized and faded from one to the other; only `from`:
+ * gone, it fades out; only `to`: new, it fades in. `own`: the layer without what is inside it (its
+ * insides move as layers of their own).
+ */
+export interface SmartPart {
+  from?: string;
+  to?: string;
+  own?: boolean;
+}
+
+/**
+ * The layers Smart animate moves from screen `a` to screen `b`, bottom first: the screens themselves
+ * (without what they hold), then their layers, matched by name level by level as Figma and Pen match
+ * them (the first unused one of the same name). A matched pair holding layers matched in turn moves
+ * those one by one; any other pair moves as one picture.
+ */
+export function smartParts(a: TreeNode, b: TreeNode): SmartPart[] {
+  const out: SmartPart[] = [{ from: a.id, to: b.id, own: true }];
+  const shown = (n: TreeNode) => n.props.enabled !== false;
+  const level = (from: TreeNode, to: TreeNode) => {
+    const left = from.children.filter(shown);
+    const used = new Set<string>();
+    const pairs = to.children.filter(shown).map((t) => {
+      const name = t.props.name;
+      const f = name ? left.find((c) => !used.has(c.id) && c.props.name === name) : undefined;
+      if (f) used.add(f.id);
+      return [f, t] as const;
+    });
+    // What is gone goes under what stays.
+    for (const f of left) if (!used.has(f.id)) out.push({ from: f.id });
+    for (const [f, t] of pairs) {
+      if (!f) out.push({ to: t.id });
+      else if (t.children.some((c) => c.props.name && f.children.some((d) => d.props.name === c.props.name))) {
+        out.push({ from: f.id, to: t.id, own: true });
+        level(f, t);
+      } else out.push({ from: f.id, to: t.id });
+    }
+  };
+  level(a, b);
+  return out;
+}

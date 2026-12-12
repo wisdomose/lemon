@@ -303,6 +303,7 @@ export type OverlayPosition = "center" | "top" | "bottom" | "left" | "right" | "
 export type Transition =
   | "instant"
   | "dissolve"
+  | "smart-animate"
   | "slide-left"
   | "slide-right"
   | "slide-up"
