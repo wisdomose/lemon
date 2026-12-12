@@ -1,11 +1,24 @@
 // Present: the page's visible top-level frames shown one at a time, full screen, as slides (Pen's
 // "Slides and presentations"). Ctrl+Enter, the top bar's Present or the Slides panel's starts it at
 // the selected slide (or the one holding the selection); arrows, Space and Enter move between slides;
-// Escape returns to the canvas with the last slide shown selected.
-import type { TreeNode } from "../doc/schema.js";
+// Escape returns to the canvas with the last frame shown selected.
+//
+// It is also the prototype player (prototype.ts): pressing a node with a link goes where the link
+// says, with its transition, and "back" returns along the frames shown.
+import type { Interaction, Transition, TreeNode } from "../doc/schema.js";
 import { zoomToFit } from "./canvas/canvas.js";
-import { currentScene } from "./scene.js";
+import { bridge, currentScene } from "./scene.js";
 import { store } from "./store.js";
+
+export interface Presenting {
+  /** The top-level frame shown. */
+  slide: string;
+  fit: boolean;
+  /** The frames shown before, oldest first ("back" and R go along it). */
+  history: string[];
+  /** How the last move animates (none: at once). */
+  transition?: { kind: Transition; duration: number; back: boolean };
+}
 
 /** The slides: top-level frames not hidden, in layer order (the Slides panel's order). */
 export function slides(tree: TreeNode): TreeNode[] {
@@ -20,21 +33,45 @@ export function startPresenting(from?: string): void {
   if (!all.length) return;
   const picked = from ?? store.get().selection.at(-1);
   const slide = (picked && all.find((f) => f.id === picked || holds(f, picked))) || all[0]!;
-  store.set({ presenting: { slide: slide.id, fit: true }, cardMenu: null, urlEdit: null, browserLive: null });
+  store.set({ presenting: { slide: slide.id, fit: true, history: [] }, cardMenu: null, urlEdit: null, browserLive: null });
 }
 
-/** Moves by `step` slides, stopping at either end. */
+/** Moves by `step` slides in the Slides order, stopping at either end. */
 export function stepSlide(step: number): void {
   const p = store.get().presenting;
   const s = currentScene();
   if (!p || !s) return;
   const all = slides(s.tree);
   const i = all.findIndex((f) => f.id === p.slide);
-  const next = all[Math.min(all.length - 1, Math.max(0, i + step))];
-  if (next && next.id !== p.slide) store.set({ presenting: { ...p, slide: next.id } });
+  const next = all[Math.min(all.length - 1, Math.max(0, (i < 0 ? 0 : i) + step))];
+  if (next && next.id !== p.slide) store.set({ presenting: { ...p, slide: next.id, history: [...p.history, p.slide], transition: undefined } });
 }
 
-/** Back to the canvas, with the last slide shown selected and in view. */
+/** Does what a link says: go to its frame, go back, or open its address. */
+export function follow(link: Interaction): void {
+  const p = store.get().presenting;
+  const s = currentScene();
+  if (!p || !s) return;
+  const transition = (back: boolean) =>
+    link.transition && link.transition !== "instant" ? { kind: link.transition, duration: Math.max(0, link.duration ?? 300), back } : undefined;
+  if (link.action === "url") {
+    if (link.url) void bridge.browser.sidebar("open-external", link.url);
+  } else if (link.action === "back") {
+    const to = p.history.at(-1);
+    if (to) store.set({ presenting: { ...p, slide: to, history: p.history.slice(0, -1), transition: transition(true) } });
+  } else if (link.destination && link.destination !== p.slide && isScreen(s.tree, link.destination)) {
+    store.set({ presenting: { ...p, slide: link.destination, history: [...p.history, p.slide], transition: transition(false) } });
+  }
+}
+
+/** Back to the first frame shown (R). */
+export function restart(): void {
+  const p = store.get().presenting;
+  const first = p?.history[0];
+  if (p && first) store.set({ presenting: { ...p, slide: first, history: [], transition: undefined } });
+}
+
+/** Back to the canvas, with the last frame shown selected and in view. */
 export function stopPresenting(): void {
   const p = store.get().presenting;
   if (!p) return;
@@ -43,6 +80,9 @@ export function stopPresenting(): void {
   if (box) zoomToFit(true, box);
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
 }
+
+/** A frame Present can show: any top-level frame (a hidden one too, when a link leads there). */
+export const isScreen = (tree: TreeNode, id: string) => tree.children.some((f) => f.id === id && f.type === "frame");
 
 function holds(node: TreeNode, id: string): boolean {
   return node.children.some((c) => c.id === id || holds(c, id));

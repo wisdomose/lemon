@@ -111,6 +111,13 @@ Every node: \`name\`, \`x\`, \`y\` (relative to the parent; ignored inside a lay
 \`theme\` ({ axis: value } for itself and everything inside). Properties don't cascade: give each node
 everything it needs.
 
+Prototype links (played in Present, Ctrl+Enter): \`interactions\`, a list of
+\`{ trigger: "click" | "delay", delay?: ms, action: "navigate" | "back" | "url", destination?: id of a
+top-level frame, url?, transition?: "instant" | "dissolve" | "slide-left" | "slide-right" | "slide-up" |
+"slide-down" | "push-left" | "push-right" | "push-up" | "push-down", duration?: ms }\`. Put "click"
+links on the buttons, tabs and rows people press; "delay" on a frame (a splash screen moving on).
+Each screen of a flow is its own top-level frame.
+
 Sizes: pixels, \`"fill_container"\` (the parent's space; the parent needs a layout) or
 \`"fit_content"\` (hug the children; needs a layout and children), optionally with a fallback:
 \`"fit_content(400)"\`. No percentages. A parent can't fit children that all fill it.

@@ -21,6 +21,7 @@ import { findNode } from "../../render/screenshot.js";
 import { drawTextEditing } from "./text-edit.js";
 import { colorOf } from "../../doc/values.js";
 import { getSettings } from "../settings.js";
+import { linksFrom } from "../prototype.js";
 
 // Overlay look, measured from the reference captures.
 const SELECT = "#3d99ff";
@@ -422,6 +423,7 @@ function draw() {
     }
     if (st.hover && !st.selection.includes(st.hover) && !overlay.moving) outline(canvas, s.boxes.get(st.hover), accent(s, [st.hover]));
     drawSelection(canvas, s, st.selection);
+    drawLinks(canvas, s, st.selection);
     drawOverlay(canvas, s);
     for (const c of cursors.values()) drawCursor(canvas, c);
     canvas.restore();
@@ -1006,6 +1008,100 @@ function drawSelection(canvas: Canvas, s: Scene, ids: string[]) {
   }
   fill.delete();
   stroke.delete();
+}
+
+// ---- Prototype links -------------------------------------------------------------------------------
+const LINK_GAP = 14;
+const LINK_DOT = 6;
+
+/** The link handle (screen coordinates): just outside the right edge of the one selected node. Dragged onto a frame, it links the node there. */
+export function linkHandle(s: Scene, ids: string[]): [number, number] | null {
+  if (ids.length !== 1 || overlay.editing || overlay.moving || overlay.resizing || store.get().tool !== "move") return null;
+  const b = s.boxes.get(ids[0]!);
+  if (!b) return null;
+  const [x, y] = toScreen(b.x, b.y);
+  return [x + b.w * view.zoom + LINK_GAP, y + (b.h * view.zoom) / 2];
+}
+
+/**
+ * The selection's prototype links as arrows to the frames they lead to (from the selected nodes and
+ * what is inside them), the link handle, and a link being dragged out of it.
+ */
+function drawLinks(canvas: Canvas, s: Scene, ids: string[]) {
+  const { ck } = engine;
+  const stroke = new ck.Paint();
+  stroke.setAntiAlias(true);
+  stroke.setStyle(ck.PaintStyle.Stroke);
+  stroke.setStrokeWidth(1.5);
+  stroke.setColor(ck.parseColorString(SELECT));
+  const fill = new ck.Paint();
+  fill.setAntiAlias(true);
+  fill.setColor(ck.parseColorString(SELECT));
+  const screenBox = (b: Box) => {
+    const [x, y] = toScreen(b.x, b.y);
+    return { x, y, w: b.w * view.zoom, h: b.h * view.zoom };
+  };
+  /** A curve from (x1, y1) to (x2, y2), leaving and arriving sideways, with an arrowhead at the end. */
+  const arrow = (x1: number, y1: number, x2: number, y2: number, out: 1 | -1, into: 1 | -1) => {
+    const pull = Math.max(30, Math.abs(x2 - x1) / 2);
+    const path = new ck.PathBuilder().moveTo(x1, y1).cubicTo(x1 + out * pull, y1, x2 - into * pull, y2, x2, y2).detachAndDelete();
+    canvas.drawPath(path, stroke);
+    path.delete();
+    canvas.drawCircle(x1, y1, 3, fill);
+    const head = new ck.PathBuilder().addPolygon([x2, y2, x2 - into * 8, y2 - 4.5, x2 - into * 8, y2 + 4.5], true).detachAndDelete();
+    canvas.drawPath(head, fill);
+    head.delete();
+  };
+  if (!overlay.moving && !overlay.resizing) {
+    const roots = ids.map((id) => nodeIn(s, id)).filter((n): n is TreeNode => !!n);
+    for (const link of linksFrom(roots)) {
+      const from = s.boxes.get(link.from);
+      const to = s.boxes.get(link.to);
+      if (!from || !to || link.from === link.to) continue;
+      const a = screenBox(from);
+      const b = screenBox(to);
+      // Out of the side facing the frame, into the frame's near side, level where they overlap.
+      const right = b.x + b.w / 2 >= a.x + a.w / 2;
+      const x1 = right ? a.x + a.w : a.x;
+      const y1 = a.y + a.h / 2;
+      const x2 = right ? b.x : b.x + b.w;
+      const y2 = Math.min(b.y + b.h - 12, Math.max(b.y + 12, y1));
+      arrow(x1, y1, x2, y2, right ? 1 : -1, right ? 1 : -1);
+    }
+  }
+  const drag = overlay.link;
+  if (drag) {
+    const from = s.boxes.get(drag.from);
+    const target = drag.target ? s.boxes.get(drag.target) : undefined;
+    if (target) {
+      const t = screenBox(target);
+      stroke.setStrokeWidth(2);
+      canvas.drawRect(ck.XYWHRect(t.x, t.y, t.w, t.h), stroke);
+      stroke.setStrokeWidth(1.5);
+    }
+    if (from) {
+      const a = screenBox(from);
+      const [x2, y2] = toScreen(drag.to.x, drag.to.y);
+      const x1 = a.x + a.w + LINK_GAP;
+      const y1 = a.y + a.h / 2;
+      arrow(x1, y1, x2, y2, 1, x2 >= x1 ? 1 : -1);
+    }
+  }
+  const handle = drag ? null : linkHandle(s, ids);
+  if (handle) {
+    const [hx, hy] = handle;
+    canvas.drawCircle(hx, hy, LINK_DOT, fill);
+    const plus = new ck.Paint();
+    plus.setAntiAlias(true);
+    plus.setColor(ck.WHITE);
+    plus.setStyle(ck.PaintStyle.Stroke);
+    plus.setStrokeWidth(1.5);
+    canvas.drawLine(hx - 3, hy, hx + 3, hy, plus);
+    canvas.drawLine(hx, hy - 3, hx, hy + 3, plus);
+    plus.delete();
+  }
+  stroke.delete();
+  fill.delete();
 }
 
 /** The size pill ("764 × 270"), centred below a box (page coordinates). */

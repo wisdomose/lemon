@@ -177,6 +177,8 @@ export interface NodeProps {
   /** "absolute" takes the node out of its parent's layout, placed by x/y. Default "auto". */
   layoutPosition?: "auto" | "absolute";
   metadata?: { type: string; [key: string]: unknown };
+  /** Prototype links (Lemon's own; not in Pen's schema): what pressing the node, or time on a frame, does in Present. */
+  interactions?: Interaction[];
   /** Degrees counter-clockwise around the top-left corner. */
   rotation?: NumberOrVariable;
   /** Relative to the parent's top-left; ignored inside a layout. */
@@ -262,6 +264,33 @@ export interface NodeProps {
 }
 
 export type PropName = keyof NodeProps;
+
+/**
+ * One prototype link. `trigger`: "click" (pressing the node) or "delay" (`delay` ms after the frame
+ * holding it shows). `action`: "navigate" to `destination` (a top-level frame's id), "back" to the
+ * frame shown before, or "url" to open `url` in the browser. `transition` animates "navigate" and
+ * "back" over `duration` ms: "slide-*" moves the new frame in over the old, "push-*" moves both.
+ */
+export interface Interaction {
+  trigger: "click" | "delay";
+  delay?: number;
+  action: "navigate" | "back" | "url";
+  destination?: string;
+  url?: string;
+  transition?: Transition;
+  duration?: number;
+}
+export type Transition =
+  | "instant"
+  | "dissolve"
+  | "slide-left"
+  | "slide-right"
+  | "slide-up"
+  | "slide-down"
+  | "push-left"
+  | "push-right"
+  | "push-up"
+  | "push-down";
 
 /** The page itself (Pen's `document`): the parent of every top-level node. Never stored as a record. */
 export const ROOT_ID = "document";

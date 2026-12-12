@@ -9,6 +9,7 @@ import type { SidebarState } from "../main/browser-pages.js";
 import type { Variants } from "../agent/agent.js";
 import type { Attachment } from "../agent/attachments.js";
 import type { PromptPart } from "./agent/prompt-doc.js";
+import type { Presenting } from "./present.js";
 
 export type Tab = "agent" | "layers" | "slides" | "components" | "libraries";
 export type Tool = "move" | "rect" | "ellipse" | "polygon" | "icon" | "script" | "pen" | "text" | "frame" | "note" | "browser" | "hand" | "comment";
@@ -106,8 +107,8 @@ export interface EditorState {
   urlEdit: string | null;
   /** The browser node whose page is in use (a double-click): the pointer, wheel and keys go to the page. */
   browserLive: string | null;
-  /** Presenting (Ctrl+Enter): the slide shown, and whether it fits the screen or shows at 100%. */
-  presenting: { slide: string; fit: boolean } | null;
+  /** Presenting (Ctrl+Enter): the frame shown, how, and the frames shown before (present.ts). */
+  presenting: Presenting | null;
   /** A comment being written where the Comment tool clicked (on a node, from its corner, or on the page). */
   commentDraft: { node?: string; x: number; y: number } | null;
   /** The comment thread shown beside its pin. */
