@@ -24,6 +24,7 @@ interface Locator {
   textContent(): Promise<string | null>;
   evaluate<R>(fn: (e: Element) => R): Promise<R>;
   locator(selector: string, options?: { hasText?: string }): Locator;
+  first(): Locator;
 }
 interface Page {
   goto(url: string): Promise<unknown>;
@@ -198,7 +199,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
   // ---- Present as slides ----
   it("presents the slides from the selected one, moves with the keys and returns to the canvas", async () => {
     await present("Detail");
-    await expect.poll(() => page.locator("[data-presentation] span.tabular-nums").textContent()).toBe("3 / 9");
+    await expect.poll(() => page.locator("[data-presentation] span.tabular-nums").textContent()).toBe("3 / 5");
     await page.keyboard.press("ArrowRight");
     await until({ slide: "Feed" });
     await page.keyboard.press("Home");
@@ -213,7 +214,18 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect(selection).toEqual([await id("Plain")]);
   });
 
+  it("leaves frames only used as overlays out of the slides", async () => {
+    await present("Feed");
+    await page.keyboard.press("ArrowRight");
+    // Menu, Sheet, Modal and Tip open over screens: the next slide after Feed is Plain.
+    await until({ slide: "Plain" });
+    await page.keyboard.press("Escape");
+    await page.evaluate(async () => (window as unknown as W).lemon.store.store.set({ tab: "slides" }));
+    await expect.poll(() => page.locator("[data-slide]").count()).toBe(5);
+  });
+
   it("starts at the frame holding the selection", async () => {
+    // Sheet is an overlay, not a slide: its frame still presents when chosen.
     await select("Close sheet");
     await page.keyboard.press("Control+Enter");
     await until({ slide: "Sheet" });
@@ -314,8 +326,12 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
   it("swaps in another node while hovered, and toggles it on clicks", async () => {
     await present("Home");
     const like = await spot("Like");
+    const screen = page.locator("[data-frame] > div > img").first();
+    const plain = await screen.getAttribute("src");
     await like.hover();
     await expect.poll(() => like.locator("img").count()).toBe(1);
+    // The node swapped out is gone from the screen's picture, not just covered.
+    await expect.poll(() => screen.getAttribute("src")).not.toBe(plain);
     await page.mouse.move(700, 500);
     await expect.poll(() => like.locator("img").count()).toBe(0);
     const toggle = await spot("Toggle");
@@ -326,6 +342,30 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
   });
 
   // ---- Scrolling ----
+  it("Escape closes the top overlay first, then leaves", async () => {
+    await present("Home");
+    await (await spot("Sheet button")).click();
+    await until({ overlays: ["Sheet"] });
+    await page.keyboard.press("Escape");
+    await until({ slide: "Home", overlays: [] });
+    await page.keyboard.press("Escape");
+    await expect.poll(shown).toBeNull();
+  });
+
+  it("finds a scrolled screen where it was left on coming back", async () => {
+    await present("Feed");
+    const device = (await page.locator("[data-frame]").boundingBox())!;
+    await page.mouse.move(device.x + device.width / 2, device.y + device.height / 2);
+    await page.mouse.wheel(0, 500);
+    await expect.poll(() => page.locator("[data-scroll]").evaluate((e: Element) => e.scrollTop)).toBeGreaterThan(300);
+    const left = await page.locator("[data-scroll]").evaluate((e: Element) => e.scrollTop);
+    await (await spot("Home tab")).click();
+    await until({ slide: "Home" });
+    await page.keyboard.press("Backspace");
+    await until({ slide: "Feed" });
+    await expect.poll(() => page.locator("[data-scroll]").evaluate((e: Element) => e.scrollTop)).toBe(left);
+  });
+
   it("scrolls a frame with a viewport under its fixed header and tab bar, which stay pressable", async () => {
     await present("Feed");
     const device = (await page.locator("[data-frame]").boundingBox())!;

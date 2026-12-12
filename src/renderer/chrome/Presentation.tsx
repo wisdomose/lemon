@@ -62,7 +62,11 @@ function pictureOf(id: string, version: number, pixels: number, options: { trans
   return url;
 }
 
+/** Where each scrolling frame was left, so going back to it finds the same place (until the presentation ends). */
+const scrolled = new Map<string, number>();
+
 function clearPictures() {
+  scrolled.clear();
   pictures.forEach((u) => u && URL.revokeObjectURL(u));
   pictures.clear();
 }
@@ -124,7 +128,9 @@ function Shown({ p }: { p: Presenting }) {
   useEffect(() => {
     const el = root.current;
     el?.focus();
-    if (el && !document.fullscreenElement) void el.requestFullscreen?.().catch(() => {});
+    // Full screen keeps Escape for itself; the keyboard lock lets it close an overlay first (holding it still leaves).
+    const keyboard = (navigator as Navigator & { keyboard?: { lock(keys: string[]): Promise<void>; unlock(): void } }).keyboard;
+    if (el && !document.fullscreenElement) void el.requestFullscreen?.().then(() => keyboard?.lock(["Escape"])).catch(() => {});
     const onChange = () => !document.fullscreenElement && stopPresenting();
     const onResize = () => setScreen({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1 });
     document.addEventListener("fullscreenchange", onChange);
@@ -132,6 +138,7 @@ function Shown({ p }: { p: Presenting }) {
     return () => {
       document.removeEventListener("fullscreenchange", onChange);
       removeEventListener("resize", onResize);
+      keyboard?.unlock();
     };
   }, []);
 
@@ -143,7 +150,11 @@ function Shown({ p }: { p: Presenting }) {
       const next = ["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"];
       const back = ["ArrowLeft", "ArrowUp", "PageUp"];
       const key = e.key.toLowerCase();
-      if (e.key === "Escape") stopPresenting();
+      if (e.key === "Escape") {
+        const top = store.get().presenting?.overlays.at(-1);
+        if (top) closeOverlay(top.key);
+        else stopPresenting();
+      }
       else if (next.includes(e.key)) stepSlide(1);
       else if (back.includes(e.key)) stepSlide(-1);
       else if (e.key === "Home") stepSlide(-Infinity);
@@ -273,7 +284,10 @@ function FrameView({ node, transparent }: { node: TreeNode; transparent?: boolea
   const viewport = viewportOf(node, box);
   const fixed = fixedLayers(node, box);
   const fixedIds = fixed.map((f) => f.id);
-  const url = pictureOf(node.id, stage.version, stage.pixels, { transparent, hide: fixedIds.length ? fixedIds : undefined });
+  // A swapped node is left out of the picture: what is swapped in takes its place, whatever its size.
+  const swapped = Object.keys(swaps);
+  const hidden = [...fixedIds, ...swapped];
+  const url = pictureOf(node.id, stage.version, stage.pixels, { transparent, hide: hidden.length ? hidden : undefined });
   const swap = (id: string, to: string | null) => setSwaps((all) => (to ? { ...all, [id]: to } : Object.fromEntries(Object.entries(all).filter(([k]) => k !== id))));
   const spotsOf = (root: TreeNode, skip?: ReadonlySet<string>) => <Spots spots={hotspots(root, s.boxes, skip)} swaps={swaps} onSwap={swap} />;
 
@@ -286,13 +300,19 @@ function FrameView({ node, transparent }: { node: TreeNode; transparent?: boolea
   if (!viewport) return body;
   return (
     <div className="relative overflow-hidden" style={{ width: box.w * scale, height: viewport * scale }}>
-      <div data-scroll className="absolute inset-0 overflow-x-hidden overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div
+        data-scroll
+        ref={(el) => {
+          if (el && el.dataset.restored !== node.id) (el.scrollTop = scrolled.get(node.id) ?? 0), (el.dataset.restored = node.id);
+        }}
+        onScroll={(e) => scrolled.set(node.id, e.currentTarget.scrollTop)}
+        className="absolute inset-0 overflow-x-hidden overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {body}
       </div>
       {fixed.map((layer) => {
         const b = s.boxes.get(layer.id);
         if (!b) return null;
-        const pic = pictureOf(layer.id, stage.version, stage.pixels, { transparent: true });
+        const pic = pictureOf(layer.id, stage.version, stage.pixels, { transparent: true, hide: swapped.length ? swapped : undefined });
         const top = fixedTop({ ...b, y: b.y - box.y }, box.h, viewport);
         return (
           <div key={layer.id} data-fixed={layer.id} className="absolute" style={{ left: (b.x - box.x) * scale, top: top * scale, width: b.w * scale, height: b.h * scale }}>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { ROOT_ID, type Interaction, type TreeNode } from "../src/doc/schema.js";
-import { fixedLayers, fixedTop, hotspots, linksFrom, overlaySpot, viewportOf } from "../src/doc/prototype.js";
+import { fixedLayers, fixedTop, hotspots, linksFrom, overlayFrames, overlaySpot, viewportOf } from "../src/doc/prototype.js";
 import * as store from "../src/doc/store.js";
 import { fileText, readFile } from "../src/doc/file.js";
 
@@ -51,6 +51,19 @@ describe("prototype model", () => {
     expect(hotspots(frame, boxes).map((h) => [h.id, h.box.x, h.box.y])).toEqual([["btn", 20, 650], ["tab", 0, 750]]);
     expect(hotspots(frame, boxes, new Set(["bar"])).map((h) => h.id)).toEqual(["btn"]);
     expect(linksFrom([frame]).map((l) => l.from)).toEqual(["btn", "off", "tab"]);
+  });
+
+  it("knows frames only used as overlays (not slides)", () => {
+    const tree = node("document", {}, [
+      node("home", {}, [
+        node("menu-btn", { interactions: [{ trigger: "click", action: "overlay", destination: "menu" }] }),
+        node("both-btn", { interactions: [{ trigger: "click", action: "overlay", destination: "detail" }] }),
+      ]),
+      node("detail", { interactions: [{ trigger: "click", action: "navigate", destination: "detail" }] }),
+      node("menu"),
+    ]);
+    // "detail" also has a link going to it as a screen, so it stays a slide.
+    expect([...overlayFrames(tree)]).toEqual(["menu"]);
   });
 
   it("scrolls a frame taller than its viewport, keeping fixed layers at the top or the bottom", () => {

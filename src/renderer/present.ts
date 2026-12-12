@@ -10,6 +10,7 @@ import type { Box } from "../layout/layout.js";
 import { zoomToFit } from "./canvas/canvas.js";
 import { bridge, currentScene } from "./scene.js";
 import { store } from "./store.js";
+import { overlayFrames } from "../doc/prototype.js";
 
 export interface Presenting {
   /** The top-level frame shown. */
@@ -39,19 +40,21 @@ export interface Overlay {
 
 let overlayKeys = 0;
 
-/** The slides: top-level frames not hidden, in layer order (the Slides panel's order). */
+/** The slides: top-level frames not hidden, in layer order (the Slides panel's order); frames only used as overlays are left out. */
 export function slides(tree: TreeNode): TreeNode[] {
-  return tree.children.filter((n) => n.type === "frame" && n.props.enabled !== false);
+  const overlays = overlayFrames(tree);
+  return tree.children.filter((n) => n.type === "frame" && n.props.enabled !== false && !overlays.has(n.id));
 }
 
-/** Starts presenting: at `from`, else the slide that is or holds the selection, else the first. */
+/** Starts presenting: at `from`, else the frame that is or holds the selection, else the first slide. */
 export function startPresenting(from?: string): void {
   const s = currentScene();
   if (!s) return;
-  const all = slides(s.tree);
-  if (!all.length) return;
   const picked = from ?? store.get().selection.at(-1);
-  const slide = (picked && all.find((f) => f.id === picked || holds(f, picked))) || all[0]!;
+  // The chosen frame even when it isn't a slide (an overlay's frame), else the first slide.
+  const frames = s.tree.children.filter((f) => f.type === "frame" && f.props.enabled !== false);
+  const slide = (picked && frames.find((f) => f.id === picked || holds(f, picked))) || slides(s.tree)[0];
+  if (!slide) return;
   store.set({ presenting: { slide: slide.id, fit: true, history: [], overlays: [] }, cardMenu: null, urlEdit: null, browserLive: null });
 }
 

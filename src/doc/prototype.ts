@@ -20,6 +20,26 @@ export function linksFrom(roots: TreeNode[]): { from: string; to: string; action
   return out;
 }
 
+/**
+ * Frames used only as overlays (some link opens them over a screen, none goes to them): menus, sheets,
+ * dialogs. They are not slides.
+ */
+export function overlayFrames(tree: TreeNode): Set<string> {
+  const overlays = new Set<string>();
+  const screens = new Set<string>();
+  const walk = (n: TreeNode) => {
+    for (const i of interactionsOf(n)) {
+      if (!i.destination) continue;
+      if (i.action === "overlay") overlays.add(i.destination);
+      if (i.action === "navigate") screens.add(i.destination);
+    }
+    n.children.forEach(walk);
+  };
+  walk(tree);
+  for (const id of screens) overlays.delete(id);
+  return overlays;
+}
+
 /** The top-level frame holding a node (the node itself when it is one). */
 export function screenOf(tree: TreeNode, id: string): TreeNode | undefined {
   const holds = (n: TreeNode): boolean => n.id === id || n.children.some(holds);
