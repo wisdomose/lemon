@@ -14,7 +14,7 @@ It runs the TypeScript engine (`out/cli/host.mjs`) as a hidden helper. `node scr
 | Command | What it does |
 | --- | --- |
 | `lemon design FILE "prompt"` | An agent designs in FILE (saved as it goes). `-e out.png`, `--preview`, `--team "3 split"`, `--variants "2 layout"` |
-| `lemon export FILE -o out.png` | PNG, JPEG or WEBP. `--node ID`, `--scale 2` |
+| `lemon export FILE -o out.png` | PNG, JPEG, WEBP, or SVG/PDF (vectors, real text; a PDF page per frame). `--node ID`, `--scale 2` |
 | `lemon preview FILES…` | Live browser preview; follows edits from anything |
 | `lemon shell FILE` | Call MCP tools by hand: `get_app_state({})`, plain lines run as scripts. `--app` drives the open app |
 | `lemon inspect FILE` | Outline + problems |
@@ -36,4 +36,4 @@ While agents work, the view follows them, with their cursors on the canvas; move
 `--json` gives NDJSON. Settings live in `~/.lemon` (`LEMON_HOME`).
 Headless browser pages use Chromium via Playwright (`LEMON_CHROMIUM` to pick one).
 
-Limits: shader fills draw as stand-ins; no PDF/SVG export; Windows untested.
+Limits: shader fills draw as stand-ins. A PDF prints through Chromium (vectors); without one it holds pictures of its pages.

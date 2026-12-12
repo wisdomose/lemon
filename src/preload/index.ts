@@ -88,6 +88,7 @@ const bridge: Bridge = {
   reloadComments: () => ipcRenderer.invoke("comments:reload"),
   appCommand: (command) => ipcRenderer.invoke("app:command", command),
   saveExport: (bytes, name, ext) => ipcRenderer.invoke("export:save", bytes, name, ext),
+  printPdf: (pages) => ipcRenderer.invoke("export:pdf", pages),
   scripts: {
     onOutput: (fn) => {
       ipcRenderer.on("script:output", (_e, id, out) => fn(id, out));

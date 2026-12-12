@@ -70,8 +70,23 @@ const num = (v: unknown, vars: Vars, fallback: number) => {
 
 const MAX_CACHED = 4000;
 
+/** What a paragraph says and how (one style for all of it), for drawing it as text elsewhere (an SVG export). */
+export interface ParagraphInfo {
+  text: string;
+  face: FontFace;
+  size: number;
+  color: RGBA;
+  letterSpacing: number;
+}
+
 export class TextEngine {
   private cache = new Map<string, Paragraph>();
+  private infos = new WeakMap<Paragraph, ParagraphInfo>();
+
+  /** What `p` (one of this engine's paragraphs) says and how. */
+  info(p: Paragraph): ParagraphInfo | undefined {
+    return this.infos.get(p);
+  }
 
   constructor(
     readonly ck: CanvasKit,
@@ -121,6 +136,7 @@ export class TextEngine {
     const p = builder.build();
     builder.delete();
     this.cache.set(k, p);
+    this.infos.set(p, { text, face: used, size, color: paint, letterSpacing });
     if (this.cache.size > MAX_CACHED) {
       const [oldKey, old] = this.cache.entries().next().value!;
       this.cache.delete(oldKey);

@@ -31,7 +31,7 @@ interface Live {
 let browser: Promise<Browser> | undefined;
 
 /** One headless Chromium for the whole process, started the first time a page is needed. */
-function chromium(): Promise<Browser> {
+export function chromium(): Promise<Browser> {
   browser ??= (async () => {
     const { chromium } = await import("playwright-core");
     const executablePath = process.env.LEMON_CHROMIUM || undefined;

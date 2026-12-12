@@ -1,6 +1,7 @@
 // Pictures of a file opened headless (PNG), for export and the live preview: one node, or the whole canvas
 // (every top-level node), drawn the way the canvas draws it, script nodes' output and the browser nodes'
-// live pages included. Shader fills and effects run on the editor's GPU, so they draw as their stand-ins.
+// live pages included, and as SVG or PDF (vectors and real text). Shader fills and effects run on the
+// editor's GPU, so they draw as their stand-ins.
 import type { Image } from "canvaskit-wasm";
 import { getVars, toTree } from "../doc/store.js";
 import { facesUsed, layout, type Boxes } from "../layout/layout.js";
@@ -11,6 +12,8 @@ import { findNode } from "../render/screenshot.js";
 import type { TreeNode } from "../doc/schema.js";
 import type { OpenFile } from "./session.js";
 import type { Runtime } from "./runtime.js";
+import { recordSvg } from "../render/vector.js";
+import { picturePdf, printPdf } from "./pdf.js";
 
 export interface RenderOptions {
   /** The node to draw; the whole canvas when left out. */
@@ -72,27 +75,101 @@ export async function boxesOf(rt: Runtime, file: OpenFile, ids: string[]): Promi
   });
 }
 
+type Area = { x: number; y: number; w: number; h: number };
+
+/** What is drawn (one node, or every top-level node) and the part of the page it covers. */
+function drawnOf(file: OpenFile, page: TreeNode, boxes: Boxes, node?: string): { drawn: TreeNode[]; area: Area } {
+  if (node) {
+    const n = findNode(page, node);
+    const box = boxes.get(node);
+    if (!n || !box) throw new Error(`There is no node "${node}" in ${file.path}.`);
+    return { drawn: [n], area: box };
+  }
+  const drawn = page.children.filter((n) => n.props.enabled !== false && boxes.has(n.id));
+  if (!drawn.length) throw new Error(`${file.path} has nothing on its canvas.`);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of drawn) {
+    const b = boxes.get(n.id)!;
+    x0 = Math.min(x0, b.x), y0 = Math.min(y0, b.y), x1 = Math.max(x1, b.x + b.w), y1 = Math.max(y1, b.y + b.h);
+  }
+  return { drawn, area: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } };
+}
+
+/** The browser nodes' pages as they look now (for drawing them in). */
+async function livePages(rt: Runtime, file: OpenFile): Promise<Map<string, Image>> {
+  file.scripts.sync();
+  const shots = await file.pages.pictures().catch(() => new Map<string, Uint8Array>());
+  const images = new Map<string, Image>();
+  for (const [id, png] of shots) {
+    const img = rt.engine.ck.MakeImageFromEncoded(png);
+    if (img) images.set(id, img);
+  }
+  return images;
+}
+
+export interface SvgExportOptions {
+  node?: string;
+  transparent?: boolean;
+  /** Leave the fonts out (smaller; the viewer must have them). */
+  noFonts?: boolean;
+}
+
+/** One node, or the whole canvas, as SVG (vectors and real text; see render/vector.ts). */
+export async function renderSvg(rt: Runtime, file: OpenFile, o: SvgExportOptions = {}): Promise<{ svg: string; width: number; height: number }> {
+  const { page, vars, boxes } = await laidOut(rt, file);
+  const { drawn, area } = drawnOf(file, page, boxes, o.node);
+  return { svg: await svgOf(rt, file, drawn, area, vars, boxes, o), width: area.w, height: area.h };
+}
+
+async function svgOf(rt: Runtime, file: OpenFile, drawn: TreeNode[], area: Area, vars: ReturnType<typeof getVars>, boxes: Boxes, o: SvgExportOptions): Promise<string> {
+  const { ck, text } = rt.engine;
+  const images = await livePages(rt, file);
+  try {
+    return await recordSvg(ck, text, { area, background: !o.transparent, embedFonts: !o.noFonts }, (kit, canvas) => {
+      const ctx = { ck: kit, text, vars, boxes, assets: assetLookup(file.doc), scripts: (id: string) => file.scripts.output(id), pages: (id: string) => images.get(id) };
+      for (const n of drawn) drawNode(ctx, canvas, n);
+    });
+  } finally {
+    for (const img of images.values()) img.delete();
+  }
+}
+
+/**
+ * A PDF: one page for the node, or a page for each top-level frame of the canvas, each at its own size,
+ * in vectors with real text (the SVG printed by Chromium).
+ */
+export async function renderPdf(rt: Runtime, file: OpenFile, o: { node?: string; scale?: number } = {}): Promise<{ bytes: Uint8Array; vector: boolean; pages: number }> {
+  const { page, vars, boxes } = await laidOut(rt, file);
+  const { drawn } = drawnOf(file, page, boxes, o.node);
+  const pages: { svg: string; w: number; h: number }[] = [];
+  for (const n of drawn) {
+    const b = boxes.get(n.id)!;
+    pages.push({ svg: await svgOf(rt, file, [n], b, vars, boxes, {}), w: b.w, h: b.h });
+  }
+  try {
+    return { bytes: await printPdf(pages), vector: true, pages: pages.length };
+  } catch {
+    // No Chromium to print with: pictures of the pages.
+    const { ck } = rt.engine;
+    const pictures = [];
+    for (const n of drawn) {
+      const b = boxes.get(n.id)!;
+      const r = await render(rt, file, { node: n.id, scale: o.scale ?? 2 });
+      const img = ck.MakeImageFromEncoded(r.bytes);
+      if (!img) throw new Error("Could not draw a page of the PDF.");
+      const rgba = img.readPixels(0, 0, { width: r.width, height: r.height, colorType: ck.ColorType.RGBA_8888, alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB });
+      img.delete();
+      if (!rgba) throw new Error("Could not draw a page of the PDF.");
+      pictures.push({ w: b.w, h: b.h, pw: r.width, ph: r.height, rgba: new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength) });
+    }
+    return { bytes: picturePdf(pictures), vector: false, pages: pictures.length };
+  }
+}
+
 export async function render(rt: Runtime, file: OpenFile, o: RenderOptions = {}): Promise<Rendered> {
   const { ck, text } = rt.engine;
   const { page, vars, boxes } = await laidOut(rt, file);
-  let area: { x: number; y: number; w: number; h: number };
-  let drawn: TreeNode[];
-  if (o.node) {
-    const node = findNode(page, o.node);
-    const box = boxes.get(o.node);
-    if (!node || !box) throw new Error(`There is no node "${o.node}" in ${file.path}.`);
-    area = box;
-    drawn = [node];
-  } else {
-    drawn = page.children.filter((n) => n.props.enabled !== false && boxes.has(n.id));
-    if (!drawn.length) throw new Error(`${file.path} has nothing on its canvas.`);
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const n of drawn) {
-      const b = boxes.get(n.id)!;
-      x0 = Math.min(x0, b.x), y0 = Math.min(y0, b.y), x1 = Math.max(x1, b.x + b.w), y1 = Math.max(y1, b.y + b.h);
-    }
-    area = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  }
+  const { drawn, area } = drawnOf(file, page, boxes, o.node);
   let scale = o.scale && o.scale > 0 ? o.scale : 1;
   if (o.maxSide) scale = Math.min(scale, o.maxSide / Math.max(area.w, area.h, 1));
   // CanvasKit's surfaces stop somewhere past 16k pixels a side.
@@ -101,13 +178,7 @@ export async function render(rt: Runtime, file: OpenFile, o: RenderOptions = {})
   const height = Math.max(1, Math.round(area.h * scale));
 
   // What the script nodes show, and the browser nodes' pages that are open.
-  file.scripts.sync();
-  const shots = await file.pages.pictures().catch(() => new Map<string, Uint8Array>());
-  const images = new Map<string, Image>();
-  for (const [id, png] of shots) {
-    const img = ck.MakeImageFromEncoded(png);
-    if (img) images.set(id, img);
-  }
+  const images = await livePages(rt, file);
   const surface = ck.MakeSurface(width, height);
   if (!surface) throw new Error("Could not make a drawing surface that big; try a smaller --scale.");
   try {

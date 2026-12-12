@@ -30,7 +30,7 @@ import { placeLibraryShader } from "../main/shader-library.js";
 import { appState, serveAgent, startMcpServer, type McpHost } from "../main/mcp.js";
 import { TOOLS } from "../mcp/tools.js";
 import { OpenFile, type OpenOptions } from "./session.js";
-import { boxesOf, frames, inspect, render, type RenderOptions } from "./render.js";
+import { boxesOf, frames, inspect, render, renderPdf, renderSvg, type RenderOptions } from "./render.js";
 import { runtime, openInBrowser, type Runtime } from "./runtime.js";
 import { closeBrowser } from "./pages.js";
 import * as config from "./config.js";
@@ -225,6 +225,14 @@ const methods: Record<string, (rt: Runtime, p: Params) => unknown> = {
   render: async (rt, p) => {
     const r = await render(rt, fileOf(p.file), p as RenderOptions);
     return { data: Buffer.from(r.bytes).toString("base64"), mime: r.mime, width: r.width, height: r.height };
+  },
+  svg: async (rt, p) => {
+    const r = await renderSvg(rt, fileOf(p.file), { ...(str(p.node) ? { node: String(p.node) } : {}), transparent: p.transparent === true, noFonts: p.noFonts === true });
+    return { svg: r.svg, width: r.width, height: r.height };
+  },
+  pdf: async (rt, p) => {
+    const r = await renderPdf(rt, fileOf(p.file), { ...(str(p.node) ? { node: String(p.node) } : {}), ...(typeof p.scale === "number" ? { scale: p.scale } : {}) });
+    return { data: Buffer.from(r.bytes).toString("base64"), vector: r.vector, pages: r.pages };
   },
   state: (rt) => ({ text: appState(mcpHost(rt)) }),
 

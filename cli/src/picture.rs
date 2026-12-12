@@ -15,7 +15,7 @@ impl Format {
     /// The format a file name asks for, by its extension.
     pub fn of(name: &str) -> Result<Format> {
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
-        Format::named(&ext).ok_or_else(|| if ext.is_empty() { anyhow!("Give the picture an extension: .png, .jpg or .webp.") } else { anyhow!("Lemon writes PNG, JPEG and WEBP pictures, not .{ext}.") })
+        Format::named(&ext).ok_or_else(|| if ext.is_empty() { anyhow!("Give the file an extension: .png, .jpg, .webp, .svg or .pdf.") } else { anyhow!("Lemon exports PNG, JPEG, WEBP, SVG and PDF, not .{ext}.") })
     }
 
     pub fn named(name: &str) -> Option<Format> {

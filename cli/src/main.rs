@@ -39,10 +39,10 @@ struct Cli {
 enum Cmd {
     /// Design with the agent: edits FILE (made if it isn't there) and saves as it goes.
     Design(DesignArgs),
-    /// Write a picture of a file, a frame or any node (PNG, JPEG or WEBP, by the extension).
+    /// Export a file, a frame or any node: PNG, JPEG or WEBP pictures, or SVG and PDF in vectors with real text (by the extension). A PDF has a page for each frame.
     Export {
         file: PathBuf,
-        /// The picture to write (.png, .jpg or .webp).
+        /// The file to write (.png, .jpg, .webp, .svg or .pdf).
         #[arg(short, long)]
         out: PathBuf,
         /// The node to draw (`lemon inspect` lists them); the whole canvas when left out.
@@ -201,7 +201,7 @@ struct DesignArgs {
     /// More variations after the first: "2 layout" or "3 style".
     #[arg(long)]
     variants: Option<String>,
-    /// Write a picture of the result when done (.png, .jpg or .webp).
+    /// Export the result when done (.png, .jpg, .webp, .svg or .pdf).
     #[arg(short, long)]
     export: Option<PathBuf>,
     #[arg(long, default_value_t = 2.0)]
@@ -551,14 +551,26 @@ fn open_existing(h: &Host, file: &Path) -> Result<String> {
 
 /// Writes a picture of `file` (or its node) to `out`; the format is the extension's.
 pub fn export(h: &Host, file: &str, out: &Path, node: Option<&str>, scale: f64) -> Result<String> {
-    let format = picture::Format::of(&out.to_string_lossy())?;
+    let name = out.to_string_lossy().to_lowercase();
     let mut p = json!({ "file": file, "scale": scale });
     if let Some(n) = node {
         p["node"] = json!(n);
     }
-    let r = h.call("render", p)?;
-    let png = base64::engine::general_purpose::STANDARD.decode(r["data"].as_str().unwrap_or(""))?;
-    let bytes = picture::convert(png, format)?;
+    let b64 = |r: &Value| base64::engine::general_purpose::STANDARD.decode(r["data"].as_str().unwrap_or(""));
+    // SVG and PDF are drawn as vectors with real text; the others are pictures.
+    let bytes = if name.ends_with(".svg") {
+        h.call("svg", p)?["svg"].as_str().unwrap_or("").as_bytes().to_vec()
+    } else if name.ends_with(".pdf") {
+        let r = h.call("pdf", p)?;
+        if r["vector"].as_bool() == Some(false) {
+            ui::info(&ui::dim("No Chromium to print with, so the PDF holds pictures of its pages (set LEMON_CHROMIUM or run `npx playwright install chromium` for vectors)."));
+        }
+        b64(&r)?
+    } else {
+        let format = picture::Format::of(&out.to_string_lossy())?;
+        let png = b64(&h.call("render", p)?)?;
+        picture::convert(png, format)?
+    };
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }

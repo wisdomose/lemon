@@ -60,7 +60,9 @@ jobs:
           ./lemon inspect smoke.pen --depth 1
           ./lemon export smoke.pen -o smoke.png
           ./lemon export smoke.pen -o smoke.webp
-          test -s smoke.png && test -s smoke.webp
+          ./lemon export smoke.pen -o smoke.svg
+          ./lemon export smoke.pen -o smoke.pdf
+          test -s smoke.png && test -s smoke.webp && test -s smoke.svg && head -c 5 smoke.pdf | grep -q "%PDF"
           rm smoke.*
 
       - uses: actions/upload-artifact@v7
