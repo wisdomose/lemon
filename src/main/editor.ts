@@ -131,6 +131,11 @@ export class Editor implements FileTab {
   /** The canvas's selected node ids, as the window reports them (for outside agents). */
   selection: string[] = [];
 
+  /** An outside agent points the person at these elements (MCP highlight): the canvas goes to them. */
+  highlight(ids: string[], note: string | undefined, who: string): void {
+    if (reachable(this.page)) this.page.send("canvas:highlight", { ids, ...(note ? { note } : {}), who });
+  }
+
   /** Opens `path` (a design file, or a raw .yjs state for developer captures), or a new file. */
   constructor(
     private readonly shared: Shared,

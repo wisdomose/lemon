@@ -38,13 +38,37 @@ async function laidOut(rt: Runtime, file: OpenFile): Promise<{ page: TreeNode; v
   return { page, vars, boxes: layout(page, vars, rt.engine.text) };
 }
 
-/** The top-level nodes, where they are and how big. */
-export async function frames(rt: Runtime, file: OpenFile): Promise<{ id: string; name: string; type: string; x: number; y: number; width: number; height: number }[]> {
-  const { page, boxes } = await laidOut(rt, file);
+/** A short fingerprint of a string (FNV-1a), to tell when a frame's picture is out of date. */
+function fingerprint(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+}
+
+/**
+ * The top-level nodes, where they are and how big, each with `sig`: it changes when its picture would,
+ * so the preview draws again only the frames that changed.
+ */
+export async function frames(rt: Runtime, file: OpenFile): Promise<{ id: string; name: string; type: string; x: number; y: number; width: number; height: number; sig: string }[]> {
+  const { page, vars, boxes } = await laidOut(rt, file);
+  const shared = JSON.stringify(vars);
   return page.children.flatMap((n) => {
     const b = boxes.get(n.id);
     if (!b || n.props.enabled === false) return [];
-    return [{ id: n.id, name: String(n.props.name ?? n.type), type: n.type, x: b.x, y: b.y, width: b.w, height: b.h }];
+    const tree = JSON.stringify(n);
+    // Script output and live pages change without the tree changing: those frames follow every edit.
+    const live = /"type":"(script|browser)"/.test(tree) ? String(file.version) : "";
+    return [{ id: n.id, name: String(n.props.name ?? n.type), type: n.type, x: b.x, y: b.y, width: b.w, height: b.h, sig: fingerprint(`${shared}|${tree}|${b.w}x${b.h}|${live}`) }];
+  });
+}
+
+/** Where these nodes are on the canvas, with their names (those that are there). */
+export async function boxesOf(rt: Runtime, file: OpenFile, ids: string[]): Promise<{ id: string; name: string; x: number; y: number; w: number; h: number }[]> {
+  const { page, boxes } = await laidOut(rt, file);
+  return ids.flatMap((id) => {
+    const b = boxes.get(id);
+    const n = findNode(page, id);
+    return b && n ? [{ id, name: String(n.props.name ?? n.type), x: b.x, y: b.y, w: b.w, h: b.h }] : [];
   });
 }
 

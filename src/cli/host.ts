@@ -30,7 +30,7 @@ import { placeLibraryShader } from "../main/shader-library.js";
 import { appState, serveAgent, startMcpServer, type McpHost } from "../main/mcp.js";
 import { TOOLS } from "../mcp/tools.js";
 import { OpenFile, type OpenOptions } from "./session.js";
-import { frames, inspect, render, type RenderOptions } from "./render.js";
+import { boxesOf, frames, inspect, render, type RenderOptions } from "./render.js";
 import { runtime, openInBrowser, type Runtime } from "./runtime.js";
 import { closeBrowser } from "./pages.js";
 import * as config from "./config.js";
@@ -68,6 +68,12 @@ function open(rt: Runtime, path: string, o: OpenOptions = {}): OpenFile {
     f = new OpenFile(rt, abs, o);
     files.set(abs, f);
     f.onChanged((x) => notify("changed", { file: x.path, version: x.version }));
+    const file = f;
+    f.onAgent((e) => {
+      // A highlight carries where its elements are, so the preview can go to them.
+      if (e.type === "highlight") void boxesOf(rt, file, e.ids).then((boxes) => notify("agent", { file: file.path, event: { ...e, boxes } }), () => undefined);
+      else notify("agent", { file: file.path, event: e });
+    });
   }
   shown = f;
   return f;

@@ -19,6 +19,14 @@ It runs the TypeScript engine (`out/cli/host.mjs`) as a hidden helper.
 | `lemon connect claude` | Register `lemon mcp` with an agent CLI |
 | `lemon status` / `models` / `providers` / `images` / `servers` / `codex` / `library` | Setup |
 
+**The preview** (`lemon preview`, or `--preview` on `design`, `mcp`, `serve`) looks like the app,
+dark by default (`T` for light). The design fills the window; drag or scroll to move, Ctrl+scroll to zoom.
+While agents work, the view follows them, with their cursors on the canvas; move the view and it stops,
+`F` follows again. The Activity panel folds away with `A`. Click a frame to download it.
+
+**`highlight`** is an MCP tool for outside agents: they point at elements with a note, and the app
+(or the preview) goes to them and outlines them.
+
 `--json` gives NDJSON. Settings live in `~/.lemon` (`LEMON_HOME`).
 Headless browser pages use Chromium via Playwright (`LEMON_CHROMIUM` to pick one).
 

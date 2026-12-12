@@ -1,149 +1,763 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lemon preview</title>
 <style>
-  :root { --bg: #f4f3ef; --panel: #fff; --ink: #1c1b18; --muted: #77746b; --line: #e3e1da; --lemon: #f2c200; --ok: #1f9d55; --bad: #d64545; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #161614; --panel: #1f1f1c; --ink: #eceae4; --muted: #9a978d; --line: #2e2d29; } }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); display: grid; grid-template-columns: 1fr 320px; height: 100vh; }
-  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
-  header b { font-size: 15px; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--lemon); }
-  .live { margin-left: auto; color: var(--muted); font-size: 12px; }
-  .live.off { color: var(--bad); }
-  main { overflow: auto; padding: 18px; }
-  aside { border-left: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 14px 16px; font-size: 13px; }
-  aside h2, main h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
-  .file { margin-bottom: 28px; }
-  .file h2 { display: flex; gap: 10px; align-items: baseline; }
-  .file h2 a { text-transform: none; letter-spacing: 0; font-weight: 400; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: zoom-in; }
-  .card .pic { background: repeating-conic-gradient(var(--line) 0 25%, transparent 0 50%) 0 0 / 16px 16px; display: grid; place-items: center; aspect-ratio: 4 / 3; }
-  .card img { max-width: 100%; max-height: 100%; display: block; transition: opacity .2s; }
-  .card img.stale { opacity: .55; }
-  .card .meta { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--line); }
-  .card .meta span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
-  .empty { color: var(--muted); padding: 30px 0; }
-  .ev { padding: 5px 0; border-bottom: 1px dashed var(--line); }
-  .ev .who { color: var(--muted); }
-  .now { padding: 8px 10px; margin-bottom: 8px; border-radius: 8px; background: color-mix(in srgb, var(--lemon) 18%, transparent); }
-  .now::before { content: "● "; color: var(--lemon); animation: pulse 1.2s infinite; }
-  @keyframes pulse { 50% { opacity: .3; } }
-  .ev.ok::before { content: "✓ "; color: var(--ok); }
-  .ev.bad::before { content: "✗ "; color: var(--bad); }
-  .ev.say { white-space: pre-wrap; }
-  a { color: inherit; }
-  dialog { border: 0; padding: 0; background: transparent; max-width: 96vw; max-height: 96vh; }
-  dialog::backdrop { background: rgba(0,0,0,.72); }
-  dialog img { max-width: 96vw; max-height: 90vh; display: block; border-radius: 6px; background: #fff; }
-  dialog .bar { display: flex; gap: 12px; justify-content: center; padding: 8px; color: #fff; font-size: 13px; }
-  dialog .bar a { color: #fff; }
+/* Lemon's own tokens (src/renderer/theme.css): dark is the app's default, light on .light. */
+@font-face { font-family: "Selawik"; font-weight: 350; src: url("/fonts/selawksl.ttf") format("truetype"); }
+@font-face { font-family: "Selawik"; font-weight: 400; src: url("/fonts/selawk.ttf") format("truetype"); }
+@font-face { font-family: "Selawik"; font-weight: 600; src: url("/fonts/selawksb.ttf") format("truetype"); }
+:root {
+  --canvas: #18181b; --island: #27272a; --ring: #ffffff14; --fg: #f4f4f5; --text: #c8c8c8; --muted: #a1a1aa;
+  --line: #313134; --field: #37373a; --hover: #ffffff0f; --seg: #4e4e51; --blue: #3d99ff; --amber: #f59e0b;
+  --ok: #4ade80; --bad: #f87171; --frame-empty: #222225; --shadow: inset 0 0 0 1px var(--ring), 0 12px 32px #00000040;
+  color-scheme: dark;
+}
+.light {
+  --canvas: #f6f6f6; --island: #fafafa; --ring: #00000014; --fg: #18181b; --text: #27272a; --muted: #71717a;
+  --line: #ebebeb; --field: #efefef; --hover: #0000000a; --seg: #ffffff; --ok: #16a34a; --bad: #dc2626;
+  --frame-empty: #ececee; --shadow: inset 0 0 0 1px var(--ring), 0 12px 32px #00000012;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { background: var(--canvas); color: var(--text); font: 400 13px/18px "Segoe UI", "Selawik", -apple-system, system-ui, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+a { color: inherit; }
+
+/* The canvas: frames at their places, moved and scaled as one. */
+#stage { position: fixed; inset: 0; overflow: hidden; cursor: default; touch-action: none; }
+#stage.panning { cursor: grabbing; }
+#world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+#world.glide { transition: transform .55s cubic-bezier(.4, 0, .2, 1); }
+.frame { position: absolute; background: var(--frame-empty); }
+.frame img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; transition: opacity .25s; pointer-events: none; }
+.frame img:not([src]) { display: none; }
+.frame img.stale { opacity: .82; }
+.frame .name { position: absolute; left: 0; bottom: 100%; transform-origin: 0 100%; transform: scale(calc(1 / var(--z))); padding-bottom: 6px; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.frame.sel { outline: calc(2px / var(--z)) solid var(--blue); }
+.frame.sel .name { color: var(--blue); }
+.frame:hover:not(.sel) { outline: calc(1px / var(--z)) solid var(--blue); }
+
+/* Where an agent is working: its box and its cursor with its name, as on the app's canvas. */
+.focus { position: absolute; border: calc(1.5px / var(--z)) solid var(--c); border-radius: calc(3px / var(--z)); background: color-mix(in srgb, var(--c) 7%, transparent); pointer-events: none; transition: left .45s, top .45s, width .45s, height .45s, opacity .6s; }
+.cursor { position: absolute; width: 0; height: 0; pointer-events: none; transition: left .45s cubic-bezier(.4, 0, .2, 1), top .45s cubic-bezier(.4, 0, .2, 1), opacity .6s; }
+.cursor > div { transform-origin: 0 0; transform: scale(calc(1 / var(--z))); }
+.cursor svg { display: block; filter: drop-shadow(0 1px 2px #0006); }
+.cursor span { position: absolute; left: 12px; top: 14px; padding: 0 5px; border-radius: 3px; background: var(--c); color: #fff; font-size: 11px; font-weight: 600; line-height: 17px; white-space: nowrap; }
+.gone { opacity: 0; }
+/* What an agent pointed at (its highlight tool). */
+.hl { position: absolute; border: calc(2px / var(--z)) solid var(--amber); border-radius: calc(4px / var(--z)); background: color-mix(in srgb, var(--amber) 9%, transparent); pointer-events: none; animation: hl-in .3s ease-out; transition: opacity .6s; }
+.hl .tab { position: absolute; left: calc(-2px / var(--z)); bottom: 100%; transform-origin: 0 100%; transform: scale(calc(1 / var(--z))); margin-bottom: 4px; max-width: 360px; width: max-content; padding: 4px 8px; border-radius: 6px; background: var(--amber); color: #18181b; font-weight: 600; font-size: 12px; line-height: 16px; }
+@keyframes hl-in { from { opacity: 0; } }
+
+/* Floating islands, as in the app. */
+.island { position: fixed; background: var(--island); box-shadow: var(--shadow); border-radius: 20px; color: var(--fg); }
+/* Two islands up top, as the app has: the files on the left, the rest on the right. */
+#top, #topRight { top: 8px; height: 42px; display: flex; align-items: center; gap: 10px; border-radius: 14px; }
+#top { left: 8px; max-width: calc(100vw - 200px); padding: 0 6px 0 14px; }
+#topRight { right: 8px; padding: 0 6px 0 14px; }
+.logo { display: flex; align-items: center; gap: 8px; font-weight: 600; white-space: nowrap; }
+.logo i { width: 10px; height: 10px; border-radius: 50%; background: #facc15; box-shadow: 0 0 0 3px #facc1533; }
+.seg { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--field); min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.seg button { height: 26px; padding: 0 10px; border-radius: 7px; color: var(--muted); white-space: nowrap; }
+.seg button.on { background: var(--seg); color: var(--fg); box-shadow: 0 1px 2px #0000001f; }
+.seg button:hover:not(.on) { color: var(--fg); }
+.grow { flex: 1; }
+.live { display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+.live i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.live.off i { background: var(--bad); }
+.icon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); flex: none; }
+.icon:hover { background: var(--hover); color: var(--fg); }
+.icon svg { width: 16px; height: 16px; }
+
+#zoom { left: 8px; bottom: 8px; height: 40px; display: flex; align-items: center; padding: 0 4px; gap: 2px; border-radius: 12px; }
+#zoom .pct { min-width: 52px; height: 30px; border-radius: 8px; text-align: center; color: var(--fg); font-variant-numeric: tabular-nums; }
+#zoom .pct:hover { background: var(--hover); }
+
+#bar { left: 50%; bottom: 8px; transform: translateX(-50%); height: 40px; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 14px; border-radius: 12px; max-width: calc(100vw - 420px); }
+#bar .what { color: var(--fg); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#bar .dim { color: var(--muted); white-space: nowrap; margin-right: 6px; font-variant-numeric: tabular-nums; }
+#bar a { height: 28px; padding: 0 9px; border-radius: 8px; display: inline-flex; align-items: center; text-decoration: none; color: var(--text); background: var(--field); font-size: 12px; font-weight: 600; }
+#bar a:hover { color: var(--fg); background: var(--seg); }
+
+#follow { top: 58px; left: 50%; transform: translateX(-50%); height: 34px; display: none; align-items: center; gap: 8px; padding: 0 14px 0 12px; border-radius: 999px; font-weight: 600; }
+#follow.show { display: flex; }
+#follow i { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--blue)); }
+#follow.busy i { animation: pulse 1.4s infinite; }
+#follow.following { color: var(--muted); font-weight: 400; cursor: default; }
+@keyframes pulse { 50% { opacity: .35; } }
+
+/* What the agents do: floating, and folds away to a pill. */
+#activity { top: 58px; right: 8px; bottom: 56px; width: 340px; display: flex; flex-direction: column; overflow: hidden; }
+#activity header { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); flex: none; }
+#activity header b { font-weight: 600; color: var(--fg); }
+#activity header .status { flex: 1; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#log { flex: 1; overflow-y: auto; padding: 10px 14px 16px; user-select: text; }
+#log::-webkit-scrollbar { width: 10px; }
+#log::-webkit-scrollbar-thumb { background: #ffffff2e; border-radius: 99px; border: 3px solid transparent; background-clip: padding-box; }
+.light #log::-webkit-scrollbar-thumb { background: #00000030; background-clip: padding-box; }
+.empty { color: var(--muted); padding: 24px 6px; text-align: center; }
+.head { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; color: var(--fg); font-weight: 600; }
+.head:first-child { margin-top: 2px; }
+.head small { color: var(--muted); font-weight: 400; }
+.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--c); }
+.step { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; margin: 2px 0; border-radius: 8px; background: var(--field); color: var(--text); }
+.step .st { width: 14px; height: 18px; flex: none; display: grid; place-items: center; }
+.step.ok .st { color: var(--ok); }
+.step.bad .st { color: var(--bad); }
+.step.bad { color: var(--fg); }
+.step .err { display: block; color: var(--bad); font-size: 12px; margin-top: 2px; }
+.step .sub { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.step.go { cursor: pointer; }
+.step.go:hover { background: var(--seg); }
+.spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--muted); border-top-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.say { margin: 8px 0; color: var(--text); line-height: 19px; }
+.say p { margin: 0 0 8px; }
+.say ul { margin: 0 0 8px; padding-left: 18px; }
+.say code { font-family: ui-monospace, monospace; font-size: 12px; background: var(--field); padding: 0 4px; border-radius: 4px; }
+.say b { color: var(--fg); font-weight: 600; }
+.note { color: var(--muted); font-size: 12px; margin: 6px 0; }
+.note.end { text-align: center; margin: 10px 0 4px; }
+.note.bad { color: var(--bad); }
+.file-tag { color: var(--muted); font-weight: 400; font-size: 11px; }
+#activity.min { top: auto; bottom: 56px; width: auto; max-width: 340px; height: 40px; border-radius: 12px; cursor: pointer; }
+#activity.min header { border: 0; height: 40px; padding: 0 6px 0 12px; }
+#activity.min #log { display: none; }
+#activity.min .status { max-width: 200px; }
+.busy-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--muted)); flex: none; }
+.busy-dot.on { animation: pulse 1.4s infinite; }
+.count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--blue); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; display: none; }
+#activity.min .count.has { display: inline-block; }
+#center { position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
 </style>
 </head>
 <body>
-<header><span class="dot"></span><b>Lemon preview</b><span id="names" style="color:var(--muted)"></span><span id="live" class="live">live</span></header>
-<main id="files"><div class="empty">Loading…</div></main>
-<aside><h2>Activity</h2><div id="now" class="now" hidden></div><div id="log"><div class="empty">Nothing yet. What the agent does shows here.</div></div></aside>
-<dialog id="big"><img id="bigImg" alt=""><div class="bar"><span id="bigName"></span><a id="bigPng" href="#">PNG @2×</a><a id="bigJpg" href="#">JPEG @2×</a><a id="bigWebp" href="#">WEBP @2×</a><a href="#" onclick="big.close();return false">Close</a></div></dialog>
+<div id="stage"><div id="world"></div></div>
+<div id="center"></div>
+
+<div id="top" class="island">
+  <div class="logo"><i></i>Lemon</div>
+  <div class="seg" id="tabs"></div>
+</div>
+<div id="topRight" class="island">
+  <div class="live" id="live"><i></i><span>Live</span></div>
+  <button class="icon" id="theme" title="Light or dark (T)"></button>
+</div>
+
+<button id="follow" class="island"><i></i><span></span></button>
+
+<div id="zoom" class="island">
+  <button class="icon" id="zoomOut" title="Zoom out (−)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 8h9"/></svg></button>
+  <button class="pct" id="pct" title="Zoom to 100% (0)">100%</button>
+  <button class="icon" id="zoomIn" title="Zoom in (+)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 8h9M8 3.5v9"/></svg></button>
+  <button class="icon" id="fit" title="Fit everything (Shift+1)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
+</div>
+
+<div id="bar" class="island"></div>
+
+<aside id="activity" class="island">
+  <header>
+    <span class="busy-dot" id="busy"></span>
+    <b>Activity</b>
+    <span class="status" id="status">Waiting for an agent</span>
+    <span class="count" id="count"></span>
+    <button class="icon" id="fold" title="Fold away (A)"></button>
+  </header>
+  <div id="log"><div class="empty">Nothing yet. What the agents do shows here, and the view follows them as they work.</div></div>
+</aside>
+
 <script>
-const AGENTS = ["Pip", "Zest", "Rind", "Yuzu", "Lime", "Kumquat"];
-let seq = 0, versions = {}, files = [];
+// ---- Agents ----------------------------------------------------------------------------------------
+// The app's agents (src/agent/models.ts) by their place in a run; outside agents (over MCP) in blue.
+const AGENTS = [["Pip", "#a855f7"], ["Zest", "#f97316"], ["Rind", "#14b8a6"], ["Yuzu", "#eab308"], ["Lime", "#84cc16"], ["Kumquat", "#ec4899"]];
+const OUTSIDE = "#3d99ff";
+const who = (key) => (/^\d+$/.test(String(key)) ? { name: AGENTS[+key]?.[0] ?? "Agent", color: AGENTS[+key]?.[1] ?? OUTSIDE } : { name: String(key), color: OUTSIDE });
+const keyOf = (e) => (e.agent !== undefined && e.agent !== null ? String(e.agent) : e.who ?? "0");
+/** Outside agents send no start or end: they count as working while their steps keep coming. */
+const OUTSIDE_QUIET_MS = 20000;
+
 const $ = (id) => document.getElementById(id);
 const enc = encodeURIComponent;
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const src = (file, node, v, max) => `/render?file=${enc(file)}&node=${enc(node ?? "")}&v=${v}&max=${max ?? 900}`;
-// Tall frames (long pages) are sized by their width, or they come out thin and blurry.
-const longSide = (w, h, side) => Math.round(Math.min(6000, side * Math.max(1, h / Math.max(1, w))));
+const saved = (k, d) => localStorage.getItem(`lemon-preview-${k}`) ?? d;
+const save = (k, v) => localStorage.setItem(`lemon-preview-${k}`, v);
 
-async function loadFiles() {
-  files = await (await fetch("/api/files")).json();
-  $("names").textContent = files.map((f) => f.name).join(" · ");
-  $("files").innerHTML = files.map((f) => {
-    const frames = Array.isArray(f.frames) ? f.frames : [];
-    const v = versions[f.file] ?? f.version;
-    const cards = frames.length
-      ? frames.map((fr) => `<div class="card" data-file="${esc(f.file)}" data-node="${esc(fr.id)}" data-name="${esc(fr.name)}" data-max="${longSide(fr.width, fr.height, 1200)}"><div class="pic"><img loading="lazy" src="${src(f.file, fr.id, v, longSide(fr.width, fr.height, 1200))}" alt="${esc(fr.name)}"></div><div class="meta"><span>${esc(fr.name)}</span><span>${Math.round(fr.width)}×${Math.round(fr.height)}</span></div></div>`).join("")
-      : `<div class="empty">${f.frames?.error ? esc(f.frames.error) : "The canvas is empty."}</div>`;
-    return `<section class="file" data-file="${esc(f.file)}"><h2>${esc(f.name)} ${frames.length > 1 ? `<a href="#" data-whole="${esc(f.file)}">whole canvas</a>` : ""}</h2><div class="grid">${cards}</div></section>`;
-  }).join("") || `<div class="empty">No files are open.</div>`;
+// ---- State -----------------------------------------------------------------------------------------
+let files = [];          // [{file, name, version, frames}]
+let current = null;      // the file shown
+let selected = null;     // a frame id
+const view = { x: 0, y: 0, z: 1 };
+let following = true;    // the view goes where the agents work until the person moves it
+let seq = 0;
+const versions = {};
+const active = new Map(); // file|agent -> {name, color, running, mcp, step, last}
+const focusSeen = {};     // file|agent -> seq
+let lastFocus = null;     // the newest place any agent worked: {file, key, box, seq, at}
+const pics = new Map();   // file|frame -> {sig, tier, loading, want}
+const steps = new Map();  // file|agent|index -> element
+let lastHead = null;
+let unread = 0;
+
+// ---- Theme -----------------------------------------------------------------------------------------
+const SUN = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg>';
+const MOON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z"/></svg>';
+function setTheme(t) {
+  document.documentElement.classList.toggle("light", t === "light");
+  $("theme").innerHTML = t === "light" ? MOON : SUN;
+  save("theme", t);
+}
+$("theme").onclick = () => setTheme(document.documentElement.classList.contains("light") ? "dark" : "light");
+setTheme(new URLSearchParams(location.search).get("theme") ?? saved("theme", "dark"));
+
+// ---- Activity panel --------------------------------------------------------------------------------
+const FOLD = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 8h8"/></svg>';
+const OPEN = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10l4-4 4 4"/></svg>';
+function setFolded(min) {
+  $("activity").classList.toggle("min", min);
+  $("fold").innerHTML = min ? OPEN : FOLD;
+  $("fold").title = min ? "Show activity (A)" : "Fold away (A)";
+  save("folded", min ? "1" : "0");
+  if (!min) { unread = 0; showCount(); scrollLog(true); }
+}
+$("fold").onclick = (ev) => { ev?.stopPropagation(); setFolded(!$("activity").classList.contains("min")); if (following && !anyRunning()) fitRoom(); };
+$("activity").onclick = () => { if ($("activity").classList.contains("min")) $("fold").onclick(); };
+setFolded(saved("folded", "0") === "1");
+const panelWidth = () => ($("activity").classList.contains("min") ? 0 : $("activity").offsetWidth + 16);
+function showCount() { $("count").textContent = unread; $("count").classList.toggle("has", unread > 0); }
+
+function scrollLog(force) {
+  const log = $("log");
+  if (force || log.scrollHeight - log.scrollTop - log.clientHeight < 80) log.scrollTop = log.scrollHeight;
+}
+function add(html, opts = {}) {
+  const log = $("log");
+  const near = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  log.querySelector(".empty")?.remove();
+  log.insertAdjacentHTML("beforeend", html);
+  const el = log.lastElementChild;
+  if (near) log.scrollTop = log.scrollHeight;
+  if ($("activity").classList.contains("min") && !opts.quiet) { unread++; showCount(); }
+  return el;
+}
+const nameOf = (file) => files.find((f) => f.file === file)?.name ?? String(file).split(/[\\/]/).pop();
+function head(e, extra = "") {
+  const k = keyOf(e), a = active.get(`${e.file}|${k}`) ?? who(k);
+  const tag = files.length > 1 ? ` <span class="file-tag">${esc(nameOf(e.file))}</span>` : "";
+  lastHead = `${e.file}|${k}`;
+  return add(`<div class="head" style="--c:${a.color}"><span class="dot"></span>${esc(e.name ?? a.name)}${extra}${tag}</div>`, { quiet: true });
+}
+function ensureHead(e) { if (lastHead !== `${e.file}|${keyOf(e)}`) head(e); }
+
+/** A little Markdown: paragraphs, lists, **bold** and `code`. */
+function md(text) {
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  const item = /^\s*(?:[-*•]|\d+[.)]) /;
+  // Runs of list lines become lists, wherever they are in a paragraph.
+  return text.trim().split(/\n{2,}/).map((block) => {
+    let html = "", para = [], list = [];
+    const flush = () => {
+      if (para.length) html += `<p>${para.map(inline).join("<br>")}</p>`;
+      if (list.length) html += `<ul>${list.map((l) => `<li>${inline(l.replace(item, ""))}</li>`).join("")}</ul>`;
+      para = []; list = [];
+    };
+    for (const l of block.split("\n")) {
+      if (item.test(l)) { if (para.length) { const keep = list; flush(); list = keep; } list.push(l); }
+      else { if (list.length) flush(); para.push(l); }
+    }
+    flush();
+    return html;
+  }).join("");
 }
 
-/** Pictures of a changed file are asked for again, the old ones shown faded until the new ones arrive. */
-function refresh(file, v) {
-  const sec = [...document.querySelectorAll("section.file")].find((s) => s.dataset.file === file);
-  if (!sec) return;
-  const known = new Set([...sec.querySelectorAll(".card")].map((c) => c.dataset.node));
-  const now = files.find((f) => f.file === file);
-  fetch("/api/files").then((r) => r.json()).then((list) => {
-    const fresh = list.find((f) => f.file === file);
-    const ids = new Set((Array.isArray(fresh?.frames) ? fresh.frames : []).map((f) => f.id));
-    // Frames added or taken away: the file's section is drawn again.
-    if (ids.size !== known.size || [...ids].some((id) => !known.has(id))) return loadFiles();
-    for (const card of sec.querySelectorAll(".card")) {
-      const img = card.querySelector("img");
-      const next = new Image();
-      img.classList.add("stale");
-      next.onload = () => { img.src = next.src; img.classList.remove("stale"); };
-      next.src = src(file, card.dataset.node, v, Number(card.dataset.max) || 1200);
+function stepEl(e, index, title) {
+  const id = `${e.file}|${keyOf(e)}|${index}`;
+  let el = steps.get(id);
+  if (!el) {
+    ensureHead(e);
+    el = add(`<div class="step"><span class="st"><span class="spin"></span></span><span class="t"></span></div>`);
+    steps.set(id, el);
+  }
+  if (title) el.querySelector(".t").firstChild ? (el.querySelector(".t").firstChild.textContent = title) : (el.querySelector(".t").textContent = title);
+  return el;
+}
+function settle(el, ok, error) {
+  el.classList.add(ok ? "ok" : "bad");
+  el.querySelector(".st").textContent = ok ? "✓" : "✕";
+  if (!ok && error) el.querySelector(".t").insertAdjacentHTML("beforeend", `<span class="err">${esc(String(error).split("\n")[0])}</span>`);
+}
+
+function onEvent(e) {
+  const k = keyOf(e);
+  const key = `${e.file}|${k}`;
+  const agent = active.get(key) ?? { ...who(k), running: false, last: 0 };
+  agent.last = Date.now();
+  active.set(key, agent);
+  switch (e.type) {
+    case "started":
+      agent.running = true;
+      if (e.name) agent.name = e.name;
+      head(e, ` <small>${esc(e.model ?? "")}</small>`);
+      if (following && e.file !== current) showFile(e.file);
+      break;
+    case "thought":
+      if (e.seconds >= 2) { ensureHead(e); add(`<div class="note">Thought for ${Math.round(e.seconds)}s</div>`, { quiet: true }); }
+      break;
+    case "step-writing":
+    case "step-start":
+      agent.running = true; agent.step = e.title;
+      stepEl(e, e.index, e.title);
+      break;
+    case "step-end": {
+      settle(stepEl(e, e.step.index, e.step.title), e.step.ok, e.step.error);
+      agent.step = null;
+      break;
     }
-    if (now && fresh) Object.assign(now, fresh);
+    case "mcp-step": {
+      // Outside agents send a step once it has run.
+      agent.mcp = true; agent.step = e.title;
+      const el = stepEl(e, `mcp${steps.size}`, e.title);
+      settle(el, e.ok);
+      if (e.focus) { el.classList.add("go"); el.title = "Show where"; el.onclick = () => goTo(e.file, e.focus); }
+      break;
+    }
+    case "highlight": {
+      ensureHead(e);
+      const names = (e.boxes ?? []).map((b) => b.name).join(", ");
+      const el = add(`<div class="step go" title="Show it again"><span class="st" style="color:var(--amber)">◎</span><span class="t">Pointed at ${esc(names || "elements")}${e.note ? `<span class="sub">${esc(e.note)}</span>` : ""}</span></div>`);
+      el.onclick = () => { stopFollowing(); showHighlight(e, true); };
+      showHighlight(e, following);
+      break;
+    }
+    case "text":
+      if (e.text?.trim()) { ensureHead(e); add(`<div class="say">${md(e.text)}</div>`); }
+      break;
+    case "error":
+      ensureHead(e);
+      add(`<div class="note bad">${esc(e.message)}</div>`);
+      agent.running = false;
+      break;
+    case "done": {
+      agent.running = false; agent.step = null;
+      const s = e.stats ?? {};
+      const bits = [`${s.ok === false ? "Stopped" : "Designed"} in ${Math.round((s.durationMs ?? 0) / 1000)}s`];
+      if (s.steps) bits.push(`${s.steps.length} step${s.steps.length === 1 ? "" : "s"}`);
+      if (s.costUsd) bits.push(`$${s.costUsd.toFixed(2)}`);
+      add(`<div class="note end">${esc(bits.join(" · "))}</div>`);
+      // The cursor stays a moment, then the whole result is shown.
+      setTimeout(() => { hideCursor(e.file, k); if (following && !anyRunning()) fitRoom(); }, 1400);
+      break;
+    }
+  }
+  updateStatus();
+}
+
+const working = (a) => (a.mcp ? Date.now() - a.last < OUTSIDE_QUIET_MS : a.running);
+const anyRunning = () => [...active.values()].some(working);
+function updateStatus() {
+  const busy = [...active.values()].filter(working).sort((x, y) => y.last - x.last);
+  const lead = busy[0];
+  $("busy").classList.toggle("on", !!lead);
+  $("busy").style.setProperty("--c", lead?.color ?? "var(--muted)");
+  $("status").textContent = lead ? `${lead.name}${busy.length > 1 ? ` +${busy.length - 1}` : ""} · ${lead.step ?? "working"}` : active.size ? "Idle" : "Waiting for an agent";
+  const f = $("follow");
+  f.classList.toggle("show", !!lead || !following);
+  f.classList.toggle("following", following);
+  f.classList.toggle("busy", !!lead);
+  f.style.setProperty("--c", lead?.color ?? "var(--blue)");
+  f.querySelector("span").textContent = following ? `Following ${lead?.name ?? "the agents"}` : lead ? `Follow ${lead.name}` : "Fit to screen";
+  f.title = following ? "Move the view to stop following" : "Go back to following (F)";
+}
+
+// ---- Files and frames ------------------------------------------------------------------------------
+async function loadFiles() {
+  files = await (await fetch("/api/files")).json();
+  if (!files.some((f) => f.file === current)) current = files[0]?.file ?? null;
+  drawTabs();
+  layoutFrames(true);
+}
+function drawTabs() {
+  $("tabs").innerHTML = files.map((f) => `<button data-file="${esc(f.file)}" class="${f.file === current ? "on" : ""}" title="${esc(f.file)}">${esc(f.name)}</button>`).join("");
+  $("tabs").style.display = files.length ? "" : "none";
+}
+$("tabs").onclick = (ev) => { const b = ev.target.closest("button"); if (b) { stopFollowing(); showFile(b.dataset.file); } };
+function showFile(file) {
+  if (file === current) return;
+  current = file; selected = null;
+  $("world").innerHTML = "";
+  drawTabs();
+  layoutFrames(true);
+}
+const fileNow = () => files.find((f) => f.file === current);
+const framesNow = () => (Array.isArray(fileNow()?.frames) ? fileNow().frames : []);
+
+/** Puts the frames where they are; `fresh` fits the view to them. */
+function layoutFrames(fresh) {
+  const world = $("world");
+  const f = fileNow();
+  $("center").textContent = !files.length ? "No files are open." : f && !Array.isArray(f.frames) ? (f.frames?.error ?? "This file can't be drawn.") : f && !f.frames.length ? "The canvas is empty." : "";
+  const keep = new Set();
+  for (const fr of framesNow()) {
+    keep.add(fr.id);
+    let el = world.querySelector(`.frame[data-id="${CSS.escape(fr.id)}"]`);
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "frame";
+      el.dataset.id = fr.id;
+      el.innerHTML = `<div class="name"></div><img alt="">`;
+      world.prepend(el);
+    }
+    Object.assign(el.style, { left: `${fr.x}px`, top: `${fr.y}px`, width: `${fr.width}px`, height: `${fr.height}px` });
+    el.querySelector(".name").textContent = fr.name;
+    el.classList.toggle("sel", fr.id === selected);
+  }
+  for (const el of world.querySelectorAll(".frame")) if (!keep.has(el.dataset.id)) el.remove();
+  if (selected && !keep.has(selected)) selected = null;
+  drawBar();
+  if (fresh) fitRoom(false);
+  else loadPictures();
+}
+
+/** Frames' pictures, as sharp as the view needs, for the frames in sight; a changed frame is drawn again. */
+function loadPictures() {
+  const dpr = devicePixelRatio || 1;
+  for (const fr of framesNow()) {
+    const [sx, sy] = toScreen(fr.x, fr.y);
+    const sw = fr.width * view.z, sh = fr.height * view.z;
+    if (sx > innerWidth + 200 || sy > innerHeight + 200 || sx + sw < -200 || sy + sh < -200) continue;
+    const side = Math.max(fr.width, fr.height);
+    const need = side * view.z * dpr;
+    // Never more than twice its size (what the engine draws at most).
+    const tier = Math.min(Math.ceil(side * 2), Math.max(256, 2 ** Math.ceil(Math.log2(Math.max(1, need)))));
+    const key = `${current}|${fr.id}`;
+    const p = pics.get(key) ?? { sig: null, tier: 0 };
+    pics.set(key, p);
+    const want = { sig: fr.sig, tier: Math.max(tier, p.sig === fr.sig ? p.tier : 0) };
+    if (p.sig === want.sig && p.tier >= want.tier) continue;
+    if (p.want && p.want.sig === want.sig && p.want.tier >= want.tier) continue;
+    p.want = want;
+    if (!p.loading) fetchPicture(current, fr.id, p);
+  }
+}
+function fetchPicture(file, id, p) {
+  const want = p.want;
+  p.want = null;
+  p.loading = true;
+  const img = () => (file === current ? $("world").querySelector(`.frame[data-id="${CSS.escape(id)}"] img`) : null);
+  if (p.sig && p.sig !== want.sig) img()?.classList.add("stale");
+  const next = new Image();
+  const done = (ok) => {
+    p.loading = false;
+    if (ok) {
+      Object.assign(p, want);
+      const el = img();
+      if (el) { el.src = next.src; el.classList.remove("stale"); }
+    }
+    // Asked for again meanwhile (it changed, or the view zoomed in): only the newest.
+    if (p.want) fetchPicture(file, id, p);
+  };
+  next.onload = () => done(true);
+  next.onerror = () => done(false);
+  next.src = `/render?file=${enc(file)}&node=${enc(id)}&sig=${enc(want.sig)}&max=${want.tier}`;
+}
+
+let refreshing = false, again = false;
+/** A file changed: where its frames are, and which changed, is asked for again. */
+async function refresh() {
+  if (refreshing) { again = true; return; }
+  refreshing = true;
+  try {
+    const before = framesNow().map((f) => f.id).join();
+    const list = await (await fetch("/api/files")).json();
+    const tabs = list.map((f) => f.file).join() !== files.map((f) => f.file).join();
+    files = list;
+    if (!files.some((f) => f.file === current)) current = files[0]?.file ?? null;
+    if (tabs) drawTabs();
+    const changed = framesNow().map((f) => f.id).join() !== before;
+    layoutFrames(false);
+    // Frames came or went: the whole canvas again, unless an agent's place is being followed.
+    if (changed && following && !lastFocusFresh()) fitRoom();
+  } catch {}
+  refreshing = false;
+  if (again) { again = false; refresh(); }
+}
+
+// ---- The view --------------------------------------------------------------------------------------
+const toScreen = (x, y) => [(x - view.x) * view.z, (y - view.y) * view.z];
+const toPage = (sx, sy) => [view.x + sx / view.z, view.y + sy / view.z];
+let pictureTimer;
+function apply(glide) {
+  const w = $("world");
+  w.classList.toggle("glide", !!glide);
+  w.style.transform = `translate(${-view.x * view.z}px, ${-view.y * view.z}px) scale(${view.z})`;
+  w.style.setProperty("--z", view.z);
+  $("pct").textContent = `${Math.round(view.z * 100)}%`;
+  clearTimeout(pictureTimer);
+  pictureTimer = setTimeout(loadPictures, glide ? 600 : 160);
+}
+/** The part of the window the design can use: under the top bar, beside the activity panel. */
+function room() {
+  const top = 58, bottom = 56;
+  return { x: 0, y: top, w: innerWidth - panelWidth(), h: innerHeight - top - bottom };
+}
+function fitBox(box, maxZoom = 1, glide = true, pad = 40) {
+  const r = room();
+  const z = Math.max(0.02, Math.min(maxZoom, (r.w - pad * 2) / box.w, (r.h - pad * 2) / box.h));
+  view.z = z;
+  view.x = box.x - (r.x + (r.w - box.w * z) / 2) / z;
+  view.y = box.y - (r.y + (r.h - box.h * z) / 2) / z;
+  apply(glide);
+}
+function bounds(list) {
+  if (!list.length) return null;
+  const l = Math.min(...list.map((f) => f.x)), t = Math.min(...list.map((f) => f.y));
+  const r = Math.max(...list.map((f) => f.x + (f.width ?? f.w))), b = Math.max(...list.map((f) => f.y + (f.height ?? f.h)));
+  return { x: l, y: t, w: r - l, h: b - t };
+}
+/** Everything in sight (the Fit button). */
+function fitAll(glide = true) {
+  const b = bounds(framesNow());
+  if (b) fitBox(b, 1, glide);
+  else apply(false);
+}
+/**
+ * The view on its own (on opening, and after a run): the design as big as the room allows. What fits
+ * whole is shown whole; a long page is fitted by its width, from the top, to be scrolled.
+ */
+function fitRoom(glide = true) {
+  const b = bounds(framesNow());
+  if (!b) return apply(false);
+  const r = room(), pad = 40;
+  const z = Math.min(1, (r.w - pad * 2) / b.w);
+  if (b.h * z <= r.h - pad * 2 || b.w / b.h > 1.2) return fitBox(b, 1, glide);
+  view.z = z;
+  view.x = b.x - (r.x + (r.w - b.w * z) / 2) / z;
+  view.y = b.y - (r.y + pad) / z;
+  apply(glide);
+}
+function zoomAt(z, sx, sy, glide = false) {
+  z = Math.max(0.02, Math.min(8, z));
+  const [px, py] = toPage(sx, sy);
+  view.z = z;
+  view.x = px - sx / z;
+  view.y = py - sy / z;
+  apply(glide);
+}
+
+// Following: the frame the agent works in is fitted by its width, and the view slides along it to
+// where the agent is. It moves only when that place nears the edge or leaves sight, so it stays calm.
+let lastMove = 0;
+const lastFocusFresh = () => lastFocus && Date.now() - lastFocus.at < 4000;
+function follow(box, force) {
+  const now = Date.now();
+  if (!force && now - lastMove < 650) return;
+  const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+  const frame = framesNow().find((f) => cx >= f.x && cx <= f.x + f.width && cy >= f.y && cy <= f.y + f.height);
+  const r = room(), pad = 40;
+  const area = frame ? { x: frame.x, y: frame.y, w: frame.width, h: frame.height } : box;
+  const byWidth = (r.w - pad * 2) / area.w;
+  // A frame that fits whole is shown whole; a long one is fitted by its width.
+  const z = Math.max(0.05, Math.min(1, byWidth, area.h * Math.min(1, byWidth) <= r.h - pad * 2 ? (r.h - pad * 2) / area.h : Infinity));
+  const [sx, sy] = toScreen(box.x, box.y);
+  const inside = sx >= r.x + 24 && sy >= r.y + 24 && sx + box.w * view.z <= r.x + r.w - 24 && sy + Math.min(box.h * view.z, r.h * 0.5) <= r.y + r.h - 24;
+  if (!force && inside && Math.abs(view.z - z) / z < 0.15) return;
+  lastMove = now;
+  view.z = z;
+  view.x = area.w * z <= r.w - pad * 2 ? area.x - (r.x + (r.w - area.w * z) / 2) / z : cx - (r.x + r.w / 2) / z;
+  if (area.h * z <= r.h - pad * 2) view.y = area.y - (r.y + (r.h - area.h * z) / 2) / z;
+  else {
+    // The place a third of the way down, so what comes next is in sight; never past the frame's ends.
+    const y = box.y - (r.y + r.h / 3) / z;
+    view.y = Math.max(area.y - (r.y + pad) / z, Math.min(y, area.y + area.h - (r.y + r.h - pad) / z));
+  }
+  apply(true);
+}
+function goTo(file, box) {
+  stopFollowing();
+  if (file !== current) showFile(file);
+  follow(box, true);
+}
+function stopFollowing() {
+  if (!following) return;
+  following = false;
+  updateStatus();
+}
+$("follow").onclick = () => {
+  if (following) return;
+  following = true;
+  if (lastFocusFresh() && anyRunning()) { if (lastFocus.file !== current) showFile(lastFocus.file); follow(lastFocus.box, true); }
+  else fitRoom();
+  updateStatus();
+};
+
+// ---- Agents' cursors -------------------------------------------------------------------------------
+const ARROW = (c) => `<svg width="16" height="18" viewBox="0 0 16 18"><path d="M1 1l4.2 15.5 3.3-6.4L15 7.6z" fill="${c}" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
+function marksFor(file, k) {
+  const id = `${file}|${k}`;
+  const find = (cls) => [...$("world").querySelectorAll(cls)].find((x) => x.dataset.id === id);
+  let c = find(".cursor"), box = find(".focus");
+  if (!c) {
+    const a = active.get(id) ?? who(k);
+    box = document.createElement("div");
+    box.className = "focus gone"; box.dataset.id = id; box.style.setProperty("--c", a.color);
+    c = document.createElement("div");
+    c.className = "cursor gone"; c.dataset.id = id; c.style.setProperty("--c", a.color);
+    c.innerHTML = `<div>${ARROW(a.color)}<span>${esc(a.name)}</span></div>`;
+    $("world").append(box, c);
+  }
+  return [c, box];
+}
+function moveCursor(f) {
+  if (f.file !== current) return;
+  const [c, box] = marksFor(f.file, f.who);
+  // Inside the element, as a hand would be: a little in from its top-left corner.
+  c.style.left = `${f.x + Math.min(f.w / 2, 24)}px`;
+  c.style.top = `${f.y + Math.min(f.h / 2, 24)}px`;
+  Object.assign(box.style, { left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px` });
+  requestAnimationFrame(() => { c.classList.remove("gone"); box.classList.remove("gone"); });
+  clearTimeout(box._fade);
+  box._fade = setTimeout(() => box.classList.add("gone"), 2500);
+}
+function hideCursor(file, k) {
+  for (const el of $("world").querySelectorAll(".cursor, .focus")) if (el.dataset.id === `${file}|${k}`) { el.classList.add("gone"); setTimeout(() => el.remove(), 700); }
+}
+
+// ---- Highlights ------------------------------------------------------------------------------------
+function showHighlight(e, move) {
+  if (e.file !== current) { if (!move) return; showFile(e.file); }
+  for (const el of $("world").querySelectorAll(".hl")) el.remove();
+  const boxes = e.boxes ?? [];
+  const u = bounds(boxes);
+  if (move && u) {
+    const pad = Math.max(48, Math.max(u.w, u.h) * 0.08);
+    fitBox({ x: u.x - pad, y: u.y - pad * 1.5, w: u.w + pad * 2, h: u.h + pad * 2.5 }, 1, true, 24);
+  }
+  boxes.forEach((b, i) => {
+    const el = document.createElement("div");
+    el.className = "hl";
+    const g = 3 / view.z;
+    Object.assign(el.style, { left: `${b.x - g}px`, top: `${b.y - g}px`, width: `${b.w + g * 2}px`, height: `${b.h + g * 2}px` });
+    if (i === 0) el.innerHTML = `<div class="tab">${esc(who(e.who).name)}${e.note ? `: ${esc(e.note)}` : ""}</div>`;
+    $("world").append(el);
+    setTimeout(() => { el.classList.add("gone"); setTimeout(() => el.remove(), 700); }, 15000);
   });
 }
 
-function logEvent(e) {
-  // The step being written shows on its own line until it lands.
-  const now = $("now");
-  if (e.type === "step-writing") { now.hidden = false; now.textContent = `${e.agent !== undefined ? `[${AGENTS[e.agent]}] ` : ""}${e.title}`; return; }
-  if (e.type === "step-end" || e.type === "done" || e.type === "error") now.hidden = true;
-  const who = e.agent !== undefined ? `<span class="who">[${AGENTS[e.agent] ?? "agent"}]</span> ` : "";
-  let html = null, cls = "ev";
-  if (e.type === "started") html = `${who}<b>${esc(e.name)}</b> started <span class="who">${esc(e.model)}</span>`;
-  else if (e.type === "step-end") { cls += e.step.ok ? " ok" : " bad"; html = `${who}${esc(e.step.title)}${e.step.ok ? "" : ` — ${esc((e.step.error ?? "").split("\n")[0])}`}`; }
-  else if (e.type === "text" && e.text?.trim()) { cls += " say"; html = who + esc(e.text.trim()); }
-  else if (e.type === "error") { cls += " bad"; html = who + esc(e.message); }
-  else if (e.type === "done") html = `${who}<b>${e.stats.ok ? "Done" : "Stopped"}</b> in ${Math.round(e.stats.durationMs / 1000)}s · ${e.stats.steps.length} steps`;
-  if (!html) return;
-  const log = $("log");
-  if (log.querySelector(".empty")) log.innerHTML = "";
-  log.insertAdjacentHTML("afterbegin", `<div class="${cls}">${html}</div>`);
+// ---- Selection and downloads -----------------------------------------------------------------------
+function drawBar() {
+  const f = fileNow();
+  if (!f) { $("bar").style.display = "none"; return; }
+  $("bar").style.display = "";
+  const fr = framesNow().find((x) => x.id === selected);
+  const node = fr ? fr.id : "";
+  const dl = (fmt, label) => `<a href="/download?file=${enc(f.file)}&node=${enc(node)}&format=${fmt}&scale=2" download title="Download at 2×">${label}</a>`;
+  const n = framesNow().length;
+  $("bar").innerHTML = `<span class="what">${esc(fr ? fr.name : "Whole canvas")}</span><span class="dim">${fr ? `${Math.round(fr.width)}×${Math.round(fr.height)}` : `${n} frame${n === 1 ? "" : "s"}`}</span>${dl("png", "PNG")}${dl("jpeg", "JPEG")}${dl("webp", "WEBP")}`;
+}
+function select(id) {
+  selected = id;
+  for (const el of $("world").querySelectorAll(".frame")) el.classList.toggle("sel", el.dataset.id === id);
+  drawBar();
 }
 
+// ---- Input: anything the person does stops following ---------------------------------------------
+const stage = $("stage");
+let drag = null;
+stage.addEventListener("pointerdown", (ev) => {
+  if (ev.button !== 0 && ev.button !== 1) return;
+  drag = { x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y, moved: false, target: ev.target };
+  stage.setPointerCapture(ev.pointerId);
+});
+stage.addEventListener("pointermove", (ev) => {
+  if (!drag) return;
+  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+  if (!drag.moved) { drag.moved = true; stage.classList.add("panning"); stopFollowing(); }
+  view.x = drag.vx - dx / view.z; view.y = drag.vy - dy / view.z;
+  apply(false);
+});
+stage.addEventListener("pointerup", () => {
+  if (!drag) return;
+  stage.classList.remove("panning");
+  if (!drag.moved) {
+    // A click: the frame under it is selected; what an agent pointed at goes.
+    for (const el of $("world").querySelectorAll(".hl")) el.remove();
+    const fr = drag.target.closest?.(".frame");
+    select(fr ? fr.dataset.id : null);
+    stopFollowing();
+  }
+  drag = null;
+});
+stage.addEventListener("dblclick", (ev) => {
+  const el = ev.target.closest(".frame");
+  const fr = el && framesNow().find((f) => f.id === el.dataset.id);
+  stopFollowing();
+  if (fr) fitBox({ x: fr.x, y: fr.y, w: fr.width, h: fr.height }, 2);
+});
+stage.addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  stopFollowing();
+  if (ev.ctrlKey || ev.metaKey) zoomAt(view.z * Math.exp(-ev.deltaY * 0.01), ev.clientX, ev.clientY);
+  else { view.x += ev.deltaX / view.z; view.y += ev.deltaY / view.z; apply(false); }
+}, { passive: false });
+const zoomBy = (k) => { stopFollowing(); const r = room(); zoomAt(view.z * k, r.w / 2, r.y + r.h / 2, true); };
+$("zoomIn").onclick = () => zoomBy(1.25);
+$("zoomOut").onclick = () => zoomBy(0.8);
+$("pct").onclick = () => { stopFollowing(); const r = room(); zoomAt(1, r.w / 2, r.y + r.h / 2, true); };
+$("fit").onclick = () => { stopFollowing(); fitAll(); };
+addEventListener("keydown", (ev) => {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const k = ev.key;
+  if (k === "+" || k === "=") zoomBy(1.25);
+  else if (k === "-" || k === "_") zoomBy(0.8);
+  else if (k === "0") $("pct").onclick();
+  else if (k === "!" || (ev.shiftKey && ev.code === "Digit1")) $("fit").onclick();
+  else if (k === "@" || (ev.shiftKey && ev.code === "Digit2")) { const fr = framesNow().find((f) => f.id === selected); if (fr) { stopFollowing(); fitBox({ x: fr.x, y: fr.y, w: fr.width, h: fr.height }, 2); } }
+  else if (k === "f" || k === "F") $("follow").onclick();
+  else if (k === "a" || k === "A") $("fold").onclick();
+  else if (k === "t" || k === "T") $("theme").onclick();
+  else if (k === "Escape") select(null);
+  else return;
+  ev.preventDefault();
+});
+addEventListener("resize", () => { if (following && !anyRunning()) fitRoom(false); else apply(false); });
+
+// ---- Talking to lemon ------------------------------------------------------------------------------
 async function poll() {
   try {
     const r = await (await fetch(`/api/poll?since=${seq}`)).json();
-    $("live").textContent = "live"; $("live").classList.remove("off");
-    for (const e of r.events) logEvent(e);
+    $("live").classList.remove("off"); $("live").querySelector("span").textContent = "Live";
+    if (r.seq < seq) seq = 0; // lemon started again
+    for (const e of r.events) onEvent(e);
     seq = r.seq;
-    for (const [file, v] of Object.entries(r.versions)) if (versions[file] !== v) { versions[file] = v; refresh(file, v); }
+    // The newest place each agent worked: its cursor moves there, and the view if it's following.
+    for (const f of r.focus ?? []) {
+      const key = `${f.file}|${f.who}`;
+      if ((focusSeen[key] ?? 0) >= f.seq) continue;
+      focusSeen[key] = f.seq;
+      const a = active.get(key);
+      if (a) a.last = Date.now();
+      if (!lastFocus || f.seq > lastFocus.seq) lastFocus = { file: f.file, key, box: { x: f.x, y: f.y, w: f.w, h: f.h }, seq: f.seq, at: Date.now() };
+      moveCursor(f);
+    }
+    if (lastFocus && following && Date.now() - lastFocus.at < 1500 && anyRunning()) {
+      if (lastFocus.file !== current) showFile(lastFocus.file);
+      follow(lastFocus.box);
+    }
+    let changed = false;
+    for (const [file, v] of Object.entries(r.versions)) if (versions[file] !== v) { versions[file] = v; changed = true; }
+    if (changed) refresh();
+    updateStatus();
   } catch {
-    $("live").textContent = "disconnected"; $("live").classList.add("off");
+    $("live").classList.add("off"); $("live").querySelector("span").textContent = "Disconnected";
   }
-  setTimeout(poll, 600);
+  setTimeout(poll, anyRunning() ? 300 : 800);
 }
 
-function show(file, node, name, stretch = 1) {
-  const v = versions[file] ?? 0;
-  $("bigImg").src = src(file, node, v, Math.round(2400 * stretch));
-  $("bigName").textContent = name;
-  $("bigPng").href = `/download?file=${enc(file)}&node=${enc(node ?? "")}&format=png&scale=2`;
-  $("bigJpg").href = `/download?file=${enc(file)}&node=${enc(node ?? "")}&format=jpeg&scale=2`;
-  $("bigWebp").href = `/download?file=${enc(file)}&node=${enc(node ?? "")}&format=webp&scale=2`;
-  $("big").showModal();
-}
-
-document.addEventListener("click", (ev) => {
-  const whole = ev.target.closest("[data-whole]");
-  if (whole) { ev.preventDefault(); return show(whole.dataset.whole, "", "Whole canvas"); }
-  const card = ev.target.closest(".card");
-  if (card) show(card.dataset.file, card.dataset.node, card.dataset.name, (Number(card.dataset.max) || 1200) / 1200);
-});
-$("big").addEventListener("click", (ev) => { if (ev.target === $("big")) $("big").close(); });
-
-loadFiles().then(poll);
+loadFiles().then(() => { updateStatus(); poll(); });
 </script>
 </body>
 </html>

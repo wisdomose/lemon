@@ -23,6 +23,7 @@ import { answerLocally } from "../mcp/content.js";
 import { pipePath, type Hello } from "../mcp/pipe.js";
 import type * as Y from "yjs";
 import type { PageDriver } from "../agent/browser-tool.js";
+import type { Focus } from "../agent/execute.js";
 import type { PickInfo } from "./browser-pages.js";
 import { EXT } from "./pen-files.js";
 
@@ -37,6 +38,20 @@ export interface Editor {
   selection: string[];
   /** The file's browser pages: its browser nodes' and the integrated browser's. */
   readonly pages: PageDriver & { state(): { url: string | null; pick: PickInfo | null } };
+  /** Shows the person these nodes (the highlight tool): the view moves to them and outlines them. */
+  highlight?(ids: string[], note: string | undefined, who: string): void;
+  /** An outside agent ran a script here (for a live view to follow it). */
+  worked?(who: string, step: AgentStep): void;
+}
+
+/** One script an outside agent ran, as a live view needs it. */
+export interface AgentStep {
+  title: string;
+  ok: boolean;
+  /** Where it last worked. */
+  focus?: Focus;
+  /** Top-level frames it changed. */
+  frames: string[];
 }
 
 export interface McpHost {
@@ -222,7 +237,7 @@ export function serveAgent(host: McpHost, link: AgentLink, agentId: string): () 
   mcp.registerTool(
     "execute",
     TOOLS.execute,
-    async ({ input, editId, edits, filePath }) => {
+    async ({ input, editId, edits, filePath, description }) => {
       let editor: Editor;
       try {
         editor = editorFor(filePath);
@@ -249,6 +264,7 @@ export function serveAgent(host: McpHost, link: AgentLink, agentId: string): () 
       } else if (r.timings.attempts) failedId = s.failed.keep(script, editId);
       else failedId = editId;
       s.personEdits.take();
+      if (!problem) editor.worked?.(agent, { title: description?.trim() || (editId ? "Fix the last script" : "Run a script"), ok: r.ok, ...(r.focus ? { focus: r.focus } : {}), frames: r.frames });
       return {
         content: [
           { type: "text" as const, text: summarise(r, failedId) },
@@ -258,6 +274,22 @@ export function serveAgent(host: McpHost, link: AgentLink, agentId: string): () 
       };
     },
   );
+
+  mcp.registerTool("highlight", TOOLS.highlight, async ({ nodeIds, note, filePath }) => {
+    let editor: Editor;
+    try {
+      editor = editorFor(filePath);
+    } catch (e) {
+      return failure(e);
+    }
+    const known = new Set(nodesOf(editor.doc).keys());
+    const found = nodeIds.filter((id) => known.has(id));
+    const missing = nodeIds.filter((id) => !known.has(id));
+    if (!found.length) return { content: [{ type: "text" as const, text: `None of these ids are in the file: ${missing.join(", ")}.` }], isError: true };
+    if (!editor.highlight) return { content: [{ type: "text" as const, text: "Nothing is showing this file, so there is no one to show it to." }], isError: true };
+    editor.highlight(found, note?.trim() || undefined, agent);
+    return { content: [{ type: "text" as const, text: `Showing ${found.length} element${found.length === 1 ? "" : "s"} to the person.${missing.length ? ` Not found: ${missing.join(", ")}.` : ""}` }] };
+  });
 
   mcp.registerTool(
     "browser",

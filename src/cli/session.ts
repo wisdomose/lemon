@@ -13,10 +13,13 @@ import { readPen, writePen } from "../main/pen-files.js";
 import { Scripts } from "../main/scripts.js";
 import { Comments } from "../main/comment-files.js";
 import { designSystemText } from "../main/design-system-files.js";
-import type { Editor } from "../main/mcp.js";
+import type { AgentStep, Editor } from "../main/mcp.js";
 import { HeadlessPages } from "./pages.js";
 import { homePath } from "./config.js";
 import type { Runtime } from "./runtime.js";
+
+/** What an outside agent (over MCP) did in a file. */
+export type OutsideAgentEvent = { type: "highlight"; who: string; ids: string[]; note?: string } | ({ type: "mcp-step"; who: string } & AgentStep);
 
 const SAVE_AFTER_MS = 1000;
 const CHANGED_MS = 150;
@@ -53,6 +56,7 @@ export class OpenFile implements Editor {
   private picturesAt: string | null;
   private readonly autosave: boolean;
   private listeners = new Set<(f: OpenFile) => void>();
+  private agentListeners = new Set<(e: OutsideAgentEvent) => void>();
   private watcher: FSWatcher | undefined;
   private reloadTimer: NodeJS.Timeout | undefined;
   /** The file's text as this process last read or wrote it (a change to it is someone else's). */
@@ -145,6 +149,20 @@ export class OpenFile implements Editor {
   }
 
   /** Calls `fn` (merged) after the document changes; returns a function that stops. */
+  /** What outside agents do here, for a live preview: a script they ran, or elements they point at. */
+  onAgent(fn: (e: OutsideAgentEvent) => void): () => void {
+    this.agentListeners.add(fn);
+    return () => this.agentListeners.delete(fn);
+  }
+
+  highlight(ids: string[], note: string | undefined, who: string): void {
+    for (const fn of this.agentListeners) fn({ type: "highlight", who, ids, ...(note ? { note } : {}) });
+  }
+
+  worked(who: string, step: AgentStep): void {
+    for (const fn of this.agentListeners) fn({ type: "mcp-step", who, ...step });
+  }
+
   onChanged(fn: (f: OpenFile) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -175,6 +193,7 @@ export class OpenFile implements Editor {
     this.scripts.dispose();
     this.pages.dispose();
     this.listeners.clear();
+    this.agentListeners.clear();
   }
 
 }

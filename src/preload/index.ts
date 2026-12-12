@@ -16,6 +16,9 @@ const bridge: Bridge = {
   onAgentEvent: (fn) => {
     ipcRenderer.on("agent:event", (_e, event, runId) => fn(event, runId));
   },
+  onHighlight: (fn) => {
+    ipcRenderer.on("canvas:highlight", (_e, h) => fn(h));
+  },
   canRunAgent: true,
   claudeStatus: () => ipcRenderer.invoke("claude:status"),
   codexModels: (fresh) => ipcRenderer.invoke("codex:models", fresh),
