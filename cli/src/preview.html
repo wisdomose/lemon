@@ -57,7 +57,7 @@ a { color: inherit; }
 .island { position: fixed; background: var(--island); box-shadow: var(--shadow); border-radius: 20px; color: var(--fg); }
 /* Two islands up top, as the app has: the files on the left, the rest on the right. */
 /* The top row, on the left as in the app: the bar, then the follow pill beside it (never over the design). */
-#topRow { position: fixed; top: 8px; left: 8px; right: 360px; display: flex; align-items: center; gap: 8px; pointer-events: none; }
+#topRow { position: fixed; top: 8px; left: 8px; right: 8px; display: flex; align-items: center; gap: 8px; pointer-events: none; }
 #topRow > * { pointer-events: auto; }
 #top { position: relative; height: 42px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px; border-radius: 14px; min-width: 0; flex: none; max-width: 100%; }
 .sep { width: 1px; height: 20px; background: var(--line); flex: none; }
@@ -75,11 +75,15 @@ a { color: inherit; }
 .icon:hover { background: var(--hover); color: var(--fg); }
 .icon svg { width: 16px; height: 16px; }
 
-#zoom { left: 8px; bottom: 8px; height: 40px; display: flex; align-items: center; padding: 0 4px; gap: 2px; border-radius: 12px; }
-#zoom .pct { min-width: 52px; height: 30px; border-radius: 8px; text-align: center; color: var(--fg); font-variant-numeric: tabular-nums; }
+/* Bottom right, a small pill, as the app's zoom control. */
+#zoom { right: 8px; bottom: 8px; height: 32px; display: flex; align-items: center; padding: 0 4px; gap: 2px; border-radius: 999px; }
+#zoom .icon { width: 24px; height: 24px; border-radius: 999px; }
+#zoom .icon svg { width: 14px; height: 14px; }
+#zoom .pct { min-width: 44px; height: 24px; border-radius: 6px; font-weight: 600; text-align: center; color: var(--fg); font-variant-numeric: tabular-nums; }
 #zoom .pct:hover { background: var(--hover); }
 
-#bar { left: 50%; bottom: 8px; transform: translateX(-50%); height: 40px; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 14px; border-radius: 12px; max-width: calc(100vw - 420px); }
+/* Centred in the room the design has (beside the panel when it's open). */
+#bar { left: calc(var(--panel, 0px) + (100vw - var(--panel, 0px)) / 2); bottom: 8px; transform: translateX(-50%); height: 40px; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 14px; border-radius: 12px; max-width: calc(100vw - var(--panel, 0px) - 200px); }
 #bar .what { color: var(--fg); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #bar .dim { color: var(--muted); white-space: nowrap; margin-right: 6px; font-variant-numeric: tabular-nums; }
 #bar a { height: 28px; padding: 0 9px; border-radius: 8px; display: inline-flex; align-items: center; text-decoration: none; color: var(--text); background: var(--field); font-size: 12px; font-weight: 600; }
@@ -93,7 +97,8 @@ a { color: inherit; }
 @keyframes pulse { 50% { opacity: .35; } }
 
 /* What the agents do: floating, and folds away to a pill. */
-#activity { top: 58px; right: 8px; bottom: 56px; width: 340px; display: flex; flex-direction: column; overflow: hidden; }
+/* On the left under the top bar, as the app's agent panel. */
+#activity { top: 58px; left: 8px; bottom: 8px; width: 378px; display: flex; flex-direction: column; overflow: hidden; }
 #activity header { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); flex: none; }
 #activity header b { font-weight: 600; color: var(--fg); }
 #activity header .status { flex: 1; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -126,8 +131,8 @@ a { color: inherit; }
 .note.end { text-align: center; margin: 10px 0 4px; }
 .note.bad { color: var(--bad); }
 .file-tag { color: var(--muted); font-weight: 400; font-size: 11px; }
-/* Folded, it waits in the top-right corner, in line with the top bar. */
-#activity.min { top: 8px; bottom: auto; width: auto; max-width: 340px; height: 42px; border-radius: 14px; cursor: pointer; }
+/* Folded, it waits just under the top bar, where it opens. */
+#activity.min { top: 58px; bottom: auto; width: auto; max-width: 378px; height: 42px; border-radius: 14px; cursor: pointer; }
 #activity.min header { border: 0; height: 42px; padding: 0 6px 0 12px; }
 #activity.min #log { display: none; }
 #activity.min .status { max-width: 200px; }
@@ -218,18 +223,19 @@ setTheme(new URLSearchParams(location.search).get("theme") ?? saved("theme", "da
 
 // ---- Activity panel --------------------------------------------------------------------------------
 const FOLD = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 8h8"/></svg>';
-const OPEN = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10l4-4 4 4"/></svg>';
+const OPEN = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>';
 function setFolded(min) {
   $("activity").classList.toggle("min", min);
   $("fold").innerHTML = min ? OPEN : FOLD;
   $("fold").title = min ? "Show activity (A)" : "Fold away (A)";
   save("folded", min ? "1" : "0");
+  document.documentElement.style.setProperty("--panel", min ? "0px" : "386px");
   if (!min) { unread = 0; showCount(); scrollLog(true); }
 }
 $("fold").onclick = (ev) => { ev?.stopPropagation(); setFolded(!$("activity").classList.contains("min")); if (following && !anyRunning()) fitRoom(); };
 $("activity").onclick = () => { if ($("activity").classList.contains("min")) $("fold").onclick(); };
 setFolded(saved("folded", "0") === "1");
-const panelWidth = () => ($("activity").classList.contains("min") ? 0 : $("activity").offsetWidth + 16);
+const panelWidth = () => ($("activity").classList.contains("min") ? 0 : $("activity").offsetWidth + 8);
 function showCount() { $("count").textContent = unread; $("count").classList.toggle("has", unread > 0); }
 
 function scrollLog(force) {
@@ -504,7 +510,8 @@ function apply(glide) {
 /** The part of the window the design can use: under the top bar, beside the activity panel. */
 function room() {
   const top = 58, bottom = 56;
-  return { x: 0, y: top, w: innerWidth - panelWidth(), h: innerHeight - top - bottom };
+  const left = panelWidth();
+  return { x: left, y: top, w: innerWidth - left, h: innerHeight - top - bottom };
 }
 function fitBox(box, maxZoom = 1, glide = true, pad = 40) {
   const r = room();
@@ -706,10 +713,10 @@ stage.addEventListener("wheel", (ev) => {
   if (ev.ctrlKey || ev.metaKey) zoomAt(view.z * Math.exp(-ev.deltaY * 0.01), ev.clientX, ev.clientY);
   else { view.x += ev.deltaX / view.z; view.y += ev.deltaY / view.z; apply(false); }
 }, { passive: false });
-const zoomBy = (k) => { stopFollowing(); const r = room(); zoomAt(view.z * k, r.w / 2, r.y + r.h / 2, true); };
+const zoomBy = (k) => { stopFollowing(); const r = room(); zoomAt(view.z * k, r.x + r.w / 2, r.y + r.h / 2, true); };
 $("zoomIn").onclick = () => zoomBy(1.25);
 $("zoomOut").onclick = () => zoomBy(0.8);
-$("pct").onclick = () => { stopFollowing(); const r = room(); zoomAt(1, r.w / 2, r.y + r.h / 2, true); };
+$("pct").onclick = () => { stopFollowing(); const r = room(); zoomAt(1, r.x + r.w / 2, r.y + r.h / 2, true); };
 $("fit").onclick = () => { stopFollowing(); fitAll(); };
 addEventListener("keydown", (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
