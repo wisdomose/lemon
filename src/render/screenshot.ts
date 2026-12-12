@@ -4,7 +4,7 @@ import type { Assets } from "../doc/assets.js";
 import type { TreeNode, Vars } from "../doc/schema.js";
 import type { Boxes } from "../layout/layout.js";
 import type { TextEngine } from "../text/paragraph.js";
-import { drawNode } from "./draw.js";
+import { drawNode, type ShaderHost } from "./draw.js";
 
 export function findNode(root: TreeNode, id: string): TreeNode | undefined {
   if (root.id === id) return root;
@@ -57,7 +57,7 @@ export function picture(
   region: { x: number; y: number; w: number; h: number },
   doc: { boxes: Boxes; vars: Vars; text: TextEngine; assets: Assets },
   scale: number,
-  options: { transparent?: boolean; hide?: ReadonlySet<string> } = {},
+  options: { transparent?: boolean; hide?: ReadonlySet<string>; shaders?: ShaderHost } = {},
 ): Picture {
   scale = Math.min(scale, MOST_PIXELS / Math.max(region.w, region.h, 1));
   const width = Math.max(1, Math.round(region.w * scale));
@@ -70,7 +70,7 @@ export function picture(
     canvas.scale(scale, scale);
     canvas.translate(-region.x, -region.y);
     const { boxes, vars, text, assets } = doc;
-    for (const node of nodes) drawNode({ ck, text, vars, boxes, assets, scale }, canvas, options.hide?.size ? without(node, options.hide) : node);
+    for (const node of nodes) drawNode({ ck, text, vars, boxes, assets, scale, ...(options.shaders ? { shaders: options.shaders } : {}) }, canvas, options.hide?.size ? without(node, options.hide) : node);
     const image = surface.makeImageSnapshot();
     const png = image.encodeToBytes();
     image.delete();
@@ -82,6 +82,6 @@ export function picture(
 }
 
 /** A copy of a subtree with some nodes (not the root) left out. */
-function without(node: TreeNode, hide: ReadonlySet<string>): TreeNode {
+export function without(node: TreeNode, hide: ReadonlySet<string>): TreeNode {
   return { ...node, children: node.children.filter((c) => !hide.has(c.id)).map((c) => without(c, hide)) };
 }

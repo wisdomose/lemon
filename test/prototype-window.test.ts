@@ -33,6 +33,8 @@ interface Page {
   goto(url: string): Promise<unknown>;
   evaluate<R, A = undefined>(fn: ((arg: A) => R | Promise<R>) | string, arg?: A): Promise<R>;
   waitForFunction(fn: () => unknown): Promise<unknown>;
+  screenshot(options: { clip: { x: number; y: number; width: number; height: number } }): Promise<Buffer>;
+  waitForTimeout(ms: number): Promise<void>;
   on(event: "pageerror", listener: (e: Error) => void): void;
   locator(selector: string, options?: { hasText?: string }): Locator;
   getByRole(role: string, options: { name: string }): Locator;
@@ -96,7 +98,10 @@ function app(): Uint8Array {
   const sheet = frame("Sheet", 2300, 390, 300, { fill: "#f0b429" });
   const modal = frame("Modal", 2800, 300, 200, { fill: "#eeeeee" });
   const tip = frame("Tip", 3200, 160, 60, { fill: "#111111" });
-  frame("Plain", 3500, 390, 844);
+  const plain = frame("Plain", 3500, 390, 844);
+  // Shaders (files beside the document): one still, one that reads the time.
+  add(plain, { type: "rectangle", name: "Glow", x: 20, y: 20, width: 100, height: 100, fill: { type: "shader", url: "./still.glsl" } });
+  add(plain, { type: "rectangle", name: "Pulse", x: 20, y: 200, width: 200, height: 200, fill: { type: "shader", url: "./pulse.glsl" } });
   // A browser on the page (Present browser shows it), and one inside a screen (used live in Present).
   add(ROOT_ID, { type: "browser", name: "Site", x: 4200, y: 0, width: 800, height: 600, url: "https://example.com" });
   const likeOn = add(ROOT_ID, { type: "rectangle", name: "Like on", reusable: true, x: 4000, y: 0, width: 120, height: 44, fill: "#e5534b" });
@@ -139,6 +144,11 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
   beforeAll(async () => {
     mkdirSync(dirname(DOC), { recursive: true });
     writeFileSync(DOC, app());
+    writeFileSync(join(dirname(DOC), "still.glsl"), "void main() {\n  gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0);\n}\n");
+    writeFileSync(
+      join(dirname(DOC), "pulse.glsl"),
+      "/** @time */\nuniform float u_time;\n\nvoid main() {\n  gl_FragColor = vec4(0.5 + 0.5 * sin(u_time * 6.0), 0.0, 0.0, 1.0);\n}\n",
+    );
     const { resolveConfig } = await import("electron-vite");
     const { createServer } = await import("vite");
     const { config } = await resolveConfig({}, "serve");
@@ -547,6 +557,46 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await until({ slide: "Feed" });
     await page.keyboard.press("Escape");
     await expect.poll(shown).toBeNull();
+  });
+
+  // ---- Shaders ----
+  it("draws shaders in Present, and a shader that reads the time moves", async () => {
+    await present("Plain");
+    // The moving one makes the screen draw every frame.
+    const moving = page.locator("[data-presentation] canvas[data-moving]");
+    await expect.poll(() => moving.count(), { timeout: 10000 }).toBe(1);
+    const frames = () => moving.evaluate((c) => Number((c as HTMLElement).dataset.frames));
+    const before = await frames();
+    await expect.poll(frames).toBeGreaterThan(before + 5);
+    // What shows: the still shader green, the moving one red, changing.
+    const at = async (name: string) => {
+      const node = await page.evaluate((id) => (window as unknown as W).lemon.scene.currentScene()!.boxes.get(id)!, await id(name));
+      const plain = await page.evaluate((id) => (window as unknown as W).lemon.scene.currentScene()!.boxes.get(id)!, await id("Plain"));
+      const box = (await moving.boundingBox())!;
+      const k = box.width / plain.w;
+      return { x: box.x + (node.x - plain.x + node.w / 2) * k, y: box.y + (node.y - plain.y + node.h / 2) * k };
+    };
+    const colour = async (p: { x: number; y: number }) => {
+      const shot = await page.screenshot({ clip: { x: Math.round(p.x), y: Math.round(p.y), width: 1, height: 1 } });
+      return page.evaluate(async (b64: string) => {
+        const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+        const c = new OffscreenCanvas(1, 1).getContext("2d")!;
+        c.drawImage(img, 0, 0);
+        return [...c.getImageData(0, 0, 1, 1).data];
+      }, shot.toString("base64"));
+    };
+    const glow = await colour(await at("Glow"));
+    expect(glow[1]).toBeGreaterThan(200);
+    expect(glow[0]).toBeLessThan(50);
+    const pulse = await at("Pulse");
+    const reds = new Set<number>();
+    for (let i = 0; i < 8 && reds.size < 3; i++) {
+      const c = await colour(pulse);
+      expect(c[1]).toBeLessThan(50);
+      reds.add(c[0]!);
+      await page.waitForTimeout(90);
+    }
+    expect(reds.size).toBeGreaterThanOrEqual(3);
   });
 
   it("exports every slide as a page of a PDF from the Slides panel", async () => {

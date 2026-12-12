@@ -7,12 +7,15 @@
 // link says, with its transition; a press on nothing flashes what can be pressed; a frame's "after a
 // delay" link fires on its own. A frame with a viewport scrolls, its fixed layers staying put; overlays
 // open over the screen, dimming it. Frames are drawn by the same engine as the canvas, sharp at the
-// screen's pixel density, and redrawn when the document changes.
+// screen's pixel density, and redrawn when the document changes. A browser in a screen shows its live
+// page and can be used (its keys go to it until Escape); a shader that reads the time moves.
 import { ChevronLeft, ChevronRight, Maximize, Scaling, X } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Interaction, Transition, TreeNode } from "../../doc/schema.js";
 import type { Box } from "../../layout/layout.js";
-import { findNode, picture } from "../../render/screenshot.js";
+import { findNode, picture, without } from "../../render/screenshot.js";
+import { drawNode } from "../../render/draw.js";
+import { moves, presentShaders } from "../present-shaders.js";
 import { closeOverlay, follow, isScreen, restart, slides, stepSlide, stopPresenting, type Overlay, type Presenting } from "../present.js";
 import { contentBox, delayed, fixedLayers, fixedTop, hotspots, overlaySpot, scrollAreas, scrollOf, viewportOf, type Hotspot } from "../prototype.js";
 import { assets, currentScene, engine } from "../scene.js";
@@ -54,10 +57,13 @@ function pieceOf(ids: string[], region: Box, version: number, pixels: number, op
   const nodes = s ? ids.map((id) => findNode(s.tree, id)).filter((n): n is TreeNode => !!n) : [];
   if (!s || !nodes.length) return null;
   try {
+    const shaders = presentShaders(pixels);
     const pic = picture(engine.ck, nodes, region, { boxes: s.boxes, vars: s.vars, text: engine.text, assets }, pixels, {
       transparent: options.transparent,
       hide: options.hide && new Set(options.hide),
+      shaders,
     });
+    shaders.flush();
     url = URL.createObjectURL(new Blob([pic.png as BlobPart], { type: "image/png" }));
   } catch {
     url = null;
@@ -404,9 +410,12 @@ function Layer({ nodes, region, transparent, cut = [] }: { nodes: TreeNode[]; re
   );
   const skip = new Set([...cut, ...held]);
   const spots = nodes.flatMap((n) => hotspots(n, s.boxes, skip, region));
+  // A shader that reads the time moves: the layer is drawn every frame instead.
+  const moving = moves(nodes, new Set(hidden));
   return (
     <div className="relative" style={{ width: region.w * scale, height: region.h * scale }}>
-      {url && <img src={url} alt={nodes[0]?.props.name ?? ""} draggable={false} style={{ width: region.w * scale, height: region.h * scale }} className="block max-w-none select-none" />}
+      {moving && <Moving nodes={nodes} region={region} hide={hidden} transparent={transparent} />}
+      {url && !moving && <img src={url} alt={nodes[0]?.props.name ?? ""} draggable={false} style={{ width: region.w * scale, height: region.h * scale }} className="block max-w-none select-none" />}
       <Spots spots={spots} />
       {areas.map((area) => (
         <ScrollArea key={area.id} node={area} region={region} />
@@ -417,6 +426,50 @@ function Layer({ nodes, region, transparent, cut = [] }: { nodes: TreeNode[]; re
       })}
     </div>
   );
+}
+
+/**
+ * Nodes drawn every frame (a shader in them moves), on a canvas of their own: the shaders' time runs
+ * from when it shows.
+ */
+function Moving({ nodes, region, hide, transparent }: { nodes: TreeNode[]; region: Box; hide: string[]; transparent?: boolean }) {
+  const stage = useContext(StageContext)!;
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const { scale, pixels, version } = stage;
+  useEffect(() => {
+    const el = canvas.current!;
+    const s = currentScene();
+    if (!s) return;
+    const { ck } = engine;
+    el.width = Math.max(1, Math.round(region.w * pixels));
+    el.height = Math.max(1, Math.round(region.h * pixels));
+    let surface: ReturnType<typeof ck.MakeSWCanvasSurface> = null;
+    try {
+      surface = ck.MakeWebGLCanvasSurface(el);
+    } catch {}
+    surface ??= ck.MakeSWCanvasSurface(el);
+    if (!surface) return;
+    const shown = hide.length ? nodes.map((n) => without(n, new Set(hide))) : nodes;
+    const start = performance.now();
+    let frame = 0;
+    const draw = () => {
+      const c = surface!.getCanvas();
+      const shaders = presentShaders(pixels, (performance.now() - start) / 1000);
+      c.clear(transparent ? ck.TRANSPARENT : ck.WHITE);
+      c.save();
+      c.scale(pixels, pixels);
+      c.translate(-region.x, -region.y);
+      for (const n of shown) drawNode({ ck, text: engine.text, vars: s.vars, boxes: s.boxes, assets, scale: pixels, shaders }, c, n);
+      c.restore();
+      surface!.flush();
+      shaders.flush();
+      el.dataset.frames = String(Number(el.dataset.frames ?? 0) + 1);
+      frame = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => (cancelAnimationFrame(frame), surface!.delete());
+  }, [nodes.map((n) => n.id).join(","), region.x, region.y, region.w, region.h, hide.join(","), transparent, pixels, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <canvas ref={canvas} data-moving className="block" style={{ width: region.w * scale, height: region.h * scale }} />;
 }
 
 /** The browser nodes showing a page among `nodes` (and in them), but for what `skip` leaves out: used live. */

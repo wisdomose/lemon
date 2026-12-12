@@ -5,6 +5,7 @@ import { varsAt } from "../render/draw.js";
 import { pdfOf, type PdfPage } from "../render/pdf.js";
 import { findNode, picture } from "../render/screenshot.js";
 import { wholePictures } from "./export.js";
+import { presentShaders, readShaders } from "./present-shaders.js";
 import { slides } from "./present.js";
 import { bridge, currentScene, engine } from "./scene.js";
 import { store } from "./store.js";
@@ -30,13 +31,17 @@ export async function pdfOfNodes(ids: readonly string[], title: string): Promise
   const s = currentScene();
   if (!s) return null;
   const assets = await wholePictures(s.tree, ids);
+  await readShaders(ids.map((id) => findNode(s.tree, id)).filter((n): n is NonNullable<typeof n> => !!n));
   const pages: PdfPage[] = [];
   for (const id of ids) {
     const node = findNode(s.tree, id);
     const box = s.boxes.get(id);
     if (!node || !box || box.w <= 0 || box.h <= 0) continue;
     // With the themes its frames set, as on the canvas.
-    const pic = picture(engine.ck, [node], box, { boxes: s.boxes, vars: varsAt(s.tree, id, s.vars), text: engine.text, assets }, SHARPNESS);
+    // Shaders as they start (a page can't move).
+    const shaders = presentShaders(SHARPNESS);
+    const pic = picture(engine.ck, [node], box, { boxes: s.boxes, vars: varsAt(s.tree, id, s.vars), text: engine.text, assets }, SHARPNESS, { shaders });
+    shaders.flush();
     pages.push({ width: box.w, height: box.h, jpeg: await jpegOf(pic.png, pic.width, pic.height), pixelWidth: pic.width, pixelHeight: pic.height });
   }
   return pages.length ? pdfOf(pages, title) : null;
