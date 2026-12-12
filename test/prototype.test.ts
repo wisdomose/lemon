@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { ROOT_ID, type Interaction, type TreeNode } from "../src/doc/schema.js";
-import { contentBox, fixedLayers, fixedTop, hotspots, linksFrom, overlayFrames, overlaySpot, scrollAreas, smartParts, scrollOf, viewportOf } from "../src/doc/prototype.js";
+import { contentBox, fixedLayers, fixedTop, hotspots, linksFrom, overlayFrames, overlaySpot, scrollAreas, smartParts, scrollOf, viewportOf, holds, setTo } from "../src/doc/prototype.js";
 import * as store from "../src/doc/store.js";
 import { fileText, readFile } from "../src/doc/file.js";
 
@@ -140,5 +140,25 @@ describe("smart animate", () => {
       { from: "a2", to: "b3" },
       { to: "b4" },
     ]);
+  });
+});
+
+describe("variables in a prototype", () => {
+  const link = (more: Partial<Interaction>): Interaction => ({ trigger: "click", action: "set", ...more });
+
+  it("runs a link without a condition, and one whose variable has the value (text typed for it too)", () => {
+    expect(holds(link({}), {})).toBe(true);
+    expect(holds(link({ when: { variable: "liked", equals: true } }), { liked: true })).toBe(true);
+    expect(holds(link({ when: { variable: "liked", equals: true } }), { liked: false })).toBe(false);
+    expect(holds(link({ when: { variable: "count", equals: "3" } }), { count: 3 })).toBe(true);
+    expect(holds(link({ when: { variable: "missing", equals: 1 } }), {})).toBe(false);
+  });
+
+  it("sets a value, adds to a number, or flips a boolean", () => {
+    expect(setTo(link({ value: "Dark" }), "Light")).toBe("Dark");
+    expect(setTo(link({ add: -1 }), 3)).toBe(2);
+    expect(setTo(link({ add: 2 }), undefined)).toBe(2);
+    expect(setTo(link({}), false)).toBe(true);
+    expect(setTo(link({}), "text")).toBeUndefined();
   });
 });

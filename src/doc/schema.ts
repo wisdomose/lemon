@@ -290,8 +290,16 @@ export type PropName = keyof NodeProps;
 export interface Interaction {
   trigger: "click" | "hover" | "delay";
   delay?: number;
-  action: "navigate" | "overlay" | "close" | "swap" | "back" | "url";
+  action: "navigate" | "overlay" | "close" | "swap" | "back" | "url" | "set";
   destination?: string;
+  /** "set": the variable (a document variable's name) it changes while presenting, never in the file. */
+  variable?: string;
+  /** "set": its new value; none on a boolean: it flips. */
+  value?: VariableValue;
+  /** "set" on a number: added to it instead (-1 counts down). */
+  add?: number;
+  /** The link only runs when this variable has this value (as presented, when pressed). */
+  when?: { variable: string; equals: VariableValue };
   url?: string;
   position?: OverlayPosition;
   dim?: boolean;

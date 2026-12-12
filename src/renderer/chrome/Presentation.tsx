@@ -16,10 +16,10 @@ import type { Box } from "../../layout/layout.js";
 import { findNode, picture, without } from "../../render/screenshot.js";
 import { drawNode } from "../../render/draw.js";
 import { moves, presentShaders } from "../present-shaders.js";
-import { closeOverlay, follow, isScreen, restart, slides, stepSlide, stopPresenting, type Overlay, type Presenting } from "../present.js";
+import { closeOverlay, follow, isScreen, mayRun, presentedKey, presentScene, restart, slides, stepSlide, stopPresenting, type Overlay, type Presenting } from "../present.js";
 import { smartParts } from "../../doc/prototype.js";
 import { contentBox, delayed, fixedLayers, fixedTop, hotspots, overlaySpot, scrollAreas, scrollOf, viewportOf, type Hotspot } from "../prototype.js";
-import { assets, currentScene, engine } from "../scene.js";
+import { assets, engine } from "../scene.js";
 import { store, useEditor } from "../store.js";
 import { cx } from "../ui/kit.js";
 import { pageKey } from "../canvas/live-pages.js";
@@ -43,18 +43,18 @@ const pictures = new Map<string, string | null>();
 const MOST_PICTURES = 48;
 
 /** A node's picture (its box). */
-function pictureOf(id: string, version: number, pixels: number, options: { transparent?: boolean; hide?: string[] } = {}): string | null {
-  const b = currentScene()?.boxes.get(id);
+function pictureOf(id: string, version: string, pixels: number, options: { transparent?: boolean; hide?: string[] } = {}): string | null {
+  const b = presentScene()?.boxes.get(id);
   return b ? pieceOf([id], b, version, pixels, options) : null;
 }
 
 /** A picture of some nodes over a region (page coordinates): a screen, a fixed layer, a scroll area's content. */
-function pieceOf(ids: string[], region: Box, version: number, pixels: number, options: { transparent?: boolean; hide?: string[] } = {}): string | null {
+function pieceOf(ids: string[], region: Box, version: string, pixels: number, options: { transparent?: boolean; hide?: string[] } = {}): string | null {
   const where = `${region.x},${region.y},${region.w},${region.h}`;
   const key = `${ids.join(",")}|${where}|${version}|${pixels.toFixed(3)}|${options.transparent ? 1 : 0}|${options.hide?.join(",") ?? ""}`;
   let url = pictures.get(key);
   if (url !== undefined) return url;
-  const s = currentScene();
+  const s = presentScene();
   const nodes = s ? ids.map((id) => findNode(s.tree, id)).filter((n): n is TreeNode => !!n) : [];
   if (!s || !nodes.length) return null;
   try {
@@ -138,7 +138,8 @@ function clearPictures() {
 interface Stage {
   scale: number;
   pixels: number;
-  version: number;
+  /** The document's version and the variables as presented: pictures drawn for others are drawn again. */
+  version: string;
   flash: boolean;
   /** The screen as shown (overlays open over it; "below" anchors are measured from it). */
   screen: RefObject<HTMLDivElement | null>;
@@ -157,14 +158,14 @@ function Shown({ p }: { p: Presenting }) {
   const [leaving, setLeaving] = useState<string | null>(null);
   const [smart, setSmart] = useState<{ from: string; to: string; duration: number } | null>(null);
 
-  const s = currentScene();
+  const s = presentScene();
   const frame = s?.tree.children.find((f) => f.id === slide);
   const box = s?.boxes.get(slide);
   const all = s ? slides(s.tree) : [];
   const index = all.findIndex((f) => f.id === slide);
   const shownHeight = frame && box ? (viewportOf(frame, box) ?? box.h) : 0;
   const scale = box ? (fit ? Math.min(screen.w / box.w, screen.h / shownHeight) : 1) : 1;
-  const stage: Stage = { scale, pixels: Math.min(2, scale * screen.dpr), version, flash: flash > 0, screen: device };
+  const stage: Stage = { scale, pixels: Math.min(2, scale * screen.dpr), version: `${version}|${presentedKey()}`, flash: flash > 0, screen: device };
 
   // The frame went away (deleted, no longer top-level): back to the canvas.
   const gone = !s || !isScreen(s.tree, slide);
@@ -329,7 +330,7 @@ function Shown({ p }: { p: Presenting }) {
 /** A frame left behind during a transition: its picture, at the top, not pressable. */
 function Still({ id }: { id: string }) {
   const stage = useContext(StageContext)!;
-  const s = currentScene();
+  const s = presentScene();
   const frame = s?.tree.children.find((f) => f.id === id);
   const box = s?.boxes.get(id);
   if (!frame || !box) return null;
@@ -352,14 +353,14 @@ const SwapContext = createContext<{ swaps: Record<string, string>; swap: (id: st
 function FrameView({ node, transparent }: { node: TreeNode; transparent?: boolean }) {
   const stage = useContext(StageContext)!;
   const [swaps, setSwaps] = useState<Record<string, string>>({});
-  const s = currentScene();
+  const s = presentScene();
   const box = s?.boxes.get(node.id);
 
   // The frame's "after a delay" link fires once it has shown that long.
   useEffect(() => {
     const link = delayed(node);
     if (!link) return;
-    const timer = setTimeout(() => follow(link), Math.max(0, link.delay ?? 800));
+    const timer = setTimeout(() => mayRun(link) && follow(link), Math.max(0, link.delay ?? 800));
     return () => clearTimeout(timer);
   }, [node.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -401,7 +402,7 @@ function FrameView({ node, transparent }: { node: TreeNode; transparent?: boolea
 function Layer({ nodes, region, transparent, cut = [] }: { nodes: TreeNode[]; region: Box; transparent?: boolean; cut?: string[] }) {
   const stage = useContext(StageContext)!;
   const { swaps } = useContext(SwapContext);
-  const s = currentScene();
+  const s = presentScene();
   if (!s) return null;
   const { scale } = stage;
   const areas = scrollAreas(nodes, s.boxes);
@@ -444,7 +445,7 @@ function Moving({ nodes, region, hide, transparent }: { nodes: TreeNode[]; regio
   const { scale, pixels, version } = stage;
   useEffect(() => {
     const el = canvas.current!;
-    const s = currentScene();
+    const s = presentScene();
     if (!s) return;
     const { ck } = engine;
     el.width = Math.max(1, Math.round(region.w * pixels));
@@ -480,7 +481,7 @@ function Moving({ nodes, region, hide, transparent }: { nodes: TreeNode[]; regio
 
 /** The browser nodes showing a page among `nodes` (and in them), but for what `skip` leaves out: used live. */
 function livePages(nodes: TreeNode[], skip: ReadonlySet<string>): TreeNode[] {
-  const s = currentScene();
+  const s = presentScene();
   const out: TreeNode[] = [];
   const walk = (n: TreeNode) => {
     if (skip.has(n.id) || n.props.enabled === false) return;
@@ -494,7 +495,7 @@ function livePages(nodes: TreeNode[], skip: ReadonlySet<string>): TreeNode[] {
 /** A frame whose content reaches past it, scrolling that content inside its box. */
 function ScrollArea({ node, region }: { node: TreeNode; region: Box }) {
   const stage = useContext(StageContext)!;
-  const s = currentScene();
+  const s = presentScene();
   const box = s?.boxes.get(node.id);
   const way = s && scrollOf(node, s.boxes);
   if (!s || !box || !way) return null;
@@ -530,7 +531,7 @@ function Spots({ spots }: { spots: Hotspot[] }) {
   const stage = useContext(StageContext)!;
   const { swaps, swap: onSwap } = useContext(SwapContext);
   const { scale } = stage;
-  const s = currentScene();
+  const s = presentScene();
   /** The node's box in the screen's pixels (for overlays that open under it). */
   const anchorOf = (el: HTMLElement): Box | undefined => {
     const screen = stage.screen.current?.getBoundingClientRect();
@@ -558,9 +559,11 @@ function Spots({ spots }: { spots: Hotspot[] }) {
             onClick={(e) => {
               if (!clicks.length) return;
               e.stopPropagation();
-              clicks.forEach((l) => run(spot, l, e.currentTarget, false));
+              // Conditions are read as the press finds them (a link that sets a variable doesn't change what the others see).
+              const now = clicks.filter(mayRun);
+              now.forEach((l) => run(spot, l, e.currentTarget, false));
             }}
-            onMouseEnter={(e) => hovers.forEach((l) => run(spot, l, e.currentTarget, true))}
+            onMouseEnter={(e) => hovers.filter(mayRun).forEach((l) => run(spot, l, e.currentTarget, true))}
             onMouseLeave={() => {
               for (const l of hovers) {
                 if (l.action === "swap") onSwap(spot.id, null);
@@ -591,7 +594,7 @@ function Spots({ spots }: { spots: Hotspot[] }) {
 function OverlayView({ overlay }: { overlay: Overlay }) {
   const stage = useContext(StageContext)!;
   const panel = useRef<HTMLDivElement>(null);
-  const s = currentScene();
+  const s = presentScene();
   const node = s?.tree.children.find((f) => f.id === overlay.frame);
   const box = s?.boxes.get(overlay.frame);
   const device = stage.screen.current;
@@ -658,7 +661,7 @@ function animateScreen(kind: Transition, back: boolean, duration: number, into: 
 function Smart({ from, to, duration, done }: { from: string; to: string; duration: number; done: () => void }) {
   const stage = useContext(StageContext)!;
   const { scale, version, pixels } = stage;
-  const s = currentScene();
+  const s = presentScene();
   const a = s && findNode(s.tree, from);
   const b = s && findNode(s.tree, to);
   const parts = a && b ? smartParts(a, b) : [];

@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { ROOT_ID } from "../src/doc/schema.js";
-import { insert, update } from "../src/doc/store.js";
+import { insert, setVariables, update } from "../src/doc/store.js";
 
 // Playwright isn't a dependency (CI has no browser): the little of its API used here.
 type Box = { x: number; y: number; width: number; height: number };
@@ -23,7 +23,7 @@ interface Locator {
   getAttribute(name: string): Promise<string | null>;
   textContent(): Promise<string | null>;
   evaluate<R, E extends Element = Element>(fn: (e: E) => R): Promise<R>;
-  locator(selector: string, options?: { hasText?: string }): Locator;
+  locator(selector: string, options?: { hasText?: string | RegExp }): Locator;
   first(): Locator;
   inputValue(): Promise<string>;
   fill(value: string): Promise<void>;
@@ -36,7 +36,7 @@ interface Page {
   screenshot(options: { clip: { x: number; y: number; width: number; height: number } }): Promise<Buffer>;
   waitForTimeout(ms: number): Promise<void>;
   on(event: "pageerror", listener: (e: Error) => void): void;
-  locator(selector: string, options?: { hasText?: string }): Locator;
+  locator(selector: string, options?: { hasText?: string | RegExp }): Locator;
   getByRole(role: string, options: { name: string }): Locator;
   getByText(text: string, options?: { exact?: boolean }): Locator;
   keyboard: { press(key: string): Promise<void> };
@@ -101,6 +101,11 @@ function app(): Uint8Array {
   const plain = frame("Plain", 3500, 390, 844);
   // Shaders (files beside the document): one still, one that reads the time.
   add(plain, { type: "rectangle", name: "Glow", x: 20, y: 20, width: 100, height: 100, fill: { type: "shader", url: "./still.glsl" } });
+  // Variables: a heart shown while "liked", a box as opaque as "level"; buttons that set them, and one
+  // that only goes on while liked.
+  setVariables(doc, { liked: { type: "boolean", value: false }, level: { type: "number", value: 0.2 } });
+  add(plain, { type: "rectangle", name: "Heart", x: 250, y: 20, width: 100, height: 100, fill: "#e5534b", enabled: "$liked" });
+  add(plain, { type: "rectangle", name: "Dim box", x: 250, y: 260, width: 100, height: 100, fill: "#000000", opacity: "$level" });
   add(plain, { type: "rectangle", name: "Pulse", x: 20, y: 200, width: 200, height: 200, fill: { type: "shader", url: "./pulse.glsl" } });
   // A browser on the page (Present browser shows it), and one inside a screen (used live in Present).
   add(ROOT_ID, { type: "browser", name: "Site", x: 4200, y: 0, width: 800, height: 600, url: "https://example.com" });
@@ -125,6 +130,9 @@ function app(): Uint8Array {
     add(home, { type: "rectangle", name: "Hero", x: 100, y: 100, width: 100, height: 60, fill: "#e5534b" });
     add(detail, { type: "rectangle", name: "Hero", x: 20, y: 80, width: 350, height: 200, fill: "#e5534b" });
     button(home, "Smart button", 220, 100, [{ trigger: "click", action: "navigate", destination: detail, transition: "smart-animate", duration: 800 }], 120, 60);
+    button(plain, "Like toggle", 250, 140, [{ trigger: "click", action: "set", variable: "liked" }], 100, 40);
+    button(plain, "Brighter", 250, 200, [{ trigger: "click", action: "set", variable: "level", add: 0.4 }], 100, 40);
+    button(plain, "Go if liked", 250, 380, [{ trigger: "click", action: "navigate", destination: detail, when: { variable: "liked", equals: true } }], 100, 40);
     button(detail, "Back", 16, 16, [{ trigger: "click", action: "back" }], 80, 40);
     button(menu, "Go to detail", 10, 10, [{ trigger: "click", action: "navigate", destination: detail }], 180, 40);
     button(sheet, "Close sheet", 135, 230, [{ trigger: "click", action: "close" }]);
@@ -219,6 +227,22 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await until({ slide: from });
   };
   const spot = async (name: string) => page.locator(`[data-hotspot="${await id(name)}"]`);
+  /** The colour on screen at a point. */
+  const colour = async (p: { x: number; y: number }) => {
+    const shot = await page.screenshot({ clip: { x: Math.round(p.x), y: Math.round(p.y), width: 1, height: 1 } });
+    return page.evaluate(async (b64: string) => {
+      const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+      const c = new OffscreenCanvas(1, 1).getContext("2d")!;
+      c.drawImage(img, 0, 0);
+      return [...c.getImageData(0, 0, 1, 1).data];
+    }, shot.toString("base64"));
+  };
+  /** Where the middle of a box in the screen shown (in the frame's units, `width` wide) is on screen. */
+  const centre = async (width: number, r: { x: number; y: number; w: number; h: number }) => {
+    const box = (await page.locator("[data-frame]").boundingBox())!;
+    const k = box.width / width;
+    return { x: box.x + (r.x + r.w / 2) * k, y: box.y + (r.y + r.h / 2) * k };
+  };
   const overlay = async (name: string) => page.locator(`[data-overlay="${await id(name)}"]`);
 
   // ---- Present as slides ----
@@ -592,6 +616,38 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect(await page.locator("[data-screen]").evaluate((d) => getComputedStyle(d).visibility)).toBe("visible");
   });
 
+  // ---- Variables ----
+  it("sets variables while presenting, shows what they change and runs links only when they hold", async () => {
+    await present("Plain");
+    const vars = () => page.evaluate(() => (window as unknown as W).lemon.store.store.get().presenting?.vars ?? {});
+    const heart = await centre(390, { x: 250, y: 20, w: 100, h: 100 });
+    const dim = await centre(390, { x: 250, y: 260, w: 100, h: 100 });
+    // Not liked: no heart; the conditional link does nothing.
+    await expect.poll(async () => (await colour(heart))[1]).toBeGreaterThan(200);
+    await (await spot("Go if liked")).click();
+    await page.waitForTimeout(200);
+    await until({ slide: "Plain" });
+    await (await spot("Like toggle")).click();
+    await expect.poll(vars).toEqual({ liked: true });
+    await expect.poll(async () => (await colour(heart))[1]).toBeLessThan(120);
+    // Opacity from a number variable: 0.2, then 0.6.
+    const light = (await colour(dim))[0]!;
+    expect(Math.abs(light - 204)).toBeLessThan(12);
+    await (await spot("Brighter")).click();
+    await expect.poll(async () => Math.abs((await colour(dim))[0]! - 102)).toBeLessThan(12);
+    // Liked: the conditional link goes on. The file's own values never changed.
+    await (await spot("Go if liked")).click();
+    await until({ slide: "Detail" });
+    const file = await page.evaluate(() => {
+      const s = (window as unknown as W).lemon.scene.currentScene()!;
+      return { liked: s.vars.liked, level: s.vars.level };
+    });
+    expect(file).toEqual({ liked: false, level: 0.2 });
+    // R starts again, as the file has it.
+    await page.keyboard.press("r");
+    await expect.poll(vars).toEqual({});
+  });
+
   // ---- Shaders ----
   it("draws shaders in Present, and a shader that reads the time moves", async () => {
     await present("Plain");
@@ -608,15 +664,6 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
       const box = (await moving.boundingBox())!;
       const k = box.width / plain.w;
       return { x: box.x + (node.x - plain.x + node.w / 2) * k, y: box.y + (node.y - plain.y + node.h / 2) * k };
-    };
-    const colour = async (p: { x: number; y: number }) => {
-      const shot = await page.screenshot({ clip: { x: Math.round(p.x), y: Math.round(p.y), width: 1, height: 1 } });
-      return page.evaluate(async (b64: string) => {
-        const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
-        const c = new OffscreenCanvas(1, 1).getContext("2d")!;
-        c.drawImage(img, 0, 0);
-        return [...c.getImageData(0, 0, 1, 1).data];
-      }, shot.toString("base64"));
     };
     const glow = await colour(await at("Glow"));
     expect(glow[1]).toBeGreaterThan(200);
@@ -682,6 +729,17 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await page.locator("[data-interaction='0'] button", { hasText: "Navigate to" }).click();
     await page.getByRole("menuitem", { name: "Open overlay" }).click();
     await expect.poll(async () => (await props("Logo")).interactions).toMatchObject([{ action: "overlay", position: "center" }]);
+    // Open overlay → Set variable: a number adds or takes a value; a condition on top.
+    await page.locator("[data-interaction='0'] button", { hasText: "Open overlay" }).click();
+    await page.getByRole("menuitem", { name: "Set variable" }).click();
+    await expect.poll(async () => (await props("Logo")).interactions).toEqual([{ trigger: "click", action: "set", variable: "liked" }]);
+    await page.locator("[data-interaction='0'] button", { hasText: "liked" }).first().click();
+    await page.getByRole("menuitem", { name: "level" }).click();
+    await page.locator("[data-interaction='0'] button", { hasText: /^To$/ }).click();
+    await page.getByRole("menuitem", { name: "Add" }).click();
+    await expect.poll(async () => (await props("Logo")).interactions).toEqual([{ trigger: "click", action: "set", variable: "level", add: 1 }]);
+    await page.getByText("Only if a variable is…").click();
+    await expect.poll(async () => (await props("Logo")).interactions).toEqual([{ trigger: "click", action: "set", variable: "level", add: 1, when: { variable: "liked", equals: false } }]);
     await page.getByRole("button", { name: "Remove interaction" }).click();
     await expect.poll(async () => (await props("Logo")).interactions).toBeUndefined();
     // A top-level frame scrolls; its children can be fixed.

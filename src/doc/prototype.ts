@@ -2,7 +2,7 @@
 // layer's `fixed`): what the canvas draws as arrows and what Present makes pressable, scrollable and
 // where it opens overlays. No drawing and no editing here (see renderer/prototype.ts).
 import type { Box } from "../layout/layout.js";
-import type { Interaction, OverlayPosition, TreeNode } from "./schema.js";
+import type { Interaction, OverlayPosition, TreeNode, VariableValue, Vars } from "./schema.js";
 
 export const interactionsOf = (n: TreeNode): Interaction[] => (Array.isArray(n.props.interactions) ? n.props.interactions : []);
 
@@ -213,4 +213,19 @@ export function smartParts(a: TreeNode, b: TreeNode): SmartPart[] {
   };
   level(a, b);
   return out;
+}
+
+/** Whether a link may run with the variables as they are (`vars`): it has no condition, or it holds. */
+export function holds(link: Interaction, vars: Vars): boolean {
+  if (!link.when) return true;
+  const now = vars[link.when.variable];
+  // Values typed in a field are text: "3" equals 3, "true" equals true.
+  return now === link.when.equals || String(now) === String(link.when.equals);
+}
+
+/** What a "set" link makes its variable, from its value `now`: the link's value, `now` plus `add`, or a flip. */
+export function setTo(link: Interaction, now: VariableValue | undefined): VariableValue | undefined {
+  if (typeof link.add === "number") return (typeof now === "number" ? now : Number(now) || 0) + link.add;
+  if (link.value !== undefined) return link.value;
+  return typeof now === "boolean" ? !now : undefined;
 }

@@ -1,11 +1,12 @@
 // The Properties panel's Prototype section: how a frame scrolls in Present (a top-level frame's
 // viewport, a layer fixed while it scrolls) and a node's links (doc/prototype.ts), one card each. A
 // link says when (on click, on hover, after a delay), what (go to a frame, open an overlay, swap in
-// another node, close an overlay, go back, open a link) and how it animates. The canvas's link handle
+// another node, close an overlay, go back, open a link, set a variable), how it animates and, if it
+// is to run only sometimes, the value a variable must have. The canvas's link handle
 // makes "on click → go to" links by dragging onto a frame.
 import { Minus, MousePointer2, MousePointerClick, Plus, Timer } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ROOT_ID, type Interaction, type OverlayPosition, type Transition, type TreeNode } from "../../doc/schema.js";
+import { ROOT_ID, type Interaction, type OverlayPosition, type Transition, type TreeNode, type VariableType, type VariableValue } from "../../doc/schema.js";
 import * as docStore from "../../doc/store.js";
 import { mainComponents } from "../components.js";
 import { LEADS, interactionsOf, newLink, screenOf, setInteractions, viewportOf } from "../prototype.js";
@@ -43,6 +44,7 @@ const ACTIONS: { value: Interaction["action"]; label: string }[] = [
   { value: "close", label: "Close overlay" },
   { value: "back", label: "Back" },
   { value: "url", label: "Open link" },
+  { value: "set", label: "Set variable" },
 ];
 
 export function InteractionsSection({ node }: { node: TreeNode }) {
@@ -59,6 +61,14 @@ export function InteractionsSection({ node }: { node: TreeNode }) {
   const frames = tree.children.filter((f) => f.type === "frame" && f.id !== own?.id);
   // What a swap can show: other frames and the components (a button's hover state, say).
   const pieces = [...frames, ...mainComponents(tree).filter((m) => m.id !== node.id && !frames.includes(m))];
+  const variables = docStore.getVariables(doc);
+  const values = docStore.getVars(doc);
+  const names = Object.keys(variables);
+  const variableOptions = (current?: string) => [
+    ...names.map((n) => ({ value: n, label: n })),
+    ...(current && !variables[current] ? [{ value: current, label: `${current} (missing)`, disabled: true }] : []),
+    ...(!names.length ? [{ value: "", label: "No variables yet", disabled: true }] : []),
+  ];
   const change = (i: number, patch: Partial<Interaction>) => setInteractions(node.id, list.map((l, j) => (j === i ? tidy({ ...l, ...patch }) : l)));
   const destinations = (link: Interaction) => {
     const choices = link.action === "swap" ? pieces : frames;
@@ -129,12 +139,37 @@ export function InteractionsSection({ node }: { node: TreeNode }) {
             onChange={(action) => {
               const choices = action === "swap" ? pieces : frames;
               const keep = link.destination && choices.some((f) => f.id === link.destination);
-              change(i, { action, destination: LEADS.has(action) ? (keep ? link.destination : choices[0]?.id) : undefined, url: action === "url" ? (link.url ?? "") : undefined });
+              change(i, {
+                action,
+                destination: LEADS.has(action) ? (keep ? link.destination : choices[0]?.id) : undefined,
+                url: action === "url" ? (link.url ?? "") : undefined,
+                variable: action === "set" ? (link.variable ?? names[0]) : undefined,
+              });
             }}
             options={ACTIONS}
           />
           {LEADS.has(link.action) && <Dropdown value={link.destination ?? ""} onChange={(destination) => change(i, { destination })} options={destinations(link)} />}
           {link.action === "url" && <UrlField value={link.url ?? ""} onSet={(url) => change(i, { url })} />}
+          {link.action === "set" && (
+            <>
+              <Dropdown value={link.variable ?? ""} onChange={(variable) => change(i, { variable, value: undefined, add: undefined })} options={variableOptions(link.variable)} />
+              {link.variable && variables[link.variable] && <SetValue type={variables[link.variable]!.type} link={link} onChange={(patch) => change(i, patch)} />}
+            </>
+          )}
+          <Check2
+            label="Only if a variable is…"
+            checked={!!link.when}
+            onChange={(on) => {
+              const first = names[0];
+              change(i, { when: on && first ? { variable: first, equals: values[first] ?? "" } : undefined });
+            }}
+          />
+          {link.when && (
+            <div data-condition className="flex items-center gap-[6px] [&>*]:min-w-0 [&>*]:flex-1">
+              <Dropdown value={link.when.variable} onChange={(variable) => change(i, { when: { variable, equals: values[variable] ?? "" } })} options={variableOptions(link.when.variable)} />
+              <ValueField type={variables[link.when.variable]?.type ?? "string"} value={link.when.equals} onSet={(equals) => change(i, { when: { variable: link.when!.variable, equals } })} />
+            </div>
+          )}
           {link.action === "overlay" && (
             <>
               <Dropdown value={link.position ?? "center"} onChange={(position) => change(i, { position })} options={POSITIONS} />
@@ -166,6 +201,12 @@ function tidy(l: Interaction): Interaction {
   if (l.trigger === "delay") out.delay = l.delay ?? 800;
   if (LEADS.has(l.action) && l.destination) out.destination = l.destination;
   if (l.action === "url") out.url = l.url ?? "";
+  if (l.action === "set") {
+    if (l.variable) out.variable = l.variable;
+    if (typeof l.add === "number") out.add = l.add;
+    else if (l.value !== undefined) out.value = l.value;
+  }
+  if (l.when) out.when = l.when;
   if (l.action === "overlay") {
     out.position = l.position ?? "center";
     if (l.dim === false) out.dim = false;
@@ -178,14 +219,70 @@ function tidy(l: Interaction): Interaction {
   return out;
 }
 
-function UrlField({ value, onSet }: { value: string; onSet: (v: string) => void }) {
+/** A "set" link's change: a boolean flips or takes a value; a number takes a value or adds one; else a value. */
+function SetValue({ type, link, onChange }: { type: VariableType; link: Interaction; onChange: (patch: Partial<Interaction>) => void }) {
+  if (type === "boolean")
+    return (
+      <Dropdown
+        value={link.value === undefined ? "toggle" : String(link.value)}
+        onChange={(v) => onChange({ value: v === "toggle" ? undefined : v === "true", add: undefined })}
+        options={[
+          { value: "toggle", label: "Flip it" },
+          { value: "true", label: "To true" },
+          { value: "false", label: "To false" },
+        ]}
+      />
+    );
+  if (type === "number") {
+    const adding = typeof link.add === "number";
+    return (
+      <div className="flex items-center gap-[6px] [&>*:first-child]:min-w-0 [&>*:first-child]:flex-1">
+        <Dropdown
+          value={adding ? "add" : "to"}
+          onChange={(v) => onChange(v === "add" ? { add: 1, value: undefined } : { add: undefined, value: 0 })}
+          options={[
+            { value: "to", label: "To" },
+            { value: "add", label: "Add" },
+          ]}
+        />
+        <NumberField
+          lead=""
+          title={adding ? "Added each time (negative counts down)" : "New value"}
+          className="w-[84px] shrink-0"
+          value={adding ? link.add! : typeof link.value === "number" ? link.value : 0}
+          onCommit={(n) => onChange(adding ? { add: n } : { value: n })}
+        />
+      </div>
+    );
+  }
+  return <ValueField type={type} value={link.value ?? ""} onSet={(value) => onChange({ value, add: undefined })} />;
+}
+
+/** A variable's value of its type: true/false, a number or text (a colour as #rrggbb). */
+function ValueField({ type, value, onSet }: { type: VariableType; value: VariableValue; onSet: (v: VariableValue) => void }) {
+  if (type === "boolean")
+    return (
+      <Dropdown
+        value={String(value === true || value === "true")}
+        onChange={(v) => onSet(v === "true")}
+        options={[
+          { value: "true", label: "True" },
+          { value: "false", label: "False" },
+        ]}
+      />
+    );
+  if (type === "number") return <NumberField lead="" title="Value" value={typeof value === "number" ? value : Number(value) || 0} onCommit={onSet} />;
+  return <UrlField value={String(value)} placeholder={type === "color" ? "#000000" : "Text"} onSet={onSet} />;
+}
+
+function UrlField({ value, onSet, placeholder = "https://…" }: { value: string; onSet: (v: string) => void; placeholder?: string }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   return (
     <label className={cx(FIELD, "w-full focus-within:ring-1 focus-within:ring-[#3b82f6] hover:ring-1 hover:ring-input")}>
       <input
         value={text}
-        placeholder="https://…"
+        placeholder={placeholder}
         onChange={(e) => setText(e.target.value)}
         onBlur={() => text.trim() !== value && onSet(text.trim())}
         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}

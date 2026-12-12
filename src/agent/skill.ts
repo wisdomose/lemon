@@ -117,7 +117,11 @@ Actions: "navigate" (destination: a top-level frame), "overlay" (a top-level fra
 screen; \`position\`: "center" | "top" | "bottom" | "left" | "right" | "below" (under the pressed node,
 for menus); \`dim: false\` to not darken behind; \`closeOutside: false\` to stay open), "close" (the top
 overlay), "swap" (destination: any node, e.g. a component, shown in this node's place: while hovered,
-or toggled by clicks — hover states), "back", "url" (\`url\`). Transitions: "instant" | "dissolve" |
+or toggled by clicks — hover states), "back", "url" (\`url\`), "set" (\`variable\`: a document
+variable, changed only while presenting: \`value\`, \`add\` on a number, or neither to flip a boolean;
+what uses the variable — \`enabled: "$liked"\`, colours, sizes — follows). Any link can carry
+\`when: { variable, equals }\` to run only then (a like button: one link sets "liked", others show
+the liked state). Transitions: "instant" | "dissolve" |
 "smart-animate" | "slide-left|right|up|down" | "push-left|right|up|down". "smart-animate" moves and
 resizes the layers both screens have with the same name (match names level by level), fading the rest. Put "click" links on the buttons, tabs and rows
 people press; "delay" on a frame (a splash screen moving on). Each screen of a flow is its own

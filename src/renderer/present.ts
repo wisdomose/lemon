@@ -5,12 +5,15 @@
 //
 // It is also the prototype player (prototype.ts): pressing a node with a link goes where the link
 // says, with its transition, and "back" returns along the frames shown.
-import type { Interaction, OverlayPosition, Transition, TreeNode } from "../doc/schema.js";
+import type { Interaction, OverlayPosition, Transition, TreeNode, VariableValue } from "../doc/schema.js";
 import type { Box } from "../layout/layout.js";
 import { zoomToFit } from "./canvas/canvas.js";
-import { bridge, currentScene } from "./scene.js";
+import { bridge, currentScene, doc, engine, type Scene } from "./scene.js";
 import { store } from "./store.js";
-import { overlayFrames } from "../doc/prototype.js";
+import { overlayFrames, holds as allowed, setTo } from "../doc/prototype.js";
+import * as docStore from "../doc/store.js";
+import { varsFor } from "../doc/values.js";
+import { layout } from "../layout/layout.js";
 import { findNode } from "../render/screenshot.js";
 
 export interface Presenting {
@@ -23,6 +26,8 @@ export interface Presenting {
   transition?: { kind: Transition; duration: number; back: boolean };
   /** Frames open over the screen, bottom first. */
   overlays: Overlay[];
+  /** Variables "set" links changed, by name: what the prototype shows with (the file keeps its own). */
+  vars?: Record<string, VariableValue>;
 }
 
 export interface Overlay {
@@ -80,7 +85,12 @@ export function follow(link: Interaction, from: { anchor?: Box; hover?: string }
   if (!p || !s) return;
   const moving = link.transition && link.transition !== "instant" ? { kind: link.transition, duration: Math.max(0, link.duration ?? 300) } : undefined;
   const top = p.overlays.at(-1);
-  if (link.action === "url") {
+  if (link.action === "set") {
+    const name = link.variable;
+    const now = name !== undefined ? presentScene()?.vars[name] : undefined;
+    const next = name !== undefined ? setTo(link, now) : undefined;
+    if (name !== undefined && next !== undefined && next !== now) store.set({ presenting: { ...p, vars: { ...p.vars, [name]: next } } });
+  } else if (link.action === "url") {
     if (link.url) void bridge.browser.sidebar("open-external", link.url);
   } else if (link.action === "close" || (link.action === "back" && top)) {
     if (top) store.set({ presenting: { ...p, overlays: p.overlays.slice(0, -1) } });
@@ -116,7 +126,7 @@ export function closeOverlay(key: number): void {
 export function restart(): void {
   const p = store.get().presenting;
   const first = p?.history[0];
-  if (p && first) store.set({ presenting: { ...p, slide: first, history: [], transition: undefined, overlays: [] } });
+  if (p) store.set({ presenting: { ...p, slide: first ?? p.slide, history: [], transition: undefined, overlays: [], vars: {} } });
 }
 
 /** Back to the canvas, with the last frame shown selected and in view. */
@@ -150,6 +160,33 @@ export function stopPresentingBrowser(): void {
   const box = currentScene()?.boxes.get(p.id);
   if (box) zoomToFit(true, box);
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+}
+
+/** The document as presented: laid out again with the variables "set" links changed (else as it is). */
+let presented: { from: Scene; key: string; scene: Scene } | undefined;
+export function presentScene(): Scene | undefined {
+  const s = currentScene();
+  const changed = store.get().presenting?.vars;
+  if (!s || !changed || !Object.keys(changed).length) return s;
+  const key = JSON.stringify(changed);
+  if (presented?.from === s && presented.key === key) return presented.scene;
+  const variables = { ...docStore.getVariables(doc) };
+  for (const [name, value] of Object.entries(changed)) variables[name] = { type: variables[name]?.type ?? (typeof value === "boolean" ? "boolean" : typeof value === "number" ? "number" : "string"), value };
+  const vars = varsFor(variables, docStore.getThemes(doc));
+  presented = { from: s, key, scene: { tree: s.tree, vars, boxes: layout(s.tree, vars, engine.text) } };
+  return presented.scene;
+}
+
+/** A key for the variables as presented (pictures drawn with others are drawn again). */
+export function presentedKey(): string {
+  const changed = store.get().presenting?.vars;
+  return changed && Object.keys(changed).length ? JSON.stringify(changed) : "";
+}
+
+/** Whether a link may run now, with the variables as presented. */
+export function mayRun(link: Interaction): boolean {
+  const s = presentScene();
+  return !s || allowed(link, s.vars);
 }
 
 /** A frame Present can show: any top-level frame (a hidden one too, when a link leads there). */
