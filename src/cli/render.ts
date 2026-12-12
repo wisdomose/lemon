@@ -1,13 +1,15 @@
 // Pictures of a file opened headless (PNG), for export and the live preview: one node, or the whole canvas
 // (every top-level node), drawn the way the canvas draws it, script nodes' output and the browser nodes'
-// live pages included, and as SVG or PDF (vectors and real text). Shader fills and effects run on the
-// editor's GPU, so they draw as their stand-ins.
+// live pages included, and as SVG or PDF (vectors and real text). Shader fills and effects run here as
+// the editor runs them, on the CPU (a vector export holds a node with them as a picture).
 import type { Image } from "canvaskit-wasm";
 import { getVars, toTree } from "../doc/store.js";
 import { facesUsed, layout, type Boxes } from "../layout/layout.js";
 import { check, type Issue } from "../layout/check.js";
 import { assetLookup } from "../doc/assets.js";
-import { drawNode } from "../render/draw.js";
+import { drawNode, offscreen, type DrawContext } from "../render/draw.js";
+import { HeadlessShaders, usesShaders } from "../render/headless-shaders.js";
+import { shaderSource } from "../main/shader-library.js";
 import { findNode } from "../render/screenshot.js";
 import type { TreeNode } from "../doc/schema.js";
 import type { OpenFile } from "./session.js";
@@ -95,6 +97,34 @@ function drawnOf(file: OpenFile, page: TreeNode, boxes: Boxes, node?: string): {
   return { drawn, area: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } };
 }
 
+/** The file's shaders, run here (render/headless-shaders.ts); their files are read beside it. */
+function shadersFor(rt: Runtime, file: OpenFile, scale: number): HeadlessShaders {
+  const shaders = new HeadlessShaders(rt.engine.ck, (url) => shaderSource(file.path, url), assetLookup(file.doc));
+  shaders.scale = scale;
+  return shaders;
+}
+
+/**
+ * How to draw the file on a picture: with its shaders, what is behind a node for those that read it
+ * ("pencil:background": `drawn` up to that node), script output and live pages.
+ */
+function drawing(rt: Runtime, file: OpenFile, vars: ReturnType<typeof getVars>, boxes: Boxes, images: Map<string, Image>, drawn: TreeNode[], shaders: HeadlessShaders, scale: number, white = true): DrawContext {
+  const { ck, text } = rt.engine;
+  const ctx: DrawContext = {
+    ck, text, vars, boxes, assets: assetLookup(file.doc), scale, shaders,
+    scripts: (id: string) => file.scripts.output(id),
+    pages: (id: string) => images.get(id),
+    backdrop: (node, box) =>
+      offscreen(ck, box, shaders.scale, (o) => {
+        // The page behind everything, as the picture has it.
+        if (white) o.clear(ck.WHITE);
+        const behind = { ...ctx, stop: { id: node.id, hit: false } };
+        for (const n of drawn) drawNode(behind, o, n);
+      }),
+  };
+  return ctx;
+}
+
 /** The browser nodes' pages as they look now (for drawing them in). */
 async function livePages(rt: Runtime, file: OpenFile): Promise<Map<string, Image>> {
   file.scripts.sync();
@@ -124,12 +154,21 @@ export async function renderSvg(rt: Runtime, file: OpenFile, o: SvgExportOptions
 async function svgOf(rt: Runtime, file: OpenFile, drawn: TreeNode[], area: Area, vars: ReturnType<typeof getVars>, boxes: Boxes, o: SvgExportOptions): Promise<string> {
   const { ck, text } = rt.engine;
   const images = await livePages(rt, file);
+  // Shaders have no SVG: a node drawn with them goes in as a picture of it, at twice its size.
+  const shaders = shadersFor(rt, file, 2);
+  const raster = drawing(rt, file, vars, boxes, images, drawn, shaders, 2, !o.transparent);
   try {
     return await recordSvg(ck, text, { area, background: !o.transparent, embedFonts: !o.noFonts }, (kit, canvas) => {
-      const ctx = { ck: kit, text, vars, boxes, assets: assetLookup(file.doc), scripts: (id: string) => file.scripts.output(id), pages: (id: string) => images.get(id) };
+      const ctx: DrawContext = {
+        ck: kit, text, vars, boxes, assets: assetLookup(file.doc),
+        scripts: (id: string) => file.scripts.output(id),
+        pages: (id: string) => images.get(id),
+        flatten: { wants: usesShaders, picture: (node, box, at) => offscreen(ck, box, 2, (c) => drawNode({ ...raster, vars: at }, c, node)) },
+      };
       for (const n of drawn) drawNode(ctx, canvas, n);
     });
   } finally {
+    shaders.flush();
     for (const img of images.values()) img.delete();
   }
 }
@@ -186,8 +225,10 @@ export async function render(rt: Runtime, file: OpenFile, o: RenderOptions = {})
     canvas.clear(o.transparent ? ck.TRANSPARENT : ck.WHITE);
     canvas.scale(scale, scale);
     canvas.translate(-area.x, -area.y);
-    const ctx = { ck, text, vars, boxes, assets: assetLookup(file.doc), scale, scripts: (id: string) => file.scripts.output(id), pages: (id: string) => images.get(id) };
+    const shaders = shadersFor(rt, file, scale);
+    const ctx = drawing(rt, file, vars, boxes, images, drawn, shaders, scale, !o.transparent);
     for (const n of drawn) drawNode(ctx, canvas, n);
+    shaders.flush();
     const snap = surface.makeImageSnapshot();
     // PNG only: the CLI turns it into JPEG or WEBP where asked (CanvasKit's build here has no other encoders).
     const bytes = snap.encodeToBytes(ck.ImageFormat.PNG, 100);

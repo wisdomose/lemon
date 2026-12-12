@@ -36,4 +36,4 @@ While agents work, the view follows them, with their cursors on the canvas; move
 `--json` gives NDJSON. Settings live in `~/.lemon` (`LEMON_HOME`).
 Headless browser pages use Chromium via Playwright (`LEMON_CHROMIUM` to pick one).
 
-Limits: shader fills draw as stand-ins. A PDF prints through Chromium (vectors); without one it holds pictures of its pages.
+Shader fills and effects run as in the app (on the CPU; SVG and PDF hold them as pictures). A PDF prints through Chromium (vectors); without one it holds pictures of its pages.
