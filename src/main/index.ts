@@ -452,6 +452,10 @@ async function main() {
     changed: fileListChanged,
     tabsChanged: () => window?.tell(),
     window: () => window?.win,
+    // An agent pointing at something in a tab that isn't shown brings that tab forward.
+    reveal: (tab) => {
+      if (window && window.shown() !== tab) window.show(tab);
+    },
     // The agents' added servers, with their sign-ins (asked for as an agent starts, as in Pen).
     signIns: {
       wanted: async () => (mcpAuth && mcpSettings ? mcpAuth.wanted(mcpSettings.servers()) : []),

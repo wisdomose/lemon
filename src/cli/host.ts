@@ -183,7 +183,11 @@ async function design(rt: Runtime, p: Record<string, unknown>) {
     ...(Array.isArray(p.attach) && p.attach.length ? { attachments: (p.attach as string[]).map(attachment) } : {}),
   };
   if (!base.prompt.trim()) throw new Error("The prompt is empty.");
-  const onEvent = (e: TaggedEvent | AgentEvent) => notify("agent", { file: f.path, event: slim(e) });
+  const onEvent = (e: TaggedEvent | AgentEvent) => {
+    // A highlight carries where its elements are, so the preview can go to them.
+    if (e.type === "highlight") void boxesOf(rt, f, e.ids).then((boxes) => notify("agent", { file: f.path, event: { ...e, boxes } }), () => undefined);
+    else notify("agent", { file: f.path, event: slim(e) });
+  };
   const team = p.team as Team | undefined;
   try {
     const stats = team && team.count > 1 ? await runTeam({ ...base, team, onEvent }) : [await runAgent({ ...base, name: AGENTS[0].name, ...(p.variants ? { variants: p.variants as Variants } : {}), onEvent })];

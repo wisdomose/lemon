@@ -99,6 +99,8 @@ export interface Shared {
   tabsChanged: () => void;
   /** The window, for dialogs. */
   window: () => BaseWindow | undefined;
+  /** Shows the tab in the window (an agent pointed at something in it). */
+  reveal?: (tab: Editor) => void;
   /** The MCP servers the person added in Settings → MCP, with their sign-ins, for the agents. */
   signIns?: ServerSignIns;
 }
@@ -415,6 +417,7 @@ export class Editor implements FileTab {
     const film = process.env.LEMON_FILM;
     const onEvent = (e: TaggedEvent) => {
       if (!reachable(this.page)) return;
+      if (e.type === "highlight") this.shared.reveal?.(this);
       this.page.send("agent:event", e, runId);
       const who = "agent" in e && e.agent !== undefined ? ` [${AGENTS[e.agent]?.name}]` : "";
       if (e.type !== "step-target" && e.type !== "step-progress") log(`agent${who} ${e.type}${"step" in e ? ` ${e.step.index} ${e.step.title}` : "title" in e ? ` ${e.index} ${e.title}` : ""}`);

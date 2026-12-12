@@ -41,9 +41,14 @@ export function claudeExecutable(): string | undefined {
 
 export const NO_CLAUDE = "Claude Code isn't installed: install it (npm install -g @anthropic-ai/claude-code) and sign in with `claude`.";
 
-/** The Claude Code option for the Agent SDK's query(), when it isn't the SDK's own. Throws when there's none. */
+/** The Claude Code option for the Agent SDK's query(), when it isn't the SDK's own. */
 export function claudeOption(): { pathToClaudeCodeExecutable?: string } {
   const path = claudeExecutable();
-  if (!path && !bundledClaude()) throw new Error(NO_CLAUDE);
   return path ? { pathToClaudeCodeExecutable: path } : {};
+}
+
+/** An error of the Agent SDK in plain words: its "native binary not found" means Claude Code isn't installed. */
+export function claudeError(e: unknown): Error {
+  const message = e instanceof Error ? e.message : String(e);
+  return /native cli binary .*not found/i.test(message) ? new Error(NO_CLAUDE) : e instanceof Error ? e : new Error(message);
 }

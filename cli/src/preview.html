@@ -650,7 +650,7 @@ function showHighlight(e, move) {
     el.className = "hl";
     const g = 3 / view.z;
     Object.assign(el.style, { left: `${b.x - g}px`, top: `${b.y - g}px`, width: `${b.w + g * 2}px`, height: `${b.h + g * 2}px` });
-    if (i === 0) el.innerHTML = `<div class="tab">${esc(who(e.who).name)}${e.note ? `: ${esc(e.note)}` : ""}</div>`;
+    if (i === 0) el.innerHTML = `<div class="tab">${esc(who(keyOf(e)).name)}${e.note ? `: ${esc(e.note)}` : ""}</div>`;
     $("world").append(el);
     setTimeout(() => { el.classList.add("gone"); setTimeout(() => el.remove(), 700); }, 15000);
   });

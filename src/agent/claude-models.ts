@@ -1,7 +1,7 @@
 // The Claude models the signed-in Claude CLI offers, asked through the SDK without running a turn.
 import { query, type ModelInfo, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { claudeLabel, type ClaudeModel } from "./models.js";
-import { claudeOption } from "./programs.js";
+import { claudeError, claudeOption } from "./programs.js";
 
 /**
  * The SDK's rows as picker models. It lists aliases ("default", "opus", "claude-fable-5-1[1m]") beside
@@ -49,7 +49,7 @@ async function discoverModels(): Promise<ClaudeModel[]> {
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error("Claude did not answer with its models.")), ASK_TIMEOUT_MS);
     });
-    return toClaudeModels(await Promise.race([asked, late]));
+    return toClaudeModels(await Promise.race([asked, late]).catch((e) => { throw claudeError(e); }));
   } finally {
     clearTimeout(timer);
     abort.abort();
