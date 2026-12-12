@@ -91,7 +91,7 @@ enum Cmd {
         #[arg(long)]
         style: Option<String>,
     },
-    /// Run several designs from a JSON file: {"tasks": [{"file", "prompt", "from"?, "model"?, "attach"?, "export"?}]}.
+    /// Run several designs from a JSON file: {"tasks": [{"file", "prompt"?, "from"?, "model"?, "attach"?, "export"?}]}. A task without a prompt only exports.
     Tasks {
         file: PathBuf,
         /// How many to run at once.
@@ -681,7 +681,9 @@ fn wait_for_interrupt() {
 struct Task {
     #[serde(alias = "out")]
     file: PathBuf,
-    prompt: String,
+    /// Leave out to only export.
+    #[serde(default)]
+    prompt: Option<String>,
     #[serde(default, alias = "in")]
     from: Option<String>,
     #[serde(default)]
@@ -704,7 +706,7 @@ fn tasks(path: &Path, jobs: usize, model: Option<String>, json: bool, v: bool) -
     let text = std::fs::read_to_string(path).with_context(|| format!("Couldn't read {}", path.display()))?;
     let value: Value = json5::from_str(&text).map_err(|e| anyhow!("{} isn't JSON: {e}", path.display()))?;
     let list = value.get("tasks").cloned().unwrap_or(value);
-    let mut list: Vec<Task> = serde_json::from_value(list).map_err(|e| anyhow!("Each task needs a \"file\" and a \"prompt\" ({e})."))?;
+    let mut list: Vec<Task> = serde_json::from_value(list).map_err(|e| anyhow!("Each task needs a \"file\" ({e})."))?;
     // Paths are read from the tasks file's folder.
     let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let at = |p: &Path| if p.is_absolute() { p.to_path_buf() } else { base.join(p) };
@@ -715,6 +717,9 @@ fn tasks(path: &Path, jobs: usize, model: Option<String>, json: bool, v: bool) -
         t.from = t.from.as_deref().map(|f| if f.starts_with("style:") { f.to_string() } else { at(Path::new(f)).to_string_lossy().into_owned() });
         if t.model.is_none() {
             t.model = model.clone();
+        }
+        if t.prompt.is_none() && t.export.is_none() {
+            bail!("A task for {} has nothing to do: give it a \"prompt\", an \"export\" or both.", t.file.display());
         }
     }
     let h = host(v)?;
@@ -731,15 +736,23 @@ fn tasks(path: &Path, jobs: usize, model: Option<String>, json: bool, v: bool) -
                     let Some((i, t)) = next else { break };
                     let label = format!("[{}/{total}]", i + 1);
                     let outcome = (|| -> Result<bool> {
-                        let r = h.open(&t.file, t.from.as_deref().map(style_source).as_deref(), true)?;
-                        let file = r["file"].as_str().unwrap_or("").to_string();
-                        if !json {
-                            ui::info(&format!("{} {} {}", ui::lemon(&label), ui::bold(&file), ui::dim(&t.prompt.chars().take(60).collect::<String>())));
+                        // Exporting alone needs a file that's there, and leaves it as it is.
+                        if t.prompt.is_none() && t.from.is_none() && !t.file.exists() {
+                            bail!("{} doesn't exist", t.file.display());
                         }
-                        follow_events(&h, Some(file.clone()), json, Some(label.clone()));
-                        let p = design_params(&file, &t.prompt, t.model.as_deref(), t.effort.as_deref(), &t.attach, t.team.as_deref(), t.variants.as_deref())?;
-                        let r = h.call("design", p)?;
-                        let ok = r["stats"].as_array().is_some_and(|s| s.iter().all(|s| s["ok"].as_bool() == Some(true)));
+                        let r = h.open(&t.file, t.from.as_deref().map(style_source).as_deref(), t.prompt.is_some() || t.from.is_some())?;
+                        let file = r["file"].as_str().unwrap_or("").to_string();
+                        let what = t.prompt.as_deref().map(|p| p.chars().take(60).collect::<String>()).unwrap_or_else(|| "export".into());
+                        if !json {
+                            ui::info(&format!("{} {} {}", ui::lemon(&label), ui::bold(&file), ui::dim(&what)));
+                        }
+                        let mut ok = true;
+                        if let Some(prompt) = &t.prompt {
+                            follow_events(&h, Some(file.clone()), json, Some(label.clone()));
+                            let p = design_params(&file, prompt, t.model.as_deref(), t.effort.as_deref(), &t.attach, t.team.as_deref(), t.variants.as_deref())?;
+                            let r = h.call("design", p)?;
+                            ok = r["stats"].as_array().is_some_and(|s| s.iter().all(|s| s["ok"].as_bool() == Some(true)));
+                        }
                         if let Some(out) = &t.export {
                             export(&h, &file, out, None, t.scale.unwrap_or(2.0))?;
                         }

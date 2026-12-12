@@ -56,6 +56,8 @@ const $ = (id) => document.getElementById(id);
 const enc = encodeURIComponent;
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const src = (file, node, v, max) => `/render?file=${enc(file)}&node=${enc(node ?? "")}&v=${v}&max=${max ?? 900}`;
+// Tall frames (long pages) are sized by their width, or they come out thin and blurry.
+const longSide = (w, h, side) => Math.round(Math.min(6000, side * Math.max(1, h / Math.max(1, w))));
 
 async function loadFiles() {
   files = await (await fetch("/api/files")).json();
@@ -64,7 +66,7 @@ async function loadFiles() {
     const frames = Array.isArray(f.frames) ? f.frames : [];
     const v = versions[f.file] ?? f.version;
     const cards = frames.length
-      ? frames.map((fr) => `<div class="card" data-file="${esc(f.file)}" data-node="${esc(fr.id)}" data-name="${esc(fr.name)}"><div class="pic"><img loading="lazy" src="${src(f.file, fr.id, v)}" alt="${esc(fr.name)}"></div><div class="meta"><span>${esc(fr.name)}</span><span>${Math.round(fr.width)}×${Math.round(fr.height)}</span></div></div>`).join("")
+      ? frames.map((fr) => `<div class="card" data-file="${esc(f.file)}" data-node="${esc(fr.id)}" data-name="${esc(fr.name)}" data-max="${longSide(fr.width, fr.height, 1200)}"><div class="pic"><img loading="lazy" src="${src(f.file, fr.id, v, longSide(fr.width, fr.height, 1200))}" alt="${esc(fr.name)}"></div><div class="meta"><span>${esc(fr.name)}</span><span>${Math.round(fr.width)}×${Math.round(fr.height)}</span></div></div>`).join("")
       : `<div class="empty">${f.frames?.error ? esc(f.frames.error) : "The canvas is empty."}</div>`;
     return `<section class="file" data-file="${esc(f.file)}"><h2>${esc(f.name)} ${frames.length > 1 ? `<a href="#" data-whole="${esc(f.file)}">whole canvas</a>` : ""}</h2><div class="grid">${cards}</div></section>`;
   }).join("") || `<div class="empty">No files are open.</div>`;
@@ -86,7 +88,7 @@ function refresh(file, v) {
       const next = new Image();
       img.classList.add("stale");
       next.onload = () => { img.src = next.src; img.classList.remove("stale"); };
-      next.src = src(file, card.dataset.node, v);
+      next.src = src(file, card.dataset.node, v, Number(card.dataset.max) || 1200);
     }
     if (now && fresh) Object.assign(now, fresh);
   });
@@ -123,9 +125,9 @@ async function poll() {
   setTimeout(poll, 600);
 }
 
-function show(file, node, name) {
+function show(file, node, name, stretch = 1) {
   const v = versions[file] ?? 0;
-  $("bigImg").src = src(file, node, v, 2400);
+  $("bigImg").src = src(file, node, v, Math.round(2400 * stretch));
   $("bigName").textContent = name;
   $("bigPng").href = `/download?file=${enc(file)}&node=${enc(node ?? "")}&format=png&scale=2`;
   $("bigJpg").href = `/download?file=${enc(file)}&node=${enc(node ?? "")}&format=jpeg&scale=2`;
@@ -137,7 +139,7 @@ document.addEventListener("click", (ev) => {
   const whole = ev.target.closest("[data-whole]");
   if (whole) { ev.preventDefault(); return show(whole.dataset.whole, "", "Whole canvas"); }
   const card = ev.target.closest(".card");
-  if (card) show(card.dataset.file, card.dataset.node, card.dataset.name);
+  if (card) show(card.dataset.file, card.dataset.node, card.dataset.name, (Number(card.dataset.max) || 1200) / 1200);
 });
 $("big").addEventListener("click", (ev) => { if (ev.target === $("big")) $("big").close(); });
 
