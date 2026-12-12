@@ -34,9 +34,10 @@ import { store, useEditor, type Tab } from "../store.js";
 import { schedule } from "../canvas/canvas.js";
 import { ICON, Island, cx } from "../ui/kit.js";
 import { COMPONENT_DRAG, COPY_COLOUR, mainComponents, makeComponents, reveal } from "../components.js";
-import { ContextRoot, ContextTrigger, MenuContent, MenuItem } from "../ui/menu.js";
+import { ContextRoot, ContextTrigger, MenuContent, MenuItem, MenuSeparator } from "../ui/menu.js";
 import { DropdownMenu } from "radix-ui";
 import { exportSlidesPdf } from "../pdf.js";
+import { sharePrototype } from "../share.js";
 import { CanvasMenu } from "./CanvasMenu.js";
 import { slides, startPresenting } from "../present.js";
 
@@ -465,6 +466,8 @@ function SlidesPanel() {
           <MenuContent side="top" align="end">
             <MenuItem label="All slides" onSelect={() => void exportSlidesPdf()} />
             <MenuItem label="Selected slides" disabled={!picked} onSelect={() => void exportSlidesPdf(selection)} />
+            <MenuSeparator />
+            <MenuItem label="Clickable prototype (HTML)" onSelect={() => void sharePrototype()} />
           </MenuContent>
         </DropdownMenu.Root>
       </div>

@@ -14,7 +14,7 @@ import { store } from "./store.js";
 const SHARPNESS = 2;
 
 /** A PNG as a JPEG (which a PDF holds as it is): white where it is see-through. */
-async function jpegOf(png: Uint8Array, width: number, height: number): Promise<Uint8Array> {
+export async function jpegOf(png: Uint8Array, width: number, height: number): Promise<Uint8Array> {
   const bitmap = await createImageBitmap(new Blob([png as BlobPart], { type: "image/png" }));
   const canvas = new OffscreenCanvas(width, height);
   const g = canvas.getContext("2d")!;

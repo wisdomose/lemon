@@ -25,6 +25,7 @@ interface Locator {
   evaluate<R, E extends Element = Element>(fn: (e: E) => R): Promise<R>;
   locator(selector: string, options?: { hasText?: string | RegExp }): Locator;
   first(): Locator;
+  last(): Locator;
   inputValue(): Promise<string>;
   fill(value: string): Promise<void>;
   press(key: string): Promise<void>;
@@ -677,6 +678,72 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
       await page.waitForTimeout(90);
     }
     expect(reds.size).toBeGreaterThanOrEqual(3);
+  });
+
+  it("shares the prototype as one HTML file that plays on its own", async () => {
+    await page.evaluate(() => {
+      const w = window as unknown as W & { saved?: { ext: string; text: string } };
+      w.lemon.scene.bridge.saveExport = async (bytes, _name, ext) => ((w.saved = { ext, text: new TextDecoder().decode(bytes) }), true);
+    });
+    await select("Open");
+    await page.getByRole("button", { name: "Slides" }).click();
+    await page.locator("[data-export-pdf]").click();
+    await page.getByRole("menuitem", { name: "Clickable prototype (HTML)" }).click();
+    const read = () => page.evaluate(() => (window as unknown as { saved?: { ext: string; text: string } }).saved);
+    await expect.poll(read, { timeout: 30000 }).toBeTruthy();
+    const saved = (await read())!;
+    expect(saved.ext).toBe("html");
+    const file = join(dirname(DOC), "prototype-window.html");
+    writeFileSync(file, saved.text);
+    const ids = Object.fromEntries(await Promise.all(["Home", "Detail", "Feed", "Sheet", "Like", "Open", "Sheet button", "Feed button", "Carousel", "Plain", "Go if liked"].map(async (n) => [n, await id(n)] as const)));
+
+    // A page of its own: no Lemon, no server.
+    const shared = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const errors: string[] = [];
+    shared.on("pageerror", (e) => errors.push(String(e)));
+    await shared.goto(`file://${file.replace(/\\/g, "/").replace(/^\/?/, "/")}`);
+    const frame = () => shared.locator("[data-frame]").last().getAttribute("data-frame");
+    const hot = (name: string) => shared.locator(`[data-frame="${ids.Home}"] [data-hotspot="${ids[name]}"]`);
+    // It starts where the selection is, fitted to the window.
+    await expect.poll(frame).toBe(ids.Home);
+    const box = (await shared.locator("[data-frame]").boundingBox())!;
+    expect(Math.round(box.height)).toBe(800);
+    // A press on nothing flashes what can be pressed.
+    await shared.mouse.click(5, 5);
+    await expect.poll(() => shared.locator("#app.flash").count()).toBe(1);
+    // An overlay, closed by a press outside it.
+    await hot("Sheet button").click();
+    await expect.poll(() => shared.locator(`[data-overlay="${ids.Sheet}"]`).count()).toBe(1);
+    await shared.locator("[data-backdrop]").click({ position: { x: 10, y: 10 } });
+    await expect.poll(() => shared.locator("[data-overlay]").count()).toBe(0);
+    // A hover swap.
+    await hot("Like").hover();
+    await expect.poll(() => hot("Like").locator("img").count()).toBe(1);
+    await shared.mouse.move(2, 2);
+    await expect.poll(() => hot("Like").locator("img").count()).toBe(0);
+    // A carousel that scrolls sideways.
+    const carousel = shared.locator(`[data-scroll-area="${ids.Carousel}"]`);
+    expect(await carousel.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+    // Navigate with its transition, then back.
+    await hot("Open").click();
+    await expect.poll(() => shared.locator("[data-frame]").count()).toBe(1);
+    await expect.poll(frame).toBe(ids.Detail);
+    await shared.keyboard.press("Backspace");
+    await expect.poll(frame).toBe(ids.Home);
+    // A frame that scrolls under its fixed header.
+    await shared.locator(`[data-frame="${ids.Home}"] [data-hotspot="${ids["Feed button"]}"]`).click();
+    await expect.poll(frame).toBe(ids.Feed);
+    const scroller = shared.locator(`[data-frame="${ids.Feed}"] [data-scroll]`);
+    await scroller.evaluate((e) => (e.scrollTop = 600));
+    expect(await shared.locator(`[data-frame="${ids.Feed}"] [data-fixed]`).count()).toBe(2);
+    // A link that only runs while a variable has a value: "liked" is false in the file.
+    await shared.keyboard.press("End");
+    await expect.poll(frame).toBe(ids.Plain);
+    await shared.locator(`[data-hotspot="${ids["Go if liked"]}"]`).click();
+    await shared.waitForTimeout(200);
+    expect(await frame()).toBe(ids.Plain);
+    expect(errors).toEqual([]);
+    await shared.close();
   });
 
   it("exports every slide as a page of a PDF from the Slides panel", async () => {

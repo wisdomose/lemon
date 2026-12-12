@@ -97,6 +97,7 @@ import { convertScript } from "./PropertiesPanel.js";
 import { detachSelected, goToMain, makeComponents, unmakeComponent } from "../components.js";
 import { exportSelection } from "../export.js";
 import { exportSelectionPdf, exportSlidesPdf } from "../pdf.js";
+import { sharePrototype } from "../share.js";
 import { cx } from "../ui/kit.js";
 import { clipboardCommand, duplicateSelection, frameSelection, groupSelection, pasteToReplace, ungroupSelection } from "../editing.js";
 import { toggleSidebar } from "./BrowserSidebar.js";
@@ -253,6 +254,7 @@ function actions(): Action[] {
     a("Export", "Export selection as WebP", Download, { blocked: needSelection, run: () => void exportSelection("webp") }),
     a("Export", "Export selection as PDF", Download, { blocked: needSelection, run: () => void exportSelectionPdf() }),
     a("Export", "Export slides as PDF", Download, { run: () => void exportSlidesPdf() }),
+    a("Export", "Share prototype as HTML file...", Download, { run: () => void sharePrototype() }),
 
     a("View", "Show comment markers", MessageCircle, { keys: "⇧ C", on: () => store.get().showComments, run: () => store.set((s) => ({ showComments: !s.showComments })) }),
     a("View", "Zoom in", ZoomIn, { keys: "Ctrl +", run: () => zoomStep(1) }),
