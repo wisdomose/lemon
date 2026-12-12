@@ -3,7 +3,8 @@
 // (mcp/connector.ts), which reaches this server over a local pipe (mcp/pipe.ts); each connection is
 // one agent, named by the connector's first line.
 import { existsSync, rmSync } from "node:fs";
-import { createServer, type Server as NetServer, type Socket } from "node:net";
+import { createServer, type Server as NetServer } from "node:net";
+import type { Readable, Writable } from "node:stream";
 import { resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -20,8 +21,23 @@ import { runBrowser, browserSchema } from "../agent/browser-tool.js";
 import { INSTRUCTIONS, TOOLS } from "../mcp/tools.js";
 import { answerLocally } from "../mcp/content.js";
 import { pipePath, type Hello } from "../mcp/pipe.js";
-import { EXT } from "./files.js";
-import type { Editor } from "./editor.js";
+import type * as Y from "yjs";
+import type { PageDriver } from "../agent/browser-tool.js";
+import type { PickInfo } from "./browser-pages.js";
+import { EXT } from "./pen-files.js";
+
+/**
+ * An open design file as the MCP server needs it: a file tab in the app (main/editor.ts), or a file
+ * the headless CLI has open (cli/session.ts).
+ */
+export interface Editor {
+  readonly doc: Y.Doc;
+  path: string | null;
+  /** The canvas's selected node ids (none headless). */
+  selection: string[];
+  /** The file's browser pages: its browser nodes' and the integrated browser's. */
+  readonly pages: PageDriver & { state(): { url: string | null; pick: PickInfo | null } };
+}
 
 export interface McpHost {
   engine: Engine;
@@ -128,7 +144,9 @@ export function startMcpServer(host: McpHost): () => void {
         return;
       }
       if (nl + 1 < head.length) socket.unshift(head.subarray(nl + 1));
-      void serve(host, socket, hello, connections);
+      const end = serveAgent(host, { input: socket, output: socket, close: () => socket.destroy(), onClose: (fn) => socket.once("close", fn) }, hello.agent);
+      connections.add(end);
+      socket.once("close", () => connections.delete(end));
     };
     socket.on("data", onData);
     socket.on("error", () => {});
@@ -141,8 +159,17 @@ export function startMcpServer(host: McpHost): () => void {
   };
 }
 
-async function serve(host: McpHost, socket: Socket, hello: Hello, connections: Set<() => void>): Promise<void> {
-  const agent = AGENT_NAMES[hello.agent] ?? (hello.agent || "Agent");
+/** Where one agent's MCP messages come and go: a connector's pipe, or the CLI's stdin and stdout. */
+export interface AgentLink {
+  input: Readable;
+  output: Writable;
+  close(): void;
+  onClose(fn: () => void): void;
+}
+
+/** Serves one agent (named by its connector's --agent id) over `link`; returns a function that ends it. */
+export function serveAgent(host: McpHost, link: AgentLink, agentId: string): () => void {
+  const agent = AGENT_NAMES[agentId] ?? (agentId || "Agent");
   host.log(`mcp: ${agent} connected`);
   const sessions = new Map<Editor, Session>();
   const sessionOf = (editor: Editor): Session => {
@@ -249,20 +276,22 @@ async function serve(host: McpHost, socket: Socket, hello: Hello, connections: S
     },
   );
 
-  const transport = new StdioServerTransport(socket, socket);
+  const transport = new StdioServerTransport(link.input, link.output);
+  let ended = false;
   const end = () => {
-    connections.delete(end);
+    if (ended) return;
+    ended = true;
     clearTimeout(quiet);
     finishPlaceholders("disconnected");
     for (const s of sessions.values()) s.personEdits.dispose();
     sessions.clear();
     void mcp.close().catch(() => {});
-    socket.destroy();
+    link.close();
   };
-  connections.add(end);
-  socket.once("close", () => {
+  link.onClose(() => {
     host.log(`mcp: ${agent} disconnected`);
     end();
   });
-  await mcp.connect(transport);
+  mcp.connect(transport).catch((e: unknown) => (host.log(`mcp: ${agent}: ${e instanceof Error ? e.message : String(e)}`), end()));
+  return end;
 }

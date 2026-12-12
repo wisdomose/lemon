@@ -3,12 +3,11 @@
 // The files are made by Lemon's agent (scripts/design-systems.ts) and kept in ./design-systems.
 import { writeFileSync } from "node:fs";
 import { newDraftPath } from "./files.js";
-
-const FILES = import.meta.glob<string>("./design-systems/*.pen", { eager: true, query: "?raw", import: "default" });
+import { designSystemText } from "./design-system-files.js";
 
 /** The design system `id` (its file's name) copied into a new draft: the draft's path, or null if there is none. */
 export function copyDesignSystem(id: string): string | null {
-  const text = FILES[`./design-systems/${id}.pen`];
+  const text = designSystemText(id);
   if (text === undefined) return null;
   const path = newDraftPath(id);
   writeFileSync(path, text);
