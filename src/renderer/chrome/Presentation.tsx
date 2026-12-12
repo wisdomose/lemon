@@ -12,9 +12,9 @@ import { ChevronLeft, ChevronRight, Maximize, Scaling, X } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Interaction, Transition, TreeNode } from "../../doc/schema.js";
 import type { Box } from "../../layout/layout.js";
-import { screenshot } from "../../render/screenshot.js";
+import { findNode, picture } from "../../render/screenshot.js";
 import { closeOverlay, follow, isScreen, restart, slides, stepSlide, stopPresenting, type Overlay, type Presenting } from "../present.js";
-import { delayed, fixedLayers, fixedTop, hotspots, overlaySpot, viewportOf, type Hotspot } from "../prototype.js";
+import { contentBox, delayed, fixedLayers, fixedTop, hotspots, overlaySpot, scrollAreas, scrollOf, viewportOf, type Hotspot } from "../prototype.js";
 import { assets, currentScene, engine } from "../scene.js";
 import { store, useEditor } from "../store.js";
 import { cx } from "../ui/kit.js";
@@ -36,15 +36,23 @@ interface Screen {
 const pictures = new Map<string, string | null>();
 const MOST_PICTURES = 48;
 
+/** A node's picture (its box). */
 function pictureOf(id: string, version: number, pixels: number, options: { transparent?: boolean; hide?: string[] } = {}): string | null {
-  const key = `${id}|${version}|${pixels.toFixed(3)}|${options.transparent ? 1 : 0}|${options.hide?.join(",") ?? ""}`;
+  const b = currentScene()?.boxes.get(id);
+  return b ? pieceOf([id], b, version, pixels, options) : null;
+}
+
+/** A picture of some nodes over a region (page coordinates): a screen, a fixed layer, a scroll area's content. */
+function pieceOf(ids: string[], region: Box, version: number, pixels: number, options: { transparent?: boolean; hide?: string[] } = {}): string | null {
+  const where = `${region.x},${region.y},${region.w},${region.h}`;
+  const key = `${ids.join(",")}|${where}|${version}|${pixels.toFixed(3)}|${options.transparent ? 1 : 0}|${options.hide?.join(",") ?? ""}`;
   let url = pictures.get(key);
   if (url !== undefined) return url;
   const s = currentScene();
-  const b = s?.boxes.get(id);
-  if (!s || !b) return null;
+  const nodes = s ? ids.map((id) => findNode(s.tree, id)).filter((n): n is TreeNode => !!n) : [];
+  if (!s || !nodes.length) return null;
   try {
-    const pic = screenshot(engine.ck, s.tree, s.boxes, s.vars, engine.text, assets, id, Math.max(b.w, b.h, 1) * pixels, {
+    const pic = picture(engine.ck, nodes, region, { boxes: s.boxes, vars: s.vars, text: engine.text, assets }, pixels, {
       transparent: options.transparent,
       hide: options.hide && new Set(options.hide),
     });
@@ -62,8 +70,53 @@ function pictureOf(id: string, version: number, pixels: number, options: { trans
   return url;
 }
 
-/** Where each scrolling frame was left, so going back to it finds the same place (until the presentation ends). */
-const scrolled = new Map<string, number>();
+/** Where each scrolling frame and scroll area was left, so going back to it finds the same place (until the presentation ends). */
+const scrolled = new Map<string, { left: number; top: number }>();
+
+/**
+ * A scrolling element's handlers: it starts where it was left (else at `start`), remembers where it is
+ * left, and scrolls by dragging too, as on a phone (a drag is then no press on what it began on).
+ */
+function scrolling(id: string, start = { left: 0, top: 0 }) {
+  return {
+    ref: (el: HTMLDivElement | null) => {
+      if (!el || el.dataset.restored === id) return;
+      const at = scrolled.get(id) ?? start;
+      el.scrollLeft = at.left;
+      el.scrollTop = at.top;
+      el.dataset.restored = id;
+    },
+    onScroll: (e: React.UIEvent<HTMLDivElement>) => scrolled.set(id, { left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop }),
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      const el = e.currentTarget;
+      const from = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
+      let dragged = false;
+      const move = (m: PointerEvent) => {
+        const dx = m.clientX - from.x;
+        const dy = m.clientY - from.y;
+        if (!dragged && Math.hypot(dx, dy) < 4) return;
+        dragged = true;
+        el.scrollLeft = from.left - dx;
+        el.scrollTop = from.top - dy;
+      };
+      const up = () => {
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", up);
+        // The click that ends a drag presses nothing (it comes at once, if at all).
+        if (!dragged) return;
+        const swallow = (c: MouseEvent) => (c.stopPropagation(), c.preventDefault());
+        addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => removeEventListener("click", swallow, { capture: true }));
+      };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", up);
+    },
+  };
+}
+
+const HIDE_SCROLLBARS = "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
 
 function clearPictures() {
   scrolled.clear();
@@ -261,9 +314,12 @@ function Still({ id }: { id: string }) {
   );
 }
 
+/** Nodes swapped for others (by node), shared by the layers of one frame. */
+const SwapContext = createContext<{ swaps: Record<string, string>; swap: (id: string, to: string | null) => void }>({ swaps: {}, swap: () => {} });
+
 /**
- * A frame as a prototype screen (or overlay): its picture with its hotspots; when it has a viewport,
- * a scrolling picture under its fixed layers. Swaps (a node shown in another's place) live here.
+ * A frame as a prototype screen (or overlay): its layer; when it has a viewport, its layer scrolling
+ * under its fixed layers. Swaps (a node shown in another's place) live here.
  */
 function FrameView({ node, transparent }: { node: TreeNode; transparent?: boolean }) {
   const stage = useContext(StageContext)!;
@@ -283,44 +339,85 @@ function FrameView({ node, transparent }: { node: TreeNode; transparent?: boolea
   const { scale } = stage;
   const viewport = viewportOf(node, box);
   const fixed = fixedLayers(node, box);
-  const fixedIds = fixed.map((f) => f.id);
-  // A swapped node is left out of the picture: what is swapped in takes its place, whatever its size.
-  const swapped = Object.keys(swaps);
-  const hidden = [...fixedIds, ...swapped];
-  const url = pictureOf(node.id, stage.version, stage.pixels, { transparent, hide: hidden.length ? hidden : undefined });
   const swap = (id: string, to: string | null) => setSwaps((all) => (to ? { ...all, [id]: to } : Object.fromEntries(Object.entries(all).filter(([k]) => k !== id))));
-  const spotsOf = (root: TreeNode, skip?: ReadonlySet<string>) => <Spots spots={hotspots(root, s.boxes, skip)} swaps={swaps} onSwap={swap} />;
+  return (
+    <SwapContext.Provider value={{ swaps, swap }}>
+      {!viewport ? (
+        <Layer nodes={[node]} region={box} transparent={transparent} />
+      ) : (
+        <div className="relative overflow-hidden" style={{ width: box.w * scale, height: viewport * scale }}>
+          <div data-scroll {...scrolling(node.id)} className={cx("absolute inset-0 overflow-x-hidden overflow-y-auto", HIDE_SCROLLBARS)}>
+            <Layer nodes={[node]} region={box} transparent={transparent} cut={fixed.map((f) => f.id)} />
+          </div>
+          {fixed.map((layer) => {
+            const b = s.boxes.get(layer.id);
+            if (!b) return null;
+            const top = fixedTop({ ...b, y: b.y - box.y }, box.h, viewport);
+            return (
+              <div key={layer.id} data-fixed={layer.id} className="absolute" style={{ left: (b.x - box.x) * scale, top: top * scale }}>
+                <Layer nodes={[layer]} region={b} transparent />
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </SwapContext.Provider>
+  );
+}
 
-  const body = (
-    <div className="relative" style={{ width: box.w * scale, height: box.h * scale }}>
-      {url && <img src={url} alt={node.props.name ?? "Frame"} draggable={false} style={{ width: box.w * scale, height: box.h * scale }} className="block max-w-none select-none" />}
-      {spotsOf(node, new Set(fixedIds))}
+/**
+ * Nodes drawn over a region (page coordinates) with their hotspots, and a scrolling layer for each
+ * scroll area inside them. What `cut` names, what scroll areas hold and swapped nodes are left out of
+ * the picture (drawn elsewhere, or replaced).
+ */
+function Layer({ nodes, region, transparent, cut = [] }: { nodes: TreeNode[]; region: Box; transparent?: boolean; cut?: string[] }) {
+  const stage = useContext(StageContext)!;
+  const { swaps } = useContext(SwapContext);
+  const s = currentScene();
+  if (!s) return null;
+  const { scale } = stage;
+  const areas = scrollAreas(nodes, s.boxes);
+  const held = areas.flatMap((a) => a.children.map((c) => c.id));
+  const hidden = [...cut, ...held, ...Object.keys(swaps)];
+  const url = pieceOf(
+    nodes.map((n) => n.id),
+    region,
+    stage.version,
+    stage.pixels,
+    { transparent, hide: hidden.length ? hidden : undefined },
+  );
+  const skip = new Set([...cut, ...held]);
+  const spots = nodes.flatMap((n) => hotspots(n, s.boxes, skip, region));
+  return (
+    <div className="relative" style={{ width: region.w * scale, height: region.h * scale }}>
+      {url && <img src={url} alt={nodes[0]?.props.name ?? ""} draggable={false} style={{ width: region.w * scale, height: region.h * scale }} className="block max-w-none select-none" />}
+      <Spots spots={spots} />
+      {areas.map((area) => (
+        <ScrollArea key={area.id} node={area} region={region} />
+      ))}
     </div>
   );
-  if (!viewport) return body;
+}
+
+/** A frame whose content reaches past it, scrolling that content inside its box. */
+function ScrollArea({ node, region }: { node: TreeNode; region: Box }) {
+  const stage = useContext(StageContext)!;
+  const s = currentScene();
+  const box = s?.boxes.get(node.id);
+  const way = s && scrollOf(node, s.boxes);
+  if (!s || !box || !way) return null;
+  const { scale } = stage;
+  const content = contentBox(node, s.boxes);
+  // It opens showing its own box (content can start above or left of it).
+  const start = { left: (box.x - content.x) * scale, top: (box.y - content.y) * scale };
   return (
-    <div className="relative overflow-hidden" style={{ width: box.w * scale, height: viewport * scale }}>
-      <div
-        data-scroll
-        ref={(el) => {
-          if (el && el.dataset.restored !== node.id) (el.scrollTop = scrolled.get(node.id) ?? 0), (el.dataset.restored = node.id);
-        }}
-        onScroll={(e) => scrolled.set(node.id, e.currentTarget.scrollTop)}
-        className="absolute inset-0 overflow-x-hidden overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {body}
-      </div>
-      {fixed.map((layer) => {
-        const b = s.boxes.get(layer.id);
-        if (!b) return null;
-        const pic = pictureOf(layer.id, stage.version, stage.pixels, { transparent: true, hide: swapped.length ? swapped : undefined });
-        const top = fixedTop({ ...b, y: b.y - box.y }, box.h, viewport);
-        return (
-          <div key={layer.id} data-fixed={layer.id} className="absolute" style={{ left: (b.x - box.x) * scale, top: top * scale, width: b.w * scale, height: b.h * scale }}>
-            {pic && <img src={pic} alt="" draggable={false} style={{ width: b.w * scale, height: b.h * scale }} className="block max-w-none select-none" />}
-            {spotsOf(layer)}
-          </div>
-        );
-      })}
+    <div
+      data-scroll-area={node.id}
+      {...scrolling(node.id, start)}
+      className={cx("absolute", way.x ? "overflow-x-auto" : "overflow-x-hidden", way.y ? "overflow-y-auto" : "overflow-y-hidden", HIDE_SCROLLBARS)}
+      style={{ left: (box.x - region.x) * scale, top: (box.y - region.y) * scale, width: box.w * scale, height: box.h * scale }}
+    >
+      <Layer nodes={node.children} region={content} transparent />
     </div>
   );
 }
@@ -337,8 +434,9 @@ function keepOpen(key: number) {
 }
 
 /** The pressable parts of a frame (and what is swapped in for them). */
-function Spots({ spots, swaps, onSwap }: { spots: Hotspot[]; swaps: Record<string, string>; onSwap: (id: string, to: string | null) => void }) {
+function Spots({ spots }: { spots: Hotspot[] }) {
   const stage = useContext(StageContext)!;
+  const { swaps, swap: onSwap } = useContext(SwapContext);
   const { scale } = stage;
   const s = currentScene();
   /** The node's box in the screen's pixels (for overlays that open under it). */

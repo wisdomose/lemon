@@ -183,6 +183,8 @@ export interface NodeProps {
   viewportHeight?: number;
   /** A child of a scrolling top-level frame stays put while it scrolls: a header, a tab bar (Lemon's own). */
   fixed?: boolean;
+  /** A frame inside a screen whose content reaches past it scrolls that way in Present: a list, a carousel (Lemon's own). */
+  scroll?: "vertical" | "horizontal" | "both";
   /** Degrees counter-clockwise around the top-left corner. */
   rotation?: NumberOrVariable;
   /** Relative to the parent's top-left; ignored inside a layout. */

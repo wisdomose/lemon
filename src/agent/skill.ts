@@ -122,7 +122,9 @@ or toggled by clicks — hover states), "back", "url" (\`url\`). Transitions: "i
 people press; "delay" on a frame (a splash screen moving on). Each screen of a flow is its own
 top-level frame, and so is each overlay (a sheet, a dialog, a menu: only as big as it is).
 Scrolling: a top-level frame taller than a screen gets \`viewportHeight\` (e.g. 844) and scrolls in
-Present; its direct children with \`fixed: true\` (header, tab bar) stay put.
+Present; its direct children with \`fixed: true\` (header, tab bar) stay put. A frame inside a screen
+with \`scroll: "vertical" | "horizontal" | "both"\` and \`clip: true\` scrolls its overflowing content
+(a carousel: a fixed-width horizontal row of cards wider than itself).
 
 Sizes: pixels, \`"fill_container"\` (the parent's space; the parent needs a layout) or
 \`"fit_content"\` (hug the children; needs a layout and children), optionally with a fallback:

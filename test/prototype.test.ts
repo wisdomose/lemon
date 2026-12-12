@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { ROOT_ID, type Interaction, type TreeNode } from "../src/doc/schema.js";
-import { fixedLayers, fixedTop, hotspots, linksFrom, overlayFrames, overlaySpot, viewportOf } from "../src/doc/prototype.js";
+import { contentBox, fixedLayers, fixedTop, hotspots, linksFrom, overlayFrames, overlaySpot, scrollAreas, scrollOf, viewportOf } from "../src/doc/prototype.js";
 import * as store from "../src/doc/store.js";
 import { fileText, readFile } from "../src/doc/file.js";
 
@@ -51,6 +51,29 @@ describe("prototype model", () => {
     expect(hotspots(frame, boxes).map((h) => [h.id, h.box.x, h.box.y])).toEqual([["btn", 20, 650], ["tab", 0, 750]]);
     expect(hotspots(frame, boxes, new Set(["bar"])).map((h) => h.id)).toEqual(["btn"]);
     expect(linksFrom([frame]).map((l) => l.from)).toEqual(["btn", "off", "tab"]);
+  });
+
+  it("finds scroll areas whose content reaches past them, the outermost only", () => {
+    const inner = node("inner", { scroll: "vertical" }, [node("deep")]);
+    const row = node("row", { scroll: "horizontal" }, [node("c1"), node("c2", {}, [inner])]);
+    const still = node("still", { scroll: "both" }, [node("fits")]);
+    const screen = node("screen", {}, [row, still]);
+    const boxes = new Map([
+      ["screen", { x: 0, y: 0, w: 400, h: 800 }],
+      ["row", { x: 10, y: 100, w: 300, h: 100 }],
+      ["c1", { x: 10, y: 100, w: 200, h: 100 }],
+      ["c2", { x: 220, y: 100, w: 200, h: 100 }],
+      ["inner", { x: 220, y: 100, w: 200, h: 50 }],
+      ["deep", { x: 220, y: 100, w: 200, h: 90 }],
+      ["still", { x: 0, y: 300, w: 100, h: 100 }],
+      ["fits", { x: 10, y: 310, w: 50, h: 50 }],
+    ]);
+    expect(scrollOf(row, boxes)).toEqual({ x: true, y: false });
+    expect(contentBox(row, boxes)).toEqual({ x: 10, y: 100, w: 410, h: 100 });
+    // "still" holds nothing past its edges, "inner" sits inside "row".
+    expect(scrollOf(still, boxes)).toBeUndefined();
+    expect(scrollAreas([screen], boxes).map((a) => a.id)).toEqual(["row"]);
+    expect(scrollAreas(row.children, boxes).map((a) => a.id)).toEqual(["inner"]);
   });
 
   it("knows frames only used as overlays (not slides)", () => {

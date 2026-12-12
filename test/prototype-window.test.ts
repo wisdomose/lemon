@@ -105,6 +105,10 @@ function app(): Uint8Array {
     button(home, "Like", 16, 300, [{ trigger: "hover", action: "swap", destination: likeOn }]);
     button(home, "Toggle", 16, 400, [{ trigger: "click", action: "swap", destination: likeOn }]);
     button(home, "Feed button", 260, 600, [{ trigger: "click", action: "navigate", destination: feed }], 114);
+    // A carousel: a row of five cards and a linked one (950 wide) in a 358-wide frame that scrolls sideways.
+    const carousel = add(home, { type: "frame", name: "Carousel", x: 16, y: 470, width: 358, height: 100, layout: "horizontal", gap: 10, clip: true, scroll: "horizontal" });
+    for (let i = 0; i < 5; i++) add(carousel, { type: "rectangle", name: `Slide card ${i}`, width: 150, height: 100, fill: i % 2 ? "#dbe7ff" : "#e9f7ee" });
+    button(carousel, "Last card link", 0, 0, [{ trigger: "click", action: "navigate", destination: detail }], 150, 100);
     button(detail, "Back", 16, 16, [{ trigger: "click", action: "back" }], 80, 40);
     button(menu, "Go to detail", 10, 10, [{ trigger: "click", action: "navigate", destination: detail }], 180, 40);
     button(sheet, "Close sheet", 135, 230, [{ trigger: "click", action: "close" }]);
@@ -364,6 +368,28 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await page.keyboard.press("Backspace");
     await until({ slide: "Feed" });
     await expect.poll(() => page.locator("[data-scroll]").evaluate((e: Element) => e.scrollTop)).toBe(left);
+  });
+
+  it("scrolls a carousel inside a screen by dragging, and its cards stay pressable", async () => {
+    await present("Home");
+    const area = page.locator(`[data-scroll-area="${await id("Carousel")}"]`);
+    const box = (await area.boundingBox())!;
+    // Only the first cards show: the last one (the link) is past the edge.
+    const link = await spot("Last card link");
+    expect((await link.boundingBox())!.x).toBeGreaterThan(box.x + box.width);
+    // A drag to the left scrolls it, and isn't a press.
+    await page.mouse.move(box.x + box.width - 20, box.y + box.height / 2);
+    await page.mouse.down();
+    // Past the carousel's own edge: the drag goes on wherever the pointer goes.
+    await page.mouse.move(box.x - 400, box.y + box.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await expect.poll(() => area.evaluate((e: Element) => e.scrollLeft)).toBeGreaterThan(500);
+    await until({ slide: "Home" });
+    // The page itself didn't move sideways, only the carousel.
+    const shown = (await link.boundingBox())!;
+    expect(shown.x).toBeLessThan(box.x + box.width);
+    await page.mouse.click(Math.max(shown.x, box.x) + 10, shown.y + shown.height / 2);
+    await until({ slide: "Detail" });
   });
 
   it("scrolls a frame with a viewport under its fixed header and tab bar, which stay pressable", async () => {

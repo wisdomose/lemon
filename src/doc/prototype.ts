@@ -68,10 +68,10 @@ export interface Hotspot {
 
 /**
  * What can be pressed or pointed at inside `root` (visible nodes with a click or hover link), topmost
- * last; what is inside `skip` is left out (fixed layers, asked separately).
+ * last, from `origin` (the root's box unless said); what is inside `skip` is left out (fixed layers
+ * and what scroll areas hold, asked separately).
  */
-export function hotspots(root: TreeNode, boxes: Map<string, Box>, skip: ReadonlySet<string> = new Set()): Hotspot[] {
-  const origin = boxes.get(root.id);
+export function hotspots(root: TreeNode, boxes: Map<string, Box>, skip: ReadonlySet<string> = new Set(), origin = boxes.get(root.id)): Hotspot[] {
   if (!origin) return [];
   const out: Hotspot[] = [];
   const walk = (n: TreeNode) => {
@@ -87,6 +87,43 @@ export function hotspots(root: TreeNode, boxes: Map<string, Box>, skip: Readonly
 
 /** The frame's "after a delay" link, if it has one. */
 export const delayed = (frame: TreeNode): Interaction | undefined => interactionsOf(frame).find((i) => i.trigger === "delay");
+
+/** Which ways a frame scrolls in Present, when its content reaches past it that way. */
+export function scrollOf(n: TreeNode, boxes: Map<string, Box>): { x: boolean; y: boolean } | undefined {
+  const way = n.type === "frame" ? n.props.scroll : undefined;
+  const box = boxes.get(n.id);
+  if (!way || !box) return undefined;
+  const c = contentBox(n, boxes);
+  const x = way !== "vertical" && (c.x < box.x - 0.5 || c.x + c.w > box.x + box.w + 0.5);
+  const y = way !== "horizontal" && (c.y < box.y - 0.5 || c.y + c.h > box.y + box.h + 0.5);
+  return x || y ? { x, y } : undefined;
+}
+
+/** A frame and everything visible inside it, wherever it reaches (page coordinates). */
+export function contentBox(n: TreeNode, boxes: Map<string, Box>): Box {
+  const own = boxes.get(n.id) ?? { x: 0, y: 0, w: 0, h: 0 };
+  let [x1, y1, x2, y2] = [own.x, own.y, own.x + own.w, own.y + own.h];
+  const walk = (c: TreeNode) => {
+    if (c.props.enabled === false) return;
+    const b = boxes.get(c.id);
+    if (b) [x1, y1, x2, y2] = [Math.min(x1, b.x), Math.min(y1, b.y), Math.max(x2, b.x + b.w), Math.max(y2, b.y + b.h)];
+    c.children.forEach(walk);
+  };
+  n.children.forEach(walk);
+  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+
+/** The outermost scroll areas among these nodes and inside them (one inside another is its own business). */
+export function scrollAreas(nodes: TreeNode[], boxes: Map<string, Box>): TreeNode[] {
+  const out: TreeNode[] = [];
+  const walk = (n: TreeNode) => {
+    if (n.props.enabled === false) return;
+    if (scrollOf(n, boxes)) out.push(n);
+    else n.children.forEach(walk);
+  };
+  nodes.forEach(walk);
+  return out;
+}
 
 /** How much of a top-level frame Present shows at a time, when it scrolls. */
 export function viewportOf(frame: TreeNode, box: Box): number | undefined {

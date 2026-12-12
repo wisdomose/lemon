@@ -88,6 +88,22 @@ export function InteractionsSection({ node }: { node: TreeNode }) {
           )}
         </div>
       )}
+      {node.type === "frame" && !topLevel && (
+        <div className="flex items-center gap-[6px] [&>*:last-child]:min-w-0 [&>*:last-child]:flex-1">
+          <span className="w-[52px] shrink-0 text-[11px] text-muted-foreground">Scroll</span>
+          <Dropdown
+            value={node.props.scroll ?? "none"}
+            // Scrolling content is clipped to the frame on the canvas too.
+            onChange={(v) => set([node.id], (v === "none" ? { scroll: null } : { scroll: v, clip: true }) as never)}
+            options={[
+              { value: "none", label: "No scrolling" },
+              { value: "vertical", label: "Vertical" },
+              { value: "horizontal", label: "Horizontal" },
+              { value: "both", label: "Both ways" },
+            ]}
+          />
+        </div>
+      )}
       {parentScrolls && <Check2 label="Fixed while scrolling" checked={node.props.fixed === true} onChange={(on) => set([node.id], { fixed: on || null } as never)} />}
       {list.length === 0 && <p className="text-[10px] leading-4 text-muted-foreground">Drag the blue + beside the selection onto a frame to link them, then press Ctrl ↵ to try it.</p>}
       {list.map((link, i) => (
