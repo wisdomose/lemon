@@ -10,6 +10,8 @@
     "dev": "electron-vite dev -w",
     "build": "electron-vite build",
     "start": "electron-vite preview",
+    "build:cli": "vite build -c cli.vite.config.ts && cargo build --release --manifest-path cli/Cargo.toml",
+    "cli": "vite build -c cli.vite.config.ts --logLevel warn && cargo run -q --manifest-path cli/Cargo.toml --",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "postinstall": "install-electron"

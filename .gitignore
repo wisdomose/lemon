@@ -5,3 +5,4 @@ dist/
 proof-output/
 *.log
 .env
+cli/target/

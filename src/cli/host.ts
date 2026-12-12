@@ -27,7 +27,7 @@ import { ROOT_ID } from "../doc/schema.js";
 import * as docStore from "../doc/store.js";
 import { placeLibraryScript } from "../main/script-library.js";
 import { placeLibraryShader } from "../main/shader-library.js";
-import { appState, serveAgent, type McpHost } from "../main/mcp.js";
+import { appState, serveAgent, startMcpServer, type McpHost } from "../main/mcp.js";
 import { TOOLS } from "../mcp/tools.js";
 import { OpenFile, type OpenOptions } from "./session.js";
 import { frames, inspect, render, type RenderOptions } from "./render.js";
@@ -52,6 +52,7 @@ const files = new Map<string, OpenFile>();
 /** The file get_app_state calls the shown one: the one opened last (or chosen with `use`). */
 let shown: OpenFile | undefined;
 const running = new Map<string, AbortController>();
+let stopServing: (() => void) | undefined;
 
 function fileOf(path: unknown): OpenFile {
   if (typeof path !== "string") throw new Error("Which file? Pass its path as `file`.");
@@ -196,7 +197,7 @@ const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 const methods: Record<string, (rt: Runtime, p: Params) => unknown> = {
   hello: () => ({ product: PRODUCT.name, slug: PRODUCT.slug, extension: PRODUCT.fileExtension, home: config.home() }),
 
-  open: (rt, p) => fileInfo(open(rt, String(p.file), { ...(str(p.from) ? { from: str(p.from) } : {}), ...(p.autosave === false ? { autosave: false } : {}) })),
+  open: (rt, p) => fileInfo(open(rt, String(p.file), { ...(str(p.from) ? { from: str(p.from) } : {}), ...(p.autosave === false ? { autosave: false } : {}), ...(p.follow ? { follow: true } : {}) })),
   use: (_rt, p) => ((shown = fileOf(p.file)), fileInfo(shown)),
   files: () => [...files.values()].map(fileInfo),
   save: (_rt, p) => ({ file: fileOf(p.file).save(str(p.to)) }),
@@ -312,7 +313,14 @@ const methods: Record<string, (rt: Runtime, p: Params) => unknown> = {
     return { ...placed, node };
   },
 
+  // `lemon serve`: listen where the app does, so the app's connector and `lemon shell --app` reach this.
+  serve: (rt) => {
+    stopServing ??= startMcpServer({ ...mcpHost(rt), log: (m) => (log(m), notify("log", { message: m })) });
+    return {};
+  },
+
   shutdown: async () => {
+    stopServing?.();
     for (const r of running.values()) r.abort();
     for (const f of files.values()) f.close();
     files.clear();

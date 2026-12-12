@@ -1,4 +1,4 @@
-// Pictures of a file opened headless, for export and the live preview: one node, or the whole canvas
+// Pictures of a file opened headless (PNG), for export and the live preview: one node, or the whole canvas
 // (every top-level node), drawn the way the canvas draws it, script nodes' output and the browser nodes'
 // live pages included. Shader fills and effects run on the editor's GPU, so they draw as their stand-ins.
 import type { Image } from "canvaskit-wasm";
@@ -12,8 +12,6 @@ import type { TreeNode } from "../doc/schema.js";
 import type { OpenFile } from "./session.js";
 import type { Runtime } from "./runtime.js";
 
-export type Format = "png" | "jpeg" | "webp";
-
 export interface RenderOptions {
   /** The node to draw; the whole canvas when left out. */
   node?: string;
@@ -21,10 +19,7 @@ export interface RenderOptions {
   scale?: number;
   /** Fit the longest side into this many pixels (after `scale`). */
   maxSide?: number;
-  format?: Format;
-  /** JPEG and WEBP quality, 0–100. */
-  quality?: number;
-  /** Transparent instead of white behind the canvas (PNG and WEBP). */
+  /** Transparent instead of white behind the canvas (PNG). */
   transparent?: boolean;
 }
 
@@ -93,18 +88,17 @@ export async function render(rt: Runtime, file: OpenFile, o: RenderOptions = {})
   if (!surface) throw new Error("Could not make a drawing surface that big; try a smaller --scale.");
   try {
     const canvas = surface.getCanvas();
-    const format = o.format ?? "png";
-    canvas.clear(o.transparent && format !== "jpeg" ? ck.TRANSPARENT : ck.WHITE);
+    canvas.clear(o.transparent ? ck.TRANSPARENT : ck.WHITE);
     canvas.scale(scale, scale);
     canvas.translate(-area.x, -area.y);
     const ctx = { ck, text, vars, boxes, assets: assetLookup(file.doc), scale, scripts: (id: string) => file.scripts.output(id), pages: (id: string) => images.get(id) };
     for (const n of drawn) drawNode(ctx, canvas, n);
     const snap = surface.makeImageSnapshot();
-    const fmt = format === "jpeg" ? ck.ImageFormat.JPEG : format === "webp" ? ck.ImageFormat.WEBP : ck.ImageFormat.PNG;
-    const bytes = snap.encodeToBytes(fmt, o.quality ?? 90);
+    // PNG only: the CLI turns it into JPEG or WEBP where asked (CanvasKit's build here has no other encoders).
+    const bytes = snap.encodeToBytes(ck.ImageFormat.PNG, 100);
     snap.delete();
-    if (!bytes) throw new Error(`Could not encode the picture as ${format}.`);
-    return { bytes, mime: `image/${format}`, width, height };
+    if (!bytes) throw new Error("Could not encode the picture.");
+    return { bytes, mime: "image/png", width, height };
   } finally {
     surface.delete();
     for (const img of images.values()) img.delete();

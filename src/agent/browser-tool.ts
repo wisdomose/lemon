@@ -11,6 +11,7 @@ import { ROOT_ID } from "../doc/schema.js";
 import * as store from "../doc/store.js";
 import { ScriptSession } from "./script-api.js";
 import type { PenNode } from "../doc/schema.js";
+import { facesUsed } from "../layout/layout.js";
 
 /** A page (or element) ready to put on the canvas as layers, with the pictures it uses. */
 export interface Importable {
@@ -163,6 +164,7 @@ async function act(input: BrowserInput, ctx: BrowserContext): Promise<BrowserRes
     }
     case "import-to-canvas": {
       const imported = await pages.importable(id, selector);
+      await fontsReady(ctx);
       const node = importToCanvas(ctx, imported);
       return {
         ok: true,
@@ -173,10 +175,21 @@ async function act(input: BrowserInput, ctx: BrowserContext): Promise<BrowserRes
     }
     case "screenshot-to-canvas": {
       const shot = await pages.capture(id, selector);
+      await fontsReady(ctx);
       const node = toCanvas(ctx, shot);
       return { ok: true, content: [text(`Added a screenshot of ${what} to the canvas.`)], pictures: [{ id: node, png: shot.png, width: shot.width, height: shot.height }], created: node };
     }
   }
+}
+
+/**
+ * The fonts of what is on the canvas, loaded: finding room beside it lays it out, which can't be done
+ * with a font missing (it would land at the origin, over what is there).
+ */
+async function fontsReady(ctx: BrowserContext): Promise<void> {
+  try {
+    await ctx.engine.fonts.ensure(facesUsed(store.toTree(ctx.doc), store.getVars(ctx.doc)));
+  } catch {}
 }
 
 /** Puts imported layers on the canvas beside what is there (40 apart, as Pen does), with their pictures. */
