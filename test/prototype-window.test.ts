@@ -1,0 +1,400 @@
+// Present and prototypes in the real window: the editor (src/renderer) served by Vite and driven in
+// headless Chromium with Playwright. Skipped where Playwright and its browser aren't installed.
+//
+// One document holds a small app: a splash that moves on by itself, screens linked by clicks with
+// transitions, a menu, a bottom sheet, a modal and a tooltip as overlays, hover and click swaps, and a
+// feed that scrolls under a fixed header and tab bar.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { ROOT_ID } from "../src/doc/schema.js";
+import { insert, update } from "../src/doc/store.js";
+
+// Playwright isn't a dependency (CI has no browser): the little of its API used here.
+type Box = { x: number; y: number; width: number; height: number };
+interface Locator {
+  click(options?: { position?: { x: number; y: number } }): Promise<void>;
+  hover(): Promise<void>;
+  count(): Promise<number>;
+  boundingBox(): Promise<Box | null>;
+  getAttribute(name: string): Promise<string | null>;
+  textContent(): Promise<string | null>;
+  evaluate<R>(fn: (e: Element) => R): Promise<R>;
+  locator(selector: string, options?: { hasText?: string }): Locator;
+}
+interface Page {
+  goto(url: string): Promise<unknown>;
+  evaluate<R, A = undefined>(fn: ((arg: A) => R | Promise<R>) | string, arg?: A): Promise<R>;
+  waitForFunction(fn: () => unknown): Promise<unknown>;
+  on(event: "pageerror", listener: (e: Error) => void): void;
+  locator(selector: string, options?: { hasText?: string }): Locator;
+  getByRole(role: string, options: { name: string }): Locator;
+  getByText(text: string, options?: { exact?: boolean }): Locator;
+  keyboard: { press(key: string): Promise<void> };
+  mouse: { move(x: number, y: number, options?: { steps?: number }): Promise<void>; down(): Promise<void>; up(): Promise<void>; click(x: number, y: number): Promise<void>; wheel(dx: number, dy: number): Promise<void> };
+  close(): Promise<void>;
+}
+interface Browser {
+  newPage(options: { viewport: { width: number; height: number } }): Promise<Page>;
+  close(): Promise<void>;
+}
+type Playwright = { chromium: { launch(): Promise<Browser> } };
+/** The window's own modules, put on `window.lemon` once it has loaded (types only here). */
+type W = {
+  lemon: {
+    scene: typeof import("../src/renderer/scene.js");
+    store: typeof import("../src/renderer/store.js");
+    canvas: typeof import("../src/renderer/canvas/canvas.js");
+  };
+};
+
+/** Playwright: the project's, the one beside Node, or the global one. */
+function findPlaywright(): Playwright | null {
+  const require = createRequire(import.meta.url);
+  const global = join(dirname(process.execPath), "..", "lib", "node_modules", "playwright");
+  for (const at of ["playwright", "/opt/node-tools/node_modules/playwright", global]) {
+    try {
+      return require(at) as Playwright;
+    } catch {}
+  }
+  return null;
+}
+const playwright = findPlaywright();
+const here = join(import.meta.dirname, "..");
+const DOC = join(here, ".cache", "prototype-window.yjs");
+
+/** The test app (see the top of the file); returns nothing, the window finds nodes by name. */
+function app(): Uint8Array {
+  const doc = new Y.Doc();
+  const add = (parent: string, props: object) => insert(doc, parent, props as never);
+  const frame = (name: string, x: number, w: number, h: number, more: object = {}) => add(ROOT_ID, { type: "frame", name, x, y: 0, width: w, height: h, fill: "#ffffff", layout: "none", ...more });
+  const button = (parent: string, name: string, x: number, y: number, interactions: object[], w = 120, h = 44) =>
+    add(parent, { type: "rectangle", name, x, y, width: w, height: h, cornerRadius: 8, fill: "#444444", interactions });
+
+  const splash = frame("Splash", 0, 390, 844);
+  const home = frame("Home", 500, 390, 844);
+  const detail = frame("Detail", 1000, 390, 844, { fill: "#1f6feb" });
+  const feed = frame("Feed", 1500, 390, 2000, { viewportHeight: 844 });
+  const menu = frame("Menu", 2000, 200, 240, { fill: "#222222" });
+  const sheet = frame("Sheet", 2300, 390, 300, { fill: "#f0b429" });
+  const modal = frame("Modal", 2800, 300, 200, { fill: "#eeeeee" });
+  const tip = frame("Tip", 3200, 160, 60, { fill: "#111111" });
+  frame("Plain", 3500, 390, 844);
+  const likeOn = add(ROOT_ID, { type: "rectangle", name: "Like on", reusable: true, x: 4000, y: 0, width: 120, height: 44, fill: "#e5534b" });
+
+  doc.transact(() => {
+    add(splash, { type: "rectangle", name: "Logo", x: 145, y: 372, width: 100, height: 100, fill: "#111111" });
+    button(home, "Open", 16, 700, [{ trigger: "click", action: "navigate", destination: detail, transition: "slide-left", duration: 400 }], 358);
+    button(home, "Menu button", 300, 16, [{ trigger: "click", action: "overlay", destination: menu, position: "below", dim: false }], 60, 40);
+    button(home, "Sheet button", 16, 600, [{ trigger: "click", action: "overlay", destination: sheet, position: "bottom", transition: "slide-up", duration: 100 }]);
+    button(home, "Modal button", 150, 600, [{ trigger: "click", action: "overlay", destination: modal, closeOutside: false }]);
+    button(home, "Tip button", 16, 16, [{ trigger: "hover", action: "overlay", destination: tip, position: "below" }], 40, 40);
+    button(home, "Like", 16, 300, [{ trigger: "hover", action: "swap", destination: likeOn }]);
+    button(home, "Toggle", 16, 400, [{ trigger: "click", action: "swap", destination: likeOn }]);
+    button(home, "Feed button", 260, 600, [{ trigger: "click", action: "navigate", destination: feed }], 114);
+    button(detail, "Back", 16, 16, [{ trigger: "click", action: "back" }], 80, 40);
+    button(menu, "Go to detail", 10, 10, [{ trigger: "click", action: "navigate", destination: detail }], 180, 40);
+    button(sheet, "Close sheet", 135, 230, [{ trigger: "click", action: "close" }]);
+    button(modal, "Dismiss", 90, 140, [{ trigger: "click", action: "back" }]);
+    for (let i = 0; i < 9; i++) add(feed, { type: "rectangle", name: `Card ${i}`, x: 16, y: 100 + i * 200, width: 358, height: 180, fill: i % 2 ? "#dbe7ff" : "#e9f7ee" });
+    const header = add(feed, { type: "frame", name: "Header", x: 0, y: 0, width: 390, height: 80, fill: "#1f6feb", layout: "none", fixed: true });
+    button(header, "Feed menu", 16, 20, [{ trigger: "click", action: "overlay", destination: menu, position: "below", dim: false }], 40, 40);
+    const tabs = add(feed, { type: "frame", name: "Tab bar", x: 0, y: 1920, width: 390, height: 80, fill: "#111111", layout: "none", fixed: true });
+    button(tabs, "Home tab", 135, 18, [{ trigger: "click", action: "navigate", destination: home }]);
+  });
+  update(doc, splash, { interactions: [{ trigger: "delay", delay: 300, action: "navigate", destination: home }] });
+  return Y.encodeStateAsUpdate(doc);
+}
+
+describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, () => {
+  let server: import("vite").ViteDevServer;
+  let browser: Browser;
+  let page: Page;
+  let url: string;
+
+  beforeAll(async () => {
+    mkdirSync(dirname(DOC), { recursive: true });
+    writeFileSync(DOC, app());
+    const { resolveConfig } = await import("electron-vite");
+    const { createServer } = await import("vite");
+    const { config } = await resolveConfig({}, "serve");
+    server = await createServer({ ...config!.renderer!, configFile: false, logLevel: "error", server: { ...config!.renderer!.server, port: 0, strictPort: false } });
+    await server.listen();
+    url = `${server.resolvedUrls!.local[0]}?doc=/@fs${DOC}`;
+    browser = await playwright!.chromium.launch();
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    await server?.close();
+  });
+
+  beforeEach(async () => {
+    page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(url);
+    // As text: the test runner would rewrite an import() written as code.
+    await page.evaluate(`(async () => {
+      window.lemon = { scene: await import("/scene.ts"), store: await import("/store.ts"), canvas: await import("/canvas/canvas.ts") };
+    })()`);
+    // The drawing engine starts after the page: wait for it, then for the document.
+    await page.waitForFunction(() => {
+      const { scene } = (window as unknown as W).lemon;
+      return !!scene.engine && (scene.currentScene()?.tree.children.length ?? 0) > 0;
+    });
+    return async () => {
+      await page.close();
+      expect(errors).toEqual([]);
+    };
+  });
+
+  // ---- Helpers (in the page) ----
+  /** A node's id by its name. */
+  const id = (name: string) =>
+    page.evaluate(async (name) => {
+      const { currentScene } = (window as unknown as W).lemon.scene;
+      type N = { id: string; props: { name?: string }; children: N[] };
+      const find = (n: N): N | undefined => (n.props.name === name ? n : n.children.map(find).find(Boolean));
+      const hit = find(currentScene()!.tree as N);
+      if (!hit) throw new Error(`No node named ${name}`);
+      return hit.id;
+    }, name);
+  const select = async (name: string) => {
+    const node = await id(name);
+    await page.evaluate(async (node) => (window as unknown as W).lemon.store.store.set({ selection: [node] }), node);
+  };
+  /** What Present shows, by name: the screen, the overlays, the frames before. */
+  const shown = () =>
+    page.evaluate(async () => {
+      const { currentScene } = (window as unknown as W).lemon.scene;
+      const { store } = (window as unknown as W).lemon.store;
+      const p = store.get().presenting;
+      const name = (id: string) => currentScene()!.tree.children.find((f) => f.id === id)?.props.name;
+      return p && { slide: name(p.slide), overlays: p.overlays.map((o) => name(o.frame)), history: p.history.map(name) };
+    });
+  const until = async (want: Partial<NonNullable<Awaited<ReturnType<typeof shown>>>>) => expect.poll(shown, { timeout: 5000 }).toMatchObject(want);
+  const present = async (from: string) => {
+    await select(from);
+    await page.keyboard.press("Control+Enter");
+    await until({ slide: from });
+  };
+  const spot = async (name: string) => page.locator(`[data-hotspot="${await id(name)}"]`);
+  const overlay = async (name: string) => page.locator(`[data-overlay="${await id(name)}"]`);
+
+  // ---- Present as slides ----
+  it("presents the slides from the selected one, moves with the keys and returns to the canvas", async () => {
+    await present("Detail");
+    await expect.poll(() => page.locator("[data-presentation] span.tabular-nums").textContent()).toBe("3 / 9");
+    await page.keyboard.press("ArrowRight");
+    await until({ slide: "Feed" });
+    await page.keyboard.press("Home");
+    await until({ slide: "Splash" });
+    await page.keyboard.press("End");
+    await until({ slide: "Plain" });
+    await page.keyboard.press("ArrowRight");
+    await until({ slide: "Plain" });
+    await page.keyboard.press("Escape");
+    await expect.poll(shown).toBeNull();
+    const selection = await page.evaluate(async () => (window as unknown as W).lemon.store.store.get().selection);
+    expect(selection).toEqual([await id("Plain")]);
+  });
+
+  it("starts at the frame holding the selection", async () => {
+    await select("Close sheet");
+    await page.keyboard.press("Control+Enter");
+    await until({ slide: "Sheet" });
+  });
+
+  // ---- Click-through ----
+  it("follows click links with their transition, keeps the way back and flashes hotspots on a miss", async () => {
+    await present("Home");
+    await (await spot("Open")).click();
+    await until({ slide: "Detail", history: ["Home"] });
+    // The 400 ms slide: the screen left stays under the new one meanwhile, then goes.
+    await expect.poll(() => page.locator("[data-leaving]").count()).toBe(1);
+    await expect.poll(() => page.locator("[data-leaving]").count(), { timeout: 2000 }).toBe(0);
+    await (await spot("Back")).click();
+    await until({ slide: "Home", history: [] });
+    // A press on nothing shows what can be pressed, for a moment.
+    await page.mouse.click(700, 250);
+    await expect.poll(async () => (await spot("Open")).getAttribute("data-flash")).not.toBeNull();
+    await expect.poll(async () => (await spot("Open")).getAttribute("data-flash"), { timeout: 2000 }).toBeNull();
+    // Backspace goes back, R to the first frame shown.
+    await (await spot("Feed button")).click();
+    await until({ slide: "Feed" });
+    await page.keyboard.press("Backspace");
+    await until({ slide: "Home" });
+    await (await spot("Open")).click();
+    await until({ slide: "Detail" });
+    await page.keyboard.press("r");
+    await until({ slide: "Home", history: [] });
+  });
+
+  it("fires a frame's delay link on its own", async () => {
+    // It may move on before a check could see the splash: where it went, and from where, says enough.
+    await select("Splash");
+    await page.keyboard.press("Control+Enter");
+    await until({ slide: "Home", history: ["Splash"] });
+  });
+
+  // ---- Overlays ----
+  it("opens a menu under the button that opened it and closes it on an outside click", async () => {
+    await present("Home");
+    const button = await spot("Menu button");
+    await button.click();
+    await until({ overlays: ["Menu"] });
+    const b = (await button.boundingBox())!;
+    const m = (await (await overlay("Menu")).boundingBox())!;
+    expect(m.y).toBeCloseTo(b.y + b.height, 0);
+    // Not dimmed: the backdrop is clear.
+    expect(await page.locator("[data-backdrop]").getAttribute("class")).not.toMatch(/bg-black/);
+    const device = (await page.locator("[data-frame]").boundingBox())!;
+    await page.mouse.click(device.x + 40, device.y + device.height - 40);
+    await until({ overlays: [] });
+    // A press outside the screen closes it too.
+    await button.click();
+    await until({ overlays: ["Menu"] });
+    await page.mouse.click(40, 450);
+    await until({ overlays: [] });
+  });
+
+  it("opens a sheet at the bottom, dimmed, closed by its Close action", async () => {
+    await present("Home");
+    await (await spot("Sheet button")).click();
+    await until({ overlays: ["Sheet"] });
+    const device = (await page.locator("[data-frame]").boundingBox())!;
+    const sheet = (await (await overlay("Sheet")).boundingBox())!;
+    await expect.poll(async () => (await (await overlay("Sheet")).boundingBox())!.y + sheet.height).toBeCloseTo(device.y + device.height, 0);
+    expect(await page.locator("[data-backdrop]").getAttribute("class")).toMatch(/bg-black/);
+    await (await spot("Close sheet")).click();
+    await until({ overlays: [], slide: "Home" });
+  });
+
+  it("keeps a modal open on an outside click when told to; Back closes it before going back", async () => {
+    await present("Home");
+    await (await spot("Modal button")).click();
+    await until({ overlays: ["Modal"] });
+    await page.locator("[data-backdrop]").click({ position: { x: 5, y: 5 } });
+    await until({ overlays: ["Modal"] });
+    await (await spot("Dismiss")).click();
+    await until({ overlays: [], slide: "Home" });
+  });
+
+  it("navigating from inside an overlay closes it and moves the screen", async () => {
+    await present("Home");
+    await (await spot("Menu button")).click();
+    await until({ overlays: ["Menu"] });
+    await (await spot("Go to detail")).click();
+    await until({ overlays: [], slide: "Detail", history: ["Home"] });
+  });
+
+  // ---- Hover ----
+  it("shows a hover overlay while the pointer is on its node", async () => {
+    await present("Home");
+    await (await spot("Tip button")).hover();
+    await until({ overlays: ["Tip"] });
+    await page.mouse.move(700, 500);
+    await until({ overlays: [] });
+  });
+
+  it("swaps in another node while hovered, and toggles it on clicks", async () => {
+    await present("Home");
+    const like = await spot("Like");
+    await like.hover();
+    await expect.poll(() => like.locator("img").count()).toBe(1);
+    await page.mouse.move(700, 500);
+    await expect.poll(() => like.locator("img").count()).toBe(0);
+    const toggle = await spot("Toggle");
+    await toggle.click();
+    await expect.poll(() => toggle.locator("img").count()).toBe(1);
+    await toggle.click();
+    await expect.poll(() => toggle.locator("img").count()).toBe(0);
+  });
+
+  // ---- Scrolling ----
+  it("scrolls a frame with a viewport under its fixed header and tab bar, which stay pressable", async () => {
+    await present("Feed");
+    const device = (await page.locator("[data-frame]").boundingBox())!;
+    // Shown 844 tall, fitted to the 900 px window.
+    expect(device.height / device.width).toBeCloseTo(844 / 390, 1);
+    const header = page.locator(`[data-fixed="${await id("Header")}"]`);
+    const tabs = page.locator(`[data-fixed="${await id("Tab bar")}"]`);
+    const card = await spot("Feed menu");
+    const before = { header: (await header.boundingBox())!, tabs: (await tabs.boundingBox())! };
+    expect(before.header.y).toBeCloseTo(device.y, 0);
+    expect(before.tabs.y + before.tabs.height).toBeCloseTo(device.y + device.height, 0);
+    await page.mouse.move(device.x + device.width / 2, device.y + device.height / 2);
+    await page.mouse.wheel(0, 700);
+    await expect.poll(() => page.locator("[data-scroll]").evaluate((e: Element) => e.scrollTop)).toBeGreaterThan(300);
+    expect((await header.boundingBox())!.y).toBeCloseTo(before.header.y, 0);
+    expect((await tabs.boundingBox())!.y).toBeCloseTo(before.tabs.y, 0);
+    await card.click();
+    await until({ overlays: ["Menu"] });
+    await page.mouse.click(device.x + 300, device.y + 600);
+    await until({ overlays: [] });
+    await (await spot("Home tab")).click();
+    await until({ slide: "Home" });
+  });
+
+  // ---- Making links ----
+  it("links a node to a frame by dragging the link handle onto it", async () => {
+    await select("Logo");
+    const [hx, hy, tx, ty] = await page.evaluate(
+      async ([target]: [string]) => {
+        const { currentScene } = (window as unknown as W).lemon.scene;
+        const { store } = (window as unknown as W).lemon.store;
+        const { linkHandle, toScreen, zoomToFit } = (window as unknown as W).lemon.canvas;
+        const s = currentScene()!;
+        zoomToFit(false, { x: 0, y: 0, w: 900, h: 844 });
+        const r = document.querySelector("canvas")!.getBoundingClientRect();
+        const h = linkHandle(s, store.get().selection)!;
+        const b = s.boxes.get(target)!;
+        const [x, y] = toScreen(b.x + 100, b.y + 100);
+        return [r.left + h[0], r.top + h[1], r.left + x, r.top + y];
+      },
+      [await id("Home")] as [string],
+    );
+    await page.mouse.move(hx, hy);
+    await page.mouse.down();
+    await page.mouse.move(tx, ty, { steps: 8 });
+    await page.mouse.up();
+    const links = await page.evaluate(async (logo: string) => {
+      const { currentScene } = (window as unknown as W).lemon.scene;
+      type N = { id: string; props: { interactions?: unknown }; children: N[] };
+      const find = (n: N): N | undefined => (n.id === logo ? n : n.children.map(find).find(Boolean));
+      return find(currentScene()!.tree as N)?.props.interactions;
+    }, await id("Logo"));
+    expect(links).toEqual([{ trigger: "click", action: "navigate", destination: await id("Home"), transition: "instant" }]);
+  });
+
+  it("edits links and scrolling in the Properties panel", async () => {
+    const props = async (name: string) => {
+      const node = await id(name);
+      return page.evaluate(async (node: string) => {
+        const { currentScene } = (window as unknown as W).lemon.scene;
+        type N = { id: string; props: Record<string, unknown>; children: N[] };
+        const find = (n: N): N | undefined => (n.id === node ? n : n.children.map(find).find(Boolean));
+        return find(currentScene()!.tree as unknown as N)!.props;
+      }, node);
+    };
+    await select("Logo");
+    await page.getByRole("button", { name: "Add interaction" }).click();
+    await expect.poll(async () => (await props("Logo")).interactions).toMatchObject([{ trigger: "click", action: "navigate" }]);
+    // Navigate to → Open overlay.
+    await page.locator("[data-interaction='0'] button", { hasText: "Navigate to" }).click();
+    await page.getByRole("menuitem", { name: "Open overlay" }).click();
+    await expect.poll(async () => (await props("Logo")).interactions).toMatchObject([{ action: "overlay", position: "center" }]);
+    await page.getByRole("button", { name: "Remove interaction" }).click();
+    await expect.poll(async () => (await props("Logo")).interactions).toBeUndefined();
+    // A top-level frame scrolls; its children can be fixed.
+    await select("Plain");
+    await page.getByText("Scroll", { exact: true }).click();
+    await expect.poll(async () => (await props("Plain")).viewportHeight).toBe(422);
+    await select("Header");
+    await page.getByText("Fixed while scrolling").click();
+    await expect.poll(async () => (await props("Header")).fixed).toBeUndefined();
+  });
+});

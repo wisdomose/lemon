@@ -185,11 +185,16 @@ function Shown({ p }: { p: Presenting }) {
         ref={root}
         tabIndex={-1}
         data-presentation
-        onClick={() => setFlash((n) => n + 1)}
+        onClick={() => {
+          // Outside the screen: an overlay that closes on an outside press closes, else what can be pressed flashes.
+          const top = p.overlays.at(-1);
+          if (top && top.closeOutside && !top.hover) closeOverlay(top.key);
+          else setFlash((n) => n + 1);
+        }}
         className={cx("fixed inset-0 z-50 bg-black outline-none", fit ? "overflow-hidden" : "overflow-auto", !controls && "cursor-none")}
       >
         {leaving && (
-          <div ref={previous} className="pointer-events-none fixed inset-0 flex items-center justify-center">
+          <div ref={previous} data-leaving className="pointer-events-none fixed inset-0 flex items-center justify-center">
             <Still id={leaving} />
           </div>
         )}
@@ -339,6 +344,7 @@ function Spots({ spots, swaps, onSwap }: { spots: Hotspot[]; swaps: Record<strin
           <div
             key={spot.id}
             data-hotspot={spot.id}
+            data-flash={stage.flash && clicks.length > 0 ? "" : undefined}
             onClick={(e) => {
               if (!clicks.length) return;
               e.stopPropagation();
