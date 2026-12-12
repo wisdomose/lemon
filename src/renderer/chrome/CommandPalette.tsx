@@ -99,6 +99,7 @@ import { exportSelection } from "../export.js";
 import { cx } from "../ui/kit.js";
 import { clipboardCommand, duplicateSelection, frameSelection, groupSelection, pasteToReplace, ungroupSelection } from "../editing.js";
 import { toggleSidebar } from "./BrowserSidebar.js";
+import { startPresenting } from "../present.js";
 
 interface Action {
   group: string;
@@ -267,7 +268,7 @@ function actions(): Action[] {
         if (box) zoomToFit(true, box, 32);
       },
     }),
-    a("View", "Start presentation", Play, { keys: "Ctrl Enter", blocked: NOT_YET }),
+    a("View", "Start presentation", Play, { keys: "Ctrl Enter", run: () => startPresenting() }),
     a("View", "Present browser", Play, { blocked: NOT_YET }),
     a("View", "Hide left sidebar", PanelLeft, { run: () => store.set((s) => ({ panelOpen: !s.panelOpen })) }),
     a("View", "Hide right sidebar", PanelRight, { blocked: NOT_YET }),

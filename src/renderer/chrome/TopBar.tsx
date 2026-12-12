@@ -21,7 +21,8 @@ function useTabs(bridge: Bridge): Tabs {
   return tabs;
 }
 
-export function TopBar({ bridge, initial }: { bridge: Bridge; initial: string }) {
+/** `onPresent` is the editor's (the dashboard has no slides to present). */
+export function TopBar({ bridge, initial, onPresent }: { bridge: Bridge; initial: string; onPresent?: () => void }) {
   const { tabs, active } = useTabs(bridge);
   const home = active === "home";
   const sidebarOpen = useEditor((s) => !!s.sidebar?.open);
@@ -54,7 +55,7 @@ export function TopBar({ bridge, initial }: { bridge: Bridge; initial: string })
               <IconButton icon={Gift} aria-label="Goodies" />
             </Tip>
             <Tip label="Present" keys="Ctrl ↵">
-              <IconButton icon={Play} aria-label="Present" />
+              <IconButton icon={Play} aria-label="Present" onClick={onPresent} />
             </Tip>
             <Tip label="Open a webpage and reproduce it on the canvas">
               <IconButton icon={Globe} aria-label="Browser" active={sidebarOpen} onClick={() => void bridge.browser.sidebar(sidebarOpen ? "hide" : "show")} />

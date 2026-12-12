@@ -106,6 +106,8 @@ export interface EditorState {
   urlEdit: string | null;
   /** The browser node whose page is in use (a double-click): the pointer, wheel and keys go to the page. */
   browserLive: string | null;
+  /** Presenting (Ctrl+Enter): the slide shown, and whether it fits the screen or shows at 100%. */
+  presenting: { slide: string; fit: boolean } | null;
   /** A comment being written where the Comment tool clicked (on a node, from its corner, or on the page). */
   commentDraft: { node?: string; x: number; y: number } | null;
   /** The comment thread shown beside its pin. */
@@ -160,6 +162,7 @@ const initial: EditorState = {
   cardMenu: null,
   urlEdit: null,
   browserLive: null,
+  presenting: null,
   commentDraft: null,
   commentOpen: null,
   showComments: true,

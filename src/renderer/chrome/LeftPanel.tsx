@@ -36,6 +36,7 @@ import { ICON, Island, cx } from "../ui/kit.js";
 import { COMPONENT_DRAG, COPY_COLOUR, mainComponents, makeComponents, reveal } from "../components.js";
 import { ContextRoot, ContextTrigger } from "../ui/menu.js";
 import { CanvasMenu } from "./CanvasMenu.js";
+import { slides, startPresenting } from "../present.js";
 
 const TABS: { tab: Tab; icon: LucideIcon; label: string }[] = [
   { tab: "agent", icon: MessageCircle, label: "Agent" },
@@ -376,12 +377,16 @@ function NameField({ initial, onDone }: { initial: string; onDone: (name: string
 }
 
 // ---- Slides ---------------------------------------------------------------------------------------
+// The page's visible top-level frames, in order (present.ts). Click one to select it; drag one to move
+// it in the order; Present starts at the selected slide.
 function SlidesPanel() {
   const version = useEditor((s) => s.docVersion);
+  const selection = useEditor((s) => s.selection);
+  const [drag, setDrag] = useState<{ id: string; over: number } | null>(null);
   const thumbs = useMemo(() => {
     const s = currentScene();
     if (!s) return [];
-    return s.tree.children.map((f) => {
+    return slides(s.tree).map((f) => {
       try {
         const pic = screenshot(engine.ck, s.tree, s.boxes, s.vars, engine.text, assets, f.id, 400);
         return { id: f.id, url: URL.createObjectURL(new Blob([pic.png as BlobPart], { type: "image/png" })) };
@@ -390,18 +395,65 @@ function SlidesPanel() {
       }
     });
   }, [version]);
+  useEffect(() => () => thumbs.forEach((t) => t.url && URL.revokeObjectURL(t.url)), [thumbs]);
+  const picked = thumbs.find((t) => selection.includes(t.id))?.id;
+  /** Puts a slide before the one at `at` in the order (at the end past the last). */
+  const moveSlide = (id: string, at: number) => {
+    const s = currentScene();
+    if (!s) return;
+    const order = slides(s.tree).map((f) => f.id);
+    if (order[at] === id || order[at - 1] === id) return;
+    // Slides and other top-level layers share the page's order: land just before the slide aimed at.
+    const siblings = docStore.childIds(doc, ROOT_ID).filter((c) => c !== id);
+    const target = order[at];
+    const i = target ? siblings.indexOf(target) : siblings.indexOf(order.at(-1)!) + 1;
+    edit(() => docStore.move(doc, id, ROOT_ID, i));
+  };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3">
         {thumbs.map((t, i) => (
-          <div key={t.id} className="relative flex h-[160px] items-center justify-center rounded-[10px] bg-thumb">
+          <div
+            key={t.id}
+            data-slide={t.id}
+            draggable
+            onClick={() => (reveal(t.id), schedule())}
+            onDoubleClick={() => startPresenting(t.id)}
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = "move";
+              setDrag({ id: t.id, over: i });
+            }}
+            onDragOver={(e) => {
+              if (!drag) return;
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              const over = e.clientY > r.top + r.height / 2 ? i + 1 : i;
+              if (over !== drag.over) setDrag({ ...drag, over });
+            }}
+            onDrop={(e) => (e.preventDefault(), drag && moveSlide(drag.id, drag.over), setDrag(null))}
+            onDragEnd={() => setDrag(null)}
+            className={cx(
+              "relative flex h-[160px] cursor-default items-center justify-center rounded-[10px] bg-thumb outline-offset-[-2px]",
+              t.id === picked && "outline-2 outline-[#3d99ff] outline-solid",
+              drag?.id === t.id && "opacity-50",
+            )}
+          >
+            {drag && drag.over === i && drag.id !== t.id && <div className="absolute -top-[5px] right-0 left-0 h-0.5 rounded bg-[#3d99ff]" />}
+            {drag && drag.over === i + 1 && i === thumbs.length - 1 && <div className="absolute right-0 -bottom-[5px] left-0 h-0.5 rounded bg-[#3d99ff]" />}
             <span className="absolute top-2 left-2 flex h-5 w-5 items-center justify-center rounded-full bg-input text-[11px]">{i + 1}</span>
-            {t.url && <img src={t.url} alt="" className="max-h-[148px] max-w-[200px] object-contain" />}
+            {t.url && <img src={t.url} alt="" draggable={false} className="max-h-[148px] max-w-[200px] object-contain" />}
           </div>
         ))}
+        {!thumbs.length && (
+          <p className="px-1 pt-1 text-[13px] text-muted-foreground">
+            Each top-level frame on the page is a slide. Draw one with the Frame tool (A) to start.
+          </p>
+        )}
       </div>
       <div className="flex h-12 items-center justify-around text-[14px] font-semibold text-foreground">
-        <button type="button" className="flex items-center gap-2"><Play size={14} strokeWidth={1.5} /> Present</button>
+        <button type="button" disabled={!thumbs.length} onClick={() => startPresenting(picked)} className="flex items-center gap-2 disabled:opacity-50">
+          <Play size={14} strokeWidth={1.5} /> Present
+        </button>
         <button type="button" className="flex items-center gap-2">Export PDF <ChevronDown size={14} strokeWidth={1.5} /></button>
       </div>
     </div>

@@ -1,0 +1,49 @@
+// Present: the page's visible top-level frames shown one at a time, full screen, as slides (Pen's
+// "Slides and presentations"). Ctrl+Enter, the top bar's Present or the Slides panel's starts it at
+// the selected slide (or the one holding the selection); arrows, Space and Enter move between slides;
+// Escape returns to the canvas with the last slide shown selected.
+import type { TreeNode } from "../doc/schema.js";
+import { zoomToFit } from "./canvas/canvas.js";
+import { currentScene } from "./scene.js";
+import { store } from "./store.js";
+
+/** The slides: top-level frames not hidden, in layer order (the Slides panel's order). */
+export function slides(tree: TreeNode): TreeNode[] {
+  return tree.children.filter((n) => n.type === "frame" && n.props.enabled !== false);
+}
+
+/** Starts presenting: at `from`, else the slide that is or holds the selection, else the first. */
+export function startPresenting(from?: string): void {
+  const s = currentScene();
+  if (!s) return;
+  const all = slides(s.tree);
+  if (!all.length) return;
+  const picked = from ?? store.get().selection.at(-1);
+  const slide = (picked && all.find((f) => f.id === picked || holds(f, picked))) || all[0]!;
+  store.set({ presenting: { slide: slide.id, fit: true }, cardMenu: null, urlEdit: null, browserLive: null });
+}
+
+/** Moves by `step` slides, stopping at either end. */
+export function stepSlide(step: number): void {
+  const p = store.get().presenting;
+  const s = currentScene();
+  if (!p || !s) return;
+  const all = slides(s.tree);
+  const i = all.findIndex((f) => f.id === p.slide);
+  const next = all[Math.min(all.length - 1, Math.max(0, i + step))];
+  if (next && next.id !== p.slide) store.set({ presenting: { ...p, slide: next.id } });
+}
+
+/** Back to the canvas, with the last slide shown selected and in view. */
+export function stopPresenting(): void {
+  const p = store.get().presenting;
+  if (!p) return;
+  store.set({ presenting: null, selection: [p.slide] });
+  const box = currentScene()?.boxes.get(p.slide);
+  if (box) zoomToFit(true, box);
+  if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+}
+
+function holds(node: TreeNode, id: string): boolean {
+  return node.children.some((c) => c.id === id || holds(c, id));
+}
