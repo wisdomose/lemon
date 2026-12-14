@@ -2,10 +2,13 @@
 // into the card's picture area with a margin, on a transparent background (the card shows through).
 import type * as Y from "yjs";
 import { getVars, toTree } from "../doc/store.js";
-import { facesUsed, layout } from "../layout/layout.js";
+import type { TreeNode } from "../doc/schema.js";
+import { facesUsed, layoutIncremental } from "../layout/layout.js";
 import type { Engine } from "../engine.js";
+import { sceneBounds } from "./damage.js";
 import { drawNode } from "./draw.js";
 import { assetLookup } from "../doc/assets.js";
+import { LARGE_FRAME_CHILDREN, childSpatialIndex, sceneSpatialIndex } from "../renderer/canvas/spatial.js";
 
 /** The card's picture area (Dashboard), at twice its size for sharp screens. */
 export const THUMB = { width: 546, height: 340, margin: 32 } as const;
@@ -16,7 +19,7 @@ export async function thumbnail(engine: Engine, doc: Y.Doc): Promise<Uint8Array 
   const vars = getVars(doc);
   if (!page.children.length) return undefined;
   await engine.fonts.ensure(facesUsed(page, vars));
-  const boxes = layout(page, vars, engine.text);
+  const { boxes } = layoutIncremental(page, vars, engine.text);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const top of page.children) {
     const b = boxes.get(top.id);
@@ -27,6 +30,9 @@ export async function thumbnail(engine: Engine, doc: Y.Doc): Promise<Uint8Array 
   const { ck } = engine;
   const room = { w: THUMB.width - 2 * THUMB.margin, h: THUMB.height - 2 * THUMB.margin };
   const scale = Math.min(room.w / (x1 - x0), room.h / (y1 - y0), 1);
+  const viewRect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  const bounds = sceneBounds({ tree: page, boxes, vars }, new WeakMap(), engine.text);
+  const tops = sceneSpatialIndex(bounds, page.children, bounds.reach).queryRect(viewRect);
   const surface = ck.MakeSurface(THUMB.width, THUMB.height);
   if (!surface) return undefined;
   try {
@@ -35,7 +41,19 @@ export async function thumbnail(engine: Engine, doc: Y.Doc): Promise<Uint8Array 
     canvas.translate((THUMB.width - (x1 - x0) * scale) / 2, (THUMB.height - (y1 - y0) * scale) / 2);
     canvas.scale(scale, scale);
     canvas.translate(-x0, -y0);
-    for (const top of page.children) drawNode({ ck, text: engine.text, vars, boxes, assets: assetLookup(doc), scale, lod: true }, canvas, top);
+    const ctx = {
+      ck,
+      text: engine.text,
+      vars,
+      boxes,
+      assets: assetLookup(doc),
+      scale,
+      lod: true,
+      cull: { rect: viewRect, reach: (id: string) => bounds.reach.get(id) },
+      spatial: (parent: TreeNode) =>
+        parent.children.length > LARGE_FRAME_CHILDREN ? childSpatialIndex(bounds, parent, bounds.reach) : undefined,
+    };
+    for (const top of tops) drawNode(ctx, canvas, top);
     const image = surface.makeImageSnapshot();
     const png = image.encodeToBytes();
     image.delete();

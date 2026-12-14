@@ -1,12 +1,14 @@
 // The right-click menu on the canvas and on layer rows, and the editing commands it shares with the keyboard.
 import * as docStore from "../../doc/store.js";
-import { doc, edit } from "../scene.js";
+import { currentScene, doc, edit } from "../scene.js";
 import { store, useEditor } from "../store.js";
 import { ContextContent, ContextItem, ContextSeparator, ContextSub } from "../ui/menu.js";
 import { detachSelected, makeComponents } from "../components.js";
 import { clipboardCommand, frameSelection, groupSelection, pasteHere, pasteToReplace, ungroupSelection } from "../editing.js";
 import { copyAsHtml, copyAsJson, copyAsPng } from "../copyAs.js";
 import { lastMenuPoint } from "../canvas/gestures.js";
+
+const EMPTY: string[] = [];
 
 export function deleteSelection() {
   const ids = store.get().selection.filter((id) => docStore.exists(doc, id));
@@ -18,26 +20,43 @@ export function deleteSelection() {
 /** Bring to front (`]`) or send to back (`[`), keeping the selected nodes' order among themselves. */
 export function reorder(front: boolean) {
   const ids = store.get().selection.filter((id) => !docStore.isPart(id));
+  const up = currentScene()?.index.parentOf;
   edit(() => {
     for (const id of front ? ids : [...ids].reverse()) {
-      const parent = docStore.parentOf(doc, id);
+      const parent = up?.get(id)?.id ?? docStore.parentOf(doc, id);
       if (parent) docStore.move(doc, id, parent, front ? undefined : 0);
     }
   });
 }
 
 export function setLayout(layout: "vertical" | "none") {
-  const frames = store.get().selection.filter((id) => docStore.typeOf(doc, id) === "frame");
+  const idx = currentScene()?.index.byId;
+  const frames = store.get().selection.filter((id) => (idx?.get(id)?.type ?? docStore.typeOf(doc, id)) === "frame");
   if (frames.length) edit(() => frames.forEach((id) => docStore.update(doc, id, { layout })));
 }
 
 /** The canvas's right-click menu. Groups and labels follow the reference; items depend on the selection. */
-export function CanvasMenu({ inLayers = false }: { inLayers?: boolean }) {
-  const selection = useEditor((s) => s.selection);
-  useEditor((s) => s.docVersion);
-  const frames = selection.filter((id) => docStore.typeOf(doc, id) === "frame");
-  const flex = frames.length > 0 && frames.every((id) => docStore.propsOf(doc, id).layout !== "none");
-  const copies = selection.some((id) => !docStore.isPart(id) && docStore.isInstance(doc, id));
+export function CanvasMenu({ inLayers = false, open = true }: { inLayers?: boolean; open?: boolean }) {
+  const selection = useEditor((s) => (open ? s.selection : EMPTY));
+  useEditor((s) => (open ? s.docVersion : 0));
+
+  let hasGroupOrFrame = false;
+  let flex = false;
+  let copies = false;
+  if (open && selection.length) {
+    const byId = currentScene()?.index.byId;
+    const typeOf = (id: string) => byId?.get(id)?.type ?? docStore.typeOf(doc, id);
+    const propsOf = (id: string) => byId?.get(id)?.props ?? docStore.propsOf(doc, id);
+    const isInstance = (id: string) => (byId ? !!byId.get(id)?.instance : docStore.isInstance(doc, id));
+    const frames = selection.filter((id) => typeOf(id) === "frame");
+    flex = frames.length > 0 && frames.every((id) => propsOf(id).layout !== "none");
+    copies = selection.some((id) => !docStore.isPart(id) && isInstance(id));
+    hasGroupOrFrame = selection.some((id) => {
+      const t = typeOf(id);
+      return t === "group" || t === "frame";
+    });
+  }
+
   return (
     <ContextContent>
       <ContextItem label="Copy" keys="Ctrl C" onSelect={() => clipboardCommand("copy")} />
@@ -60,7 +79,7 @@ export function CanvasMenu({ inLayers = false }: { inLayers?: boolean }) {
       <ContextItem label="Group selection" keys="Ctrl G" onSelect={groupSelection} />
       <ContextItem label="Frame selection" keys="Ctrl Alt G" onSelect={frameSelection} />
       {/* Pen offers Ungroup when a group or frame is selected. */}
-      {selection.some((id) => ["group", "frame"].includes(docStore.typeOf(doc, id) ?? "")) && <ContextItem label="Ungroup" keys="Ctrl ⌫" onSelect={ungroupSelection} />}
+      {hasGroupOrFrame && <ContextItem label="Ungroup" keys="Ctrl ⌫" onSelect={ungroupSelection} />}
       {/* As in Pen: Add always, and Remove too when a frame with flex layout is selected. */}
       <ContextItem label="Add flex layout" keys="Shift A" onSelect={() => setLayout("vertical")} />
       {flex && <ContextItem label="Remove flex layout" keys="Shift Alt A" onSelect={() => setLayout("none")} />}

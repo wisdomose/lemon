@@ -1,6 +1,6 @@
 // The editor window: full-window canvas with the floating islands over it.
 import { copyAsPng } from "./copyAs.js";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Toaster } from "sonner";
 import { attach, schedule, setZoom, zoomStep, zoomToFit } from "./canvas/canvas.js";
 import { attachGestures, canvasKey, canvasKeyUp } from "./canvas/gestures.js";
@@ -31,6 +31,7 @@ import { duplicateSelection, frameSelection, groupSelection, onCopy, onPaste, pa
 
 export function App({ initial }: { initial: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const panelOpen = useEditor((s) => s.panelOpen);
   // The Comment tool swaps the properties panel for the comments, as in Pen.
   const commenting = useEditor((s) => s.tool === "comment");
@@ -135,11 +136,11 @@ export function App({ initial }: { initial: string }) {
   return (
     <TipProvider>
       <div className="fixed inset-0 bg-canvas">
-        <ContextRoot>
+        <ContextRoot onOpenChange={setMenuOpen}>
           <ContextTrigger asChild>
             <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
           </ContextTrigger>
-          <CanvasMenu />
+          <CanvasMenu open={menuOpen} />
         </ContextRoot>
         <div className="pointer-events-none absolute inset-0 [&>*]:pointer-events-auto">
           {/* First, so the panels cover the pins (a pin's card still goes over them). */}

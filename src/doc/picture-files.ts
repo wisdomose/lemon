@@ -1,7 +1,7 @@
 // A document's pictures as files beside its .pen file (Node only: the main process, the scripts'
 // process, tests and scripts). See doc/assets.ts for how a document finds its pictures.
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import type { PictureReader } from "./assets.js";
 
 /** Where a picture url in a .pen file points: relative to the file's folder. */
@@ -25,6 +25,31 @@ export function picturesBeside(path: () => string | null | undefined): PictureRe
     has(url) {
       const f = file(url);
       return !!f && existsSync(f);
+    },
+    hasMany(urls) {
+      const pen = path();
+      if (!pen) return [...urls];
+      const base = dirname(pen);
+      const dirs = new Map<string, Set<string> | null>();
+      const missing: string[] = [];
+      const fold = process.platform === "win32";
+      for (const url of urls) {
+        const resolved = resolve(base, decodeURIComponent(url.replace(/^file:\/\//, "")));
+        const dir = dirname(resolved);
+        let entries = dirs.get(dir);
+        if (entries === undefined) {
+          try {
+            const list = readdirSync(dir);
+            entries = new Set(fold ? list.map((n) => n.toLowerCase()) : list);
+          } catch {
+            entries = null;
+          }
+          dirs.set(dir, entries);
+        }
+        const name = fold ? basename(resolved).toLowerCase() : basename(resolved);
+        if (!entries || !entries.has(name)) missing.push(url);
+      }
+      return missing;
     },
   };
 }

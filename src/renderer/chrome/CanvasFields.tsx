@@ -33,7 +33,9 @@ function setKind(id: string, type: NodeType) {
 /** The menu that changes a card's kind, opened under the click on its header. */
 export function CardKindMenu() {
   const menu = useEditor((s) => s.cardMenu);
-  const current = menu && docStore.exists(doc, menu.id) ? docStore.typeOf(doc, menu.id) : undefined;
+  const current = menu
+    ? (currentScene()?.index.byId.get(menu.id)?.type ?? (docStore.exists(doc, menu.id) ? docStore.typeOf(doc, menu.id) : undefined))
+    : undefined;
   return (
     <M.Root open={!!menu && !!current} onOpenChange={(open) => !open && store.set({ cardMenu: null })}>
       <M.Trigger asChild>
@@ -86,7 +88,7 @@ export function BrowserUrlField() {
       key={id}
       aria-label="Address"
       placeholder="Enter a URL"
-      defaultValue={docStore.exists(doc, id) ? String(docStore.propsOf(doc, id).url ?? "") : ""}
+      defaultValue={String(currentScene()?.index.byId.get(id)?.props.url ?? (docStore.exists(doc, id) ? docStore.propsOf(doc, id).url ?? "" : ""))}
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === "Enter") {
@@ -128,8 +130,9 @@ export function BrowserLiveBar() {
     follow();
     return () => cancelAnimationFrame(frame);
   }, [id]);
-  if (!id || !place || !docStore.exists(doc, id)) return null;
-  const url = shownUrl(String(docStore.propsOf(doc, id).url ?? ""));
+  const node = id ? currentScene()?.index.byId.get(id) : undefined;
+  if (!id || !place || (!node && !docStore.exists(doc, id))) return null;
+  const url = shownUrl(String(node ? (node.props.url ?? "") : (docStore.propsOf(doc, id).url ?? "")));
   const icon = "flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground";
   return (
     <>

@@ -74,8 +74,10 @@ function Pinned({ to, dx = 0, dy = 0, className, children }: { to: { node?: stri
 
 /** Hands a comment (or several) to the agent, with the node it is on. */
 function apply(list: CommentThread[]) {
+  const byId = currentScene()?.index.byId;
   const lines = list.map((t) => {
-    const name = t.node && docStore.exists(doc, t.node) ? (docStore.propsOf(doc, t.node).name ?? t.node) : null;
+    const node = t.node ? byId?.get(t.node) : undefined;
+    const name = node ? (node.props.name ?? t.node) : t.node && docStore.exists(doc, t.node) ? (docStore.propsOf(doc, t.node).name ?? t.node) : null;
     const text = t.messages.map((m) => m.text).join("\n");
     return name ? `On "${name}" (${t.node}): ${text}` : text;
   });

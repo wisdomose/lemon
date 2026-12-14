@@ -92,20 +92,18 @@ function openEditor(path?: string, start?: StartPrompt): Editor | undefined {
     theWindow().show(open);
     return open;
   }
-  let editor: Editor;
-  try {
-    editor = new Editor(shared, path, start);
-  } catch (e) {
-    dialog.showErrorBox(`Couldn't open ${path ? basename(path) : "the file"}`, e instanceof Error ? e.message : String(e));
-    if (path) forgetRecent(path);
-    refreshMenu();
-    return undefined;
-  }
+  const editor = new Editor(shared, path, start);
   const id = editor.page.id;
   editors.set(id, editor);
   editor.page.once("destroyed", () => editors.delete(id));
   theWindow().add(editor);
   refreshMenu();
+  editor.ready.catch((e) => {
+    if (editors.get(id) === editor) closeTab(editor);
+    dialog.showErrorBox(`Couldn't open ${path ? basename(path) : "the file"}`, e instanceof Error ? e.message : String(e));
+    if (path) forgetRecent(path);
+    refreshMenu();
+  });
   return editor;
 }
 
@@ -224,12 +222,27 @@ async function main() {
   // Messages come from a window; each goes to that window's editor.
   const editorOf = (e: IpcMainEvent | IpcMainInvokeEvent) => editors.get(e.sender.id);
   ipcMain.on("doc:push", (e, update: Uint8Array) => editorOf(e)?.push(update));
-  ipcMain.handle("doc:state", (e) => {
+  ipcMain.handle("doc:state", async (e) => {
     const editor = editorOf(e);
-    return editor ? Y.encodeStateAsUpdate(editor.doc) : new Uint8Array();
+    if (!editor) return new Uint8Array();
+    try {
+      await editor.ready;
+    } catch {
+      return new Uint8Array();
+    }
+    return Y.encodeStateAsUpdate(editor.doc);
   });
   // A picture's bytes, read from beside the file when the window draws it.
-  ipcMain.handle("picture:read", (e, url: string) => editorOf(e)?.pictureBytes(url) ?? null);
+  ipcMain.handle("picture:read", async (e, url: string) => {
+    const editor = editorOf(e);
+    if (!editor) return null;
+    try {
+      await editor.ready;
+    } catch {
+      return null;
+    }
+    return editor.pictureBytes(url);
+  });
   ipcMain.handle("file:info", (e) => editorOf(e)?.info());
   // The "@" list offers the open file too (as Pen's does); "Add from workspace" doesn't.
   ipcMain.handle("workspace:list", (e, withOpen?: boolean) => listWorkspace(workspaceFolder(editorOf(e)?.path ?? null), withOpen ? null : editorOf(e)?.path));
@@ -339,7 +352,16 @@ async function main() {
     if (url) void shell.openExternal(url);
   });
   ipcMain.handle("agent:start-prompt", (e) => editorOf(e)?.takeStartPrompt());
-  ipcMain.handle("editor:notice", (e) => editorOf(e)?.takeNotice());
+  ipcMain.handle("editor:notice", async (e) => {
+    const editor = editorOf(e);
+    if (!editor) return undefined;
+    try {
+      await editor.ready;
+    } catch {
+      return undefined;
+    }
+    return editor.takeNotice();
+  });
   ipcMain.handle("dashboard:show", () => showDashboard());
   // The tab strip in every page's top bar.
   ipcMain.handle("tabs:get", () => window?.tabs() ?? { tabs: [], active: "home" });
@@ -381,7 +403,12 @@ async function main() {
   });
   // Comments: who is writing (the computer's user name), and reading them again.
   ipcMain.handle("app:who", () => userInfo().username);
-  ipcMain.handle("comments:reload", (e) => editorOf(e)?.comments.load());
+  ipcMain.handle("comments:reload", async (e) => {
+    const editor = editorOf(e);
+    if (!editor) return;
+    await editor.ready;
+    return editor.comments.load();
+  });
   // The command palette's file commands, as the menu runs them.
   ipcMain.handle("app:command", (e, command: AppCommand) => {
     const editor = focused();
@@ -508,33 +535,34 @@ function fileListChanged() {
 async function developerRun(open: string | undefined) {
   const editor = openEditor(open)!;
   const win = { webContents: editor.page };
+  const pageLoaded = new Promise<void>((r) => win.webContents.once("did-finish-load", () => r()));
+  await editor.ready;
   if (env.LEMON_PROMPT) editor.doc.transact(() => nodesOf(editor.doc).clear());
-  win.webContents.once("did-finish-load", async () => {
-    log("window loaded");
-    if (env.LEMON_PROMPT) {
-      // LEMON_TEAM="3 split" (or "2 side") sends the prompt to several agents.
-      const [count, mode] = (env.LEMON_TEAM ?? "").split(/\s+/);
-      const team = count ? { count: Number(count), mode: mode === "side" ? ("side" as const) : ("split" as const) } : undefined;
-      // LEMON_VARIANTS="2 layout" (or "3 style") lets it cook.
-      const [n, how] = (env.LEMON_VARIANTS ?? "").split(/\s+/);
-      const variants = n ? { count: Number(n), mode: how === "style" ? ("style" as const) : ("layout" as const) } : undefined;
-      const all = await editor.runAgent(env.LEMON_PROMPT, undefined, team, undefined, variants);
-      for (const stats of all) {
-        console.log(JSON.stringify({ ok: stats.ok, seconds: Math.round(stats.durationMs / 1000), steps: stats.steps.length, costUsd: stats.costUsd, reply: stats.reply }));
-      }
-      if (env.LEMON_CAPTURE) writeFileSync(env.LEMON_CAPTURE.replace(/\.png$/, ".yjs"), Y.encodeStateAsUpdate(editor.doc));
+  await pageLoaded;
+  log("window loaded");
+  if (env.LEMON_PROMPT) {
+    // LEMON_TEAM="3 split" (or "2 side") sends the prompt to several agents.
+    const [count, mode] = (env.LEMON_TEAM ?? "").split(/\s+/);
+    const team = count ? { count: Number(count), mode: mode === "side" ? ("side" as const) : ("split" as const) } : undefined;
+    // LEMON_VARIANTS="2 layout" (or "3 style") lets it cook.
+    const [n, how] = (env.LEMON_VARIANTS ?? "").split(/\s+/);
+    const variants = n ? { count: Number(n), mode: how === "style" ? ("style" as const) : ("layout" as const) } : undefined;
+    const all = await editor.runAgent(env.LEMON_PROMPT, undefined, team, undefined, variants);
+    for (const stats of all) {
+      console.log(JSON.stringify({ ok: stats.ok, seconds: Math.round(stats.durationMs / 1000), steps: stats.steps.length, costUsd: stats.costUsd, reply: stats.reply }));
     }
-    if (!env.LEMON_CAPTURE) return;
-    // Wait until the window has drawn (it marks <body data-ready>), then a moment for the last change.
-    for (let i = 0; i < 100 && !(await win.webContents.executeJavaScript("!!document.body.dataset.ready")); i++) {
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    await new Promise((r) => setTimeout(r, 1000));
-    const image = await win.webContents.capturePage();
-    writeFileSync(env.LEMON_CAPTURE, image.toPNG());
-    if (open) writeFileSync(env.LEMON_CAPTURE.replace(/\.png$/, ".yjs"), Y.encodeStateAsUpdate(editor.doc));
-    app.quit();
-  });
+    if (env.LEMON_CAPTURE) writeFileSync(env.LEMON_CAPTURE.replace(/\.png$/, ".yjs"), Y.encodeStateAsUpdate(editor.doc));
+  }
+  if (!env.LEMON_CAPTURE) return;
+  // Wait until the window has drawn (it marks <body data-ready>), then a moment for the last change.
+  for (let i = 0; i < 100 && !(await win.webContents.executeJavaScript("!!document.body.dataset.ready")); i++) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  await new Promise((r) => setTimeout(r, 1000));
+  const image = await win.webContents.capturePage();
+  writeFileSync(env.LEMON_CAPTURE, image.toPNG());
+  if (open) writeFileSync(env.LEMON_CAPTURE.replace(/\.png$/, ".yjs"), Y.encodeStateAsUpdate(editor.doc));
+  app.quit();
 }
 
 /** `claude auth status`: whether Claude Code is signed in, and as whom. Lemon never sees credentials. */

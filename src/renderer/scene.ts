@@ -6,11 +6,15 @@ import selawik600 from "./ui-fonts/selawksb.ttf?url";
 import { createEngine, type Engine } from "../engine.js";
 import { getVars } from "../doc/store.js";
 import { IncrementalTree, changedRecords } from "../doc/incremental.js";
-import { PERSON_EDIT, personClientId, personUndo, reconcileSelection } from "../doc/live.js";
-import { layout, type Boxes, type LayoutReuse } from "../layout/layout.js";
+import { LOAD_ORIGIN, PERSON_EDIT, personClientId, personUndo, reconcileSelection } from "../doc/live.js";
+import { layoutIncremental, type Boxes, type LayoutReuse } from "../layout/layout.js";
+import { sameBox, sceneBounds, type Bounds, type BoundsCache } from "../render/damage.js";
 import { DEFAULT_FONT, FontsNeeded } from "../text/fonts.js";
 import type { TreeNode, Vars } from "../doc/schema.js";
 import { bridge } from "./bridge.js";
+import { overlay } from "./canvas/overlay.js";
+import { sceneSpatialIndex, type SpatialIndex } from "./canvas/spatial.js";
+import { IncrementalSceneIndex, type SceneIndex } from "./scene-index.js";
 import { graftScript, onScriptOutput } from "./scripts.js";
 import { store } from "./store.js";
 import { PictureBytes } from "./picture-store.js";
@@ -29,7 +33,11 @@ export const history = personUndo(doc);
  */
 export const pictureBytes = new PictureBytes(doc, (url) => bridge.pictureBytes(url));
 export const assets = pictureBytes.now;
-pictureBytes.onArrive(() => store.set((s) => ({ docVersion: s.docVersion + 1 })));
+export let assetsVersion = 0;
+pictureBytes.onArrive(() => {
+  assetsVersion++;
+  store.set((s) => ({ docVersion: s.docVersion + 1 }));
+});
 
 /** The UI font family on the canvas (frame names, size pills, cursor labels): Segoe UI's open twin. */
 export const CANVAS_UI_FONT = "Selawik";
@@ -59,11 +67,13 @@ export async function boot(): Promise<void> {
   // What each change touched, so the next scene rebuilds and lays out only that (doc/incremental.ts).
   doc.on("afterTransaction", (tr: Y.Transaction) => {
     const changed = changedRecords(doc, tr);
-    if (changed === "all") reuse = new WeakMap();
-    else if (!changed.size) return;
+    if (changed === "all") {
+      reuse = new WeakMap();
+      cachedVars = undefined;
+    } else if (!changed.size) return;
     tree.mark(changed);
   });
-  Y.applyUpdate(doc, await bridge.docState());
+  Y.applyUpdate(doc, await bridge.docState(), LOAD_ORIGIN);
   store.set({ file: await bridge.fileInfo() });
   bridge.onFileInfo((file) => store.set({ file }));
   // The host sends changes as they come (at most one merged update a frame); they are applied together
@@ -86,44 +96,130 @@ function applyIncoming(): void {
   if (updates.length) Y.applyUpdate(doc, updates.length === 1 ? updates[0]! : Y.mergeUpdates(updates));
 }
 
-/** The document changed: panels hear of it once a frame. */
+/** The document changed: panels hear of it once a frame (deferred during drag/resize/marquee until pointerup). */
 let announced = false;
+export function flushDocChanges(): void {
+  if (!announced) return;
+  announced = false;
+  const s = store.get();
+  const sel = s.selection;
+  let selChanged = false;
+  const nextSel: string[] = [];
+  for (let i = 0; i < sel.length; i++) {
+    const id = sel[i]!;
+    if (reconcileSelection(doc, id)) nextSel.push(id);
+    else selChanged = true;
+  }
+  const nextHover = reconcileSelection(doc, s.hover);
+  store.set({
+    docVersion: s.docVersion + 1,
+    ...(selChanged ? { selection: nextSel } : {}),
+    ...(nextHover !== s.hover ? { hover: nextHover } : {}),
+  });
+}
+
 function changedSoon(): void {
   if (announced) return;
   announced = true;
-  queueMicrotask(() => {
-    announced = false;
-    // Someone (an agent, or this person's undo) may have deleted what is selected or hovered.
-    store.set((s) => ({
-      docVersion: s.docVersion + 1,
-      selection: s.selection.filter((id) => reconcileSelection(doc, id)),
-      hover: reconcileSelection(doc, s.hover),
-    }));
-  });
+  if (overlay.moving || overlay.resizing || overlay.marquee) return;
+  queueMicrotask(flushChanged);
 }
+const flushChanged = () => flushDocChanges();
 
 // ---- The laid-out document, recomputed after changes ----------------------------------------------
 export interface Scene {
   tree: TreeNode;
   boxes: Boxes;
   vars: Vars;
+  bounds: Bounds;
+  index: SceneIndex;
+  spatial: SpatialIndex<TreeNode>;
 }
 let scene: Scene | undefined;
 /** The tree, rebuilt where it changed; each top-level frame's layout, kept while it is unchanged. */
 const tree = new IncrementalTree(doc, graftScript);
+const sceneIndexer = new IncrementalSceneIndex();
 let reuse: LayoutReuse = new WeakMap();
+const boundsCache: BoundsCache = new WeakMap();
+let cachedVars: Vars | undefined;
+let baseSpatial: { spatial: SpatialIndex<TreeNode>; tops: readonly TreeNode[]; boxes: Boxes } | undefined;
 /** Fonts arrived: lay out again, though the tree is the same. */
 let relayout = false;
 let loadingFonts = false;
 const waiting = new Set<() => void>();
 
+function resolveSpatial(root: TreeNode, boxes: Boxes): SpatialIndex<TreeNode> {
+  const nextTops = root.children;
+  if (baseSpatial && baseSpatial.tops.length === nextTops.length) {
+    const prevTops = baseSpatial.tops;
+    const prevBoxes = baseSpatial.boxes;
+    let replace: Map<TreeNode, TreeNode> | undefined;
+    let canReuse = true;
+    for (let i = 0; i < nextTops.length; i++) {
+      const nextTop = nextTops[i]!;
+      const prevTop = prevTops[i]!;
+      if (nextTop === prevTop) continue;
+      if (nextTop.id !== prevTop.id || !sameBox(boxes.get(nextTop.id), prevBoxes.get(prevTop.id))) {
+        canReuse = false;
+        break;
+      }
+      (replace ??= new Map()).set(prevTop, nextTop);
+      if (replace.size > 16) {
+        canReuse = false;
+        break;
+      }
+    }
+    if (canReuse) {
+      if (!replace) return baseSpatial.spatial;
+      const base = baseSpatial.spatial;
+      const map = replace;
+      return {
+        size: base.size,
+        queryRect(rect) {
+          const hits = base.queryRect(rect);
+          for (let i = 0; i < hits.length; i++) {
+            const r = map.get(hits[i]!);
+            if (r) hits[i] = r;
+          }
+          return hits;
+        },
+        queryPoint(x, y) {
+          const hits = base.queryPoint(x, y);
+          for (let i = 0; i < hits.length; i++) {
+            const r = map.get(hits[i]!);
+            if (r) hits[i] = r;
+          }
+          return hits;
+        },
+      };
+    }
+  }
+  const spatial = sceneSpatialIndex(boxes, nextTops, boxes);
+  baseSpatial = { spatial, tops: nextTops, boxes };
+  return spatial;
+}
+
 /** The current scene, or the previous one while fonts for the new one load (`onReady` fires after). */
 export function currentScene(onReady?: () => void): Scene | undefined {
   if (scene && !tree.stale && !relayout) return scene;
   const root = tree.build();
-  const vars = getVars(doc);
+  const vars = (cachedVars ??= getVars(doc));
   try {
-    scene = { tree: root, vars, boxes: layout(root, vars, engine.text, reuse) };
+    const res = layoutIncremental(root, vars, engine.text, reuse);
+    const index = sceneIndexer.update(root);
+    const wrappedBoxes = res.boxes as unknown as Boxes;
+    const spatial = resolveSpatial(root, wrappedBoxes);
+    let cachedBounds: Bounds | undefined;
+    scene = {
+      tree: root,
+      vars,
+      boxes: wrappedBoxes,
+      get bounds() {
+        return (cachedBounds ??= sceneBounds({ tree: root, boxes: res.boxes, vars }, boundsCache, engine.text));
+      },
+      index,
+      spatial,
+    };
     relayout = false;
   } catch (e) {
     if (!(e instanceof FontsNeeded)) throw e;

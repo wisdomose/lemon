@@ -8,6 +8,7 @@ import { basename, dirname, resolve } from "node:path";
 import type { WebContents } from "electron";
 import * as Y from "yjs";
 import * as docStore from "../doc/store.js";
+import { LOAD_ORIGIN } from "../doc/live.js";
 import type { Sandbox } from "../sandbox/sandbox.js";
 
 /** An input a script declares: `@input name: type [= default]`. */
@@ -115,6 +116,9 @@ export class Scripts {
   private outputs = new Map<string, ScriptOutput>();
   private watchers = new Map<string, FSWatcher>();
   private again: NodeJS.Timeout | undefined;
+  private ids: Set<string> | null = null;
+  private dirty = true;
+  private readonly stopDoc: () => void;
 
   constructor(
     private readonly doc: Y.Doc,
@@ -122,14 +126,72 @@ export class Scripts {
     /** The design file (scripts sit beside it); none for a new file. */
     private readonly file: () => string | null,
     private readonly tab: () => WebContents | undefined,
-  ) {}
+  ) {
+    const nodes = docStore.nodesOf(doc);
+    const onTx = (tr: Y.Transaction) => {
+      if (this.ids === null) return;
+      if (tr.origin === LOAD_ORIGIN) {
+        this.ids = null;
+        this.dirty = true;
+        return;
+      }
+      const rootKeys = tr.changed.get(nodes as unknown as Y.AbstractType<Y.YEvent<any>>);
+      if (rootKeys) {
+        for (const k of rootKeys) {
+          if (k === null) {
+            this.ids = null;
+            this.dirty = true;
+            return;
+          }
+          const rec = nodes.get(k);
+          if (rec && rec.get("type") === "script") {
+            this.ids.add(k);
+            this.dirty = true;
+          } else if (this.ids.delete(k)) {
+            this.dirty = true;
+          }
+        }
+      }
+      for (const [type] of tr.changed) {
+        if ((type as unknown) === nodes) continue;
+        let t: Y.AbstractType<unknown> | null = type as Y.AbstractType<unknown>;
+        while (t && (t.parent as unknown) !== nodes && t.parent) t = t.parent as Y.AbstractType<unknown>;
+        if (t && (t.parent as unknown) === nodes) {
+          const id = t._item?.parentSub;
+          if (id && this.ids.has(id)) this.dirty = true;
+        }
+      }
+    };
+    doc.on("afterTransaction", onTx);
+    this.stopDoc = () => doc.off("afterTransaction", onTx);
+  }
+
+  private ensureIds(): Set<string> {
+    if (this.ids === null) {
+      const ids = new Set<string>();
+      docStore.nodesOf(this.doc).forEach((rec, id) => {
+        if (rec.get("type") === "script") ids.add(id);
+      });
+      this.ids = ids;
+      this.dirty = true;
+    }
+    return this.ids;
+  }
 
   /** Runs the script nodes whose file, size or inputs changed (all of them with `force`). */
   sync(force = false): void {
+    if (!force && this.ids !== null && !this.dirty) return;
+    const ids = this.ensureIds();
+    this.dirty = false;
     const seen = new Set<string>();
     const home = this.file();
-    for (const [id, rec] of docStore.nodesOf(this.doc)) {
-      if (rec.get("type") !== "script") continue;
+    const nodes = docStore.nodesOf(this.doc);
+    for (const id of ids) {
+      const rec = nodes.get(id);
+      if (!rec || rec.get("type") !== "script") {
+        ids.delete(id);
+        continue;
+      }
       const uri = rec.get("scriptUri");
       if (typeof uri !== "string" || !uri.trim()) continue;
       seen.add(id);
@@ -166,7 +228,10 @@ export class Scripts {
     try {
       const w = watch(path, () => {
         clearTimeout(this.again);
-        this.again = setTimeout(() => this.sync(), 100);
+        this.again = setTimeout(() => {
+          this.dirty = true;
+          this.sync();
+        }, 100);
       });
       this.watchers.set(path, w);
     } catch {
@@ -180,6 +245,7 @@ export class Scripts {
   }
 
   dispose(): void {
+    this.stopDoc();
     clearTimeout(this.again);
     for (const w of this.watchers.values()) w.close();
     this.watchers.clear();

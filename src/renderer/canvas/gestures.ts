@@ -6,7 +6,7 @@
 import * as docStore from "../../doc/store.js";
 import { ROOT_ID, type NodeProps, type PenNode, type TreeNode } from "../../doc/schema.js";
 import { kindOf, type Box } from "../../layout/layout.js";
-import { currentScene, doc, edit, engine, history, type Scene } from "../scene.js";
+import { currentScene, doc, edit, engine, flushDocChanges, history, type Scene } from "../scene.js";
 import { store, type Tool } from "../store.js";
 import { labelAt, radiusHandles, schedule, toPage, toScreen, view, zoomToFit } from "./canvas.js";
 import { overlay, type PenPoint } from "./overlay.js";
@@ -14,10 +14,11 @@ import { browserBar, cardHeader, isCard, runButton } from "../../render/draw.js"
 import { sendPrompt } from "../agent/chat.js";
 import { bridge } from "../scene.js";
 import { pageCursor } from "./live-pages.js";
-import { boxPick, clickPick, doubleClickPick, index, parents, pathAt, unionBox } from "./pick.js";
+import { boxPick, clickPick, doubleClickPick, pathAt, unionBox } from "./pick.js";
 import { startComment } from "../chrome/Comments.js";
 import { flowSlot, flows, frameAround, frameAt, originIn, placedFreely } from "./place.js";
 import { snapBox } from "./snap.js";
+import { LARGE_FRAME_CHILDREN, childSpatialIndex } from "./spatial.js";
 import { editingPointer, startTextEdit, stopTextEdit } from "./text-edit.js";
 import { COMPONENT_DRAG, placeCopy } from "../components.js";
 import { copyInPlace } from "../arrange.js";
@@ -47,6 +48,7 @@ interface Held {
   box: Box;
   parentBox: Box;
   free: boolean;
+  expected: { x: unknown; y: unknown; width: unknown; height: unknown };
 }
 
 type Gesture =
@@ -73,8 +75,7 @@ const boxOf = (s: Scene, id: string): Box => s.boxes.get(id) ?? PAGE;
 
 /** The selected nodes without those inside another selected node (they move with it). */
 function topMost(s: Scene, ids: string[]): TreeNode[] {
-  const byId = index(s.tree);
-  const up = parents(s.tree);
+  const { byId, parentOf: up } = s.index;
   const chosen = new Set(ids);
   return ids
     .filter((id) => {
@@ -86,11 +87,30 @@ function topMost(s: Scene, ids: string[]): TreeNode[] {
 }
 
 function hold(s: Scene, ids: string[]): Held[] {
-  const up = parents(s.tree);
+  const up = s.index.parentOf;
   return topMost(s, ids).map((node) => {
     const parent = up.get(node.id)!;
-    return { node, parent, box: boxOf(s, node.id), parentBox: { ...originIn(s, parent), w: 0, h: 0 }, free: placedFreely(node, parent) };
+    return {
+      node,
+      parent,
+      box: boxOf(s, node.id),
+      parentBox: { ...originIn(s, parent), w: 0, h: 0 },
+      free: placedFreely(node, parent),
+      expected: { x: node.props.x, y: node.props.y, width: node.props.width, height: node.props.height },
+    };
   });
+}
+
+function heldAlive(s: Scene, held: readonly Held[], checkPos: boolean, checkSize: boolean): boolean {
+  if (!held.length) return false;
+  for (const h of held) {
+    const cur = s.index.byId.get(h.node.id);
+    if (!cur) return false;
+    if (s.index.parentOf.get(h.node.id)?.id !== h.parent.id) return false;
+    if (checkPos && h.free && (cur.props.x !== h.expected.x || cur.props.y !== h.expected.y)) return false;
+    if (checkSize && (cur.props.width !== h.expected.width || cur.props.height !== h.expected.height)) return false;
+  }
+  return true;
 }
 
 // A drag is one undo step however long it pauses (the person's history otherwise merges changes
@@ -114,7 +134,7 @@ function handleAt(s: Scene, sx: number, sy: number): { corner: Corner } | { radi
   const w = b.w * view.zoom;
   const h = b.h * view.zoom;
   const near = (hx: number, hy: number) => Math.abs(sx - hx) <= HANDLE_HIT && Math.abs(sy - hy) <= HANDLE_HIT;
-  if (ids.length === 1 && ["rectangle", "frame"].includes(index(s.tree).get(ids[0]!)?.type ?? "")) {
+  if (ids.length === 1 && ["rectangle", "frame"].includes(s.index.byId.get(ids[0]!)?.type ?? "")) {
     const i = radiusHandles({ x, y, w, h }).findIndex(([hx, hy]) => near(hx, hy));
     if (i >= 0) return { radius: i, id: ids[0]! };
   }
@@ -253,7 +273,7 @@ function onMove(e: PointerEvent) {
     g.screen = screen;
   } else if (g.kind === "press") {
     if (Math.hypot(screen.x - g.screen.x, screen.y - g.screen.y) < DRAG_START) return;
-    store.set({ hover: null });
+    if (store.get().hover !== null) store.set({ hover: null });
     if (g.pick) {
       const union = unionBox(s.boxes, store.get().selection)!;
       const held = hold(s, store.get().selection);
@@ -274,11 +294,27 @@ function onMove(e: PointerEvent) {
     g.last = { x: px, y: py };
     moveTo(s, g, px, py, e.ctrlKey || e.metaKey);
   }
-  else if (g.kind === "resize") resizeTo(g, px, py, e.shiftKey, e.altKey);
-  else if (g.kind === "radius") roundTo(g, px, py);
+  else if (g.kind === "resize") resizeTo(s, g, px, py, e.shiftKey, e.altKey);
+  else if (g.kind === "radius") roundTo(s, g, px, py);
   else if (g.kind === "draw") {
     overlay.draft = drawnBox(g, { x: px, y: py }, e.shiftKey);
   } else if (g.kind === "pen") penDrag(g, { x: px, y: py }, screen);
+  schedule();
+}
+
+function resetOverlay() {
+  Object.assign(overlay, { marquee: null, guides: [], drop: null, ghosts: [], draft: null, moving: false, resizing: false });
+}
+
+function abortGesture(pointerId?: number) {
+  const g = gesture;
+  gesture = null;
+  if (pointerId !== undefined && el?.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
+  if (g && (g.kind === "move" || g.kind === "resize" || g.kind === "radius")) endChange();
+  resetOverlay();
+  flushDocChanges();
+  store.flush();
+  if (el) idleCursor(currentScene(), -1, -1);
   schedule();
 }
 
@@ -287,11 +323,22 @@ function onUp(e: PointerEvent) {
   gesture = null;
   if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
   const s = currentScene();
-  if (!g || !s) return;
+  if (!g || !s) {
+    if (g && (g.kind === "move" || g.kind === "resize" || g.kind === "radius")) endChange();
+    resetOverlay();
+    flushDocChanges();
+    store.flush();
+    schedule();
+    return;
+  }
   const [px, py] = toPage(e.offsetX, e.offsetY);
   if (g.kind === "page") {
     const box = s.boxes.get(g.id);
     if (box) bridge.browser.input(g.id, { type: "mouseUp", x: Math.round(px - box.x), y: Math.round(py - box.y), button: BUTTONS[e.button] ?? "left", clickCount: e.detail || 1 });
+    resetOverlay();
+    flushDocChanges();
+    store.flush();
+    schedule();
     return;
   }
   if (g.kind === "press") {
@@ -305,14 +352,20 @@ function onUp(e: PointerEvent) {
       else store.set({ selection: [g.pick] });
     }
   } else if (g.kind === "move") {
-    drop(s, g, px, py);
+    if (heldAlive(s, g.held, g.live, false)) drop(s, g, px, py);
     endChange();
   } else if (g.kind === "resize" || g.kind === "radius") endChange();
   else if (g.kind === "draw") draw(s, g, { x: px, y: py }, e.shiftKey);
   else if (g.kind === "place") place(s, g);
-  Object.assign(overlay, { marquee: null, guides: [], drop: null, ghosts: [], draft: null, moving: false, resizing: false });
+  resetOverlay();
+  flushDocChanges();
+  store.flush();
   idleCursor(s, e.offsetX, e.offsetY);
   schedule();
+}
+
+function onCancel(e: PointerEvent) {
+  abortGesture(e.pointerId);
 }
 
 function onDoubleClick(e: MouseEvent) {
@@ -321,7 +374,7 @@ function onDoubleClick(e: MouseEvent) {
   const [px, py] = toPage(e.offsetX, e.offsetY);
   // A double-click on a browser showing a page starts using the page (Escape stops), as in Pen.
   const under = clickPick(s, px, py, store.get().selection, false);
-  const node = under ? index(s.tree).get(under) : undefined;
+  const node = under ? s.index.byId.get(under) : undefined;
   if (node?.type === "browser" && node.props.url) {
     store.set({ browserLive: node.id, selection: [node.id], hover: null });
     schedule();
@@ -353,7 +406,7 @@ function dropTarget(s: Scene, g: { held: Held[] }, px: number, py: number, deep:
   const together = g.held.every((h) => h.parent.id === parent.id);
   if (!deep && inside && flows(parent) && together) return parent;
   const frame = frameAt(s, px, py, movingIds(g));
-  if (together && parent.type === "group" && frameAround(parents(s.tree), parent).id === frame.id) return parent;
+  if (together && parent.type === "group" && frameAround(s.index.parentOf, parent).id === frame.id) return parent;
   return frame;
 }
 
@@ -365,10 +418,22 @@ function setCopying(g: Extract<Gesture, { kind: "move" }>, on: boolean): void {
   if (on === g.copying || !g.originals.every((h) => movable(h.node.id))) return;
   edit(() => {
     // What moved so far goes back to where it started.
-    if (g.live) g.held.forEach((h) => docStore.update(doc, h.node.id, { x: Math.round(h.box.x - h.parentBox.x), y: Math.round(h.box.y - h.parentBox.y) }));
+    if (g.live) {
+      g.held.forEach((h) => {
+        const rx = Math.round(h.box.x - h.parentBox.x);
+        const ry = Math.round(h.box.y - h.parentBox.y);
+        docStore.update(doc, h.node.id, { x: rx, y: ry });
+        h.expected.x = rx;
+        h.expected.y = ry;
+      });
+    }
     if (on) {
       const copies = g.originals.map((h) => copyInPlace(doc, h.node.id));
-      g.held = g.originals.map((h, i) => ({ ...h, node: { ...h.node, id: copies[i]! } }));
+      g.held = g.originals.map((h, i) => ({
+        ...h,
+        node: { ...h.node, id: copies[i]! },
+        expected: { ...h.expected },
+      }));
     } else {
       g.held.forEach((h) => docStore.remove(doc, h.node.id));
       g.held = g.originals;
@@ -380,6 +445,10 @@ function setCopying(g: Extract<Gesture, { kind: "move" }>, on: boolean): void {
 }
 
 function moveTo(s: Scene, g: Extract<Gesture, { kind: "move" }>, px: number, py: number, deep: boolean) {
+  if (!heldAlive(s, g.held, g.live, false)) {
+    abortGesture();
+    return;
+  }
   g.deep = deep;
   let dx = px - g.from.x;
   let dy = py - g.from.y;
@@ -389,7 +458,17 @@ function moveTo(s: Scene, g: Extract<Gesture, { kind: "move" }>, px: number, py:
   if (stays) {
     // Moving within its own place: the nodes follow the pointer, snapping to what is beside them.
     const moving = movingIds(g);
-    const others = parent.children.filter((c) => !moving.has(c.id) && c.props.enabled !== false).map((c) => boxOf(s, c.id));
+    let siblings: readonly TreeNode[] = parent.children;
+    if (siblings.length > LARGE_FRAME_CHILDREN) {
+      const pad = Math.max(2000, (SNAP / view.zoom) * 4);
+      const queryRect: Box = { x: g.union.x + dx - pad, y: g.union.y + dy - pad, w: g.union.w + pad * 2, h: g.union.h + pad * 2 };
+      siblings = parent.id === ROOT_ID ? s.spatial.queryRect(queryRect) : (childSpatialIndex(s.boxes, parent, s.boxes)?.queryRect(queryRect) ?? siblings);
+    }
+    const others: Box[] = [];
+    for (let i = 0; i < siblings.length; i++) {
+      const c = siblings[i]!;
+      if (!moving.has(c.id) && c.props.enabled !== false) others.push(boxOf(s, c.id));
+    }
     if (parent.id !== ROOT_ID) others.push(boxOf(s, parent.id));
     const snap = snapBox({ ...g.union, x: g.union.x + dx, y: g.union.y + dy }, others, SNAP / view.zoom);
     dx += snap.dx;
@@ -398,14 +477,35 @@ function moveTo(s: Scene, g: Extract<Gesture, { kind: "move" }>, px: number, py:
     overlay.ghosts = [];
     overlay.drop = null;
     g.live = true;
-    edit(() => {
-      for (const h of g.held) docStore.update(doc, h.node.id, { x: Math.round(h.box.x - h.parentBox.x + dx), y: Math.round(h.box.y - h.parentBox.y + dy) });
-    });
+    const updates: { id: string; h: Held; x: number; y: number }[] = [];
+    for (const h of g.held) {
+      const nx = Math.round(h.box.x - h.parentBox.x + dx);
+      const ny = Math.round(h.box.y - h.parentBox.y + dy);
+      const cur = s.index.byId.get(h.node.id)?.props;
+      if (!cur || cur.x !== nx || cur.y !== ny) updates.push({ id: h.node.id, h, x: nx, y: ny });
+    }
+    if (updates.length) {
+      edit(() => {
+        for (const u of updates) {
+          docStore.update(doc, u.id, { x: u.x, y: u.y });
+          u.h.expected.x = u.x;
+          u.h.expected.y = u.y;
+        }
+      });
+    }
     return;
   }
   // Going somewhere else (another frame, or a place in a row or column): show where, move on drop.
   if (g.live) {
-    edit(() => g.held.forEach((h) => docStore.update(doc, h.node.id, { x: Math.round(h.box.x - h.parentBox.x), y: Math.round(h.box.y - h.parentBox.y) })));
+    edit(() =>
+      g.held.forEach((h) => {
+        const rx = Math.round(h.box.x - h.parentBox.x);
+        const ry = Math.round(h.box.y - h.parentBox.y);
+        docStore.update(doc, h.node.id, { x: rx, y: ry });
+        h.expected.x = rx;
+        h.expected.y = ry;
+      }),
+    );
     g.live = false;
   }
   overlay.guides = [];
@@ -442,7 +542,11 @@ function drop(s: Scene, g: Extract<Gesture, { kind: "move" }>, px: number, py: n
 }
 
 // ---- Resizing --------------------------------------------------------------------------------------
-function resizeTo(g: Extract<Gesture, { kind: "resize" }>, px: number, py: number, keepRatio: boolean, fromCentre: boolean) {
+function resizeTo(s: Scene, g: Extract<Gesture, { kind: "resize" }>, px: number, py: number, keepRatio: boolean, fromCentre: boolean) {
+  if (!heldAlive(s, g.held, overlay.resizing, overlay.resizing)) {
+    abortGesture();
+    return;
+  }
   overlay.resizing = true;
   const u = g.union;
   const dx = px - g.from.x;
@@ -475,11 +579,19 @@ function resizeTo(g: Extract<Gesture, { kind: "resize" }>, px: number, py: numbe
   edit(() => {
     for (const hd of g.held) {
       const props: Partial<NodeProps> = {};
-      if (horizontal) props.width = Math.max(1, Math.round(hd.box.w * sx));
-      if (vertical) props.height = Math.max(1, Math.round(hd.box.h * sy));
+      if (horizontal) {
+        props.width = Math.max(1, Math.round(hd.box.w * sx));
+        hd.expected.width = props.width;
+      }
+      if (vertical) {
+        props.height = Math.max(1, Math.round(hd.box.h * sy));
+        hd.expected.height = props.height;
+      }
       if (hd.free) {
         props.x = Math.round(box.x + (hd.box.x - u.x) * sx - hd.parentBox.x);
         props.y = Math.round(box.y + (hd.box.y - u.y) * sy - hd.parentBox.y);
+        hd.expected.x = props.x;
+        hd.expected.y = props.y;
       }
       docStore.update(doc, hd.node.id, props);
     }
@@ -487,7 +599,11 @@ function resizeTo(g: Extract<Gesture, { kind: "resize" }>, px: number, py: numbe
 }
 
 /** Dragging a corner-radius handle towards the middle rounds all four corners. */
-function roundTo(g: Extract<Gesture, { kind: "radius" }>, px: number, py: number) {
+function roundTo(s: Scene, g: Extract<Gesture, { kind: "radius" }>, px: number, py: number) {
+  if (!s.index.byId.has(g.id)) {
+    abortGesture();
+    return;
+  }
   const b = g.box;
   const [cx, cy] = [g.corner % 2 ? b.x + b.w : b.x, g.corner < 2 ? b.y : b.y + b.h];
   const inward = (Math.abs(px - cx) + Math.abs(py - cy)) / 2;
@@ -642,13 +758,17 @@ export function finishPath(closed: boolean): void {
  * bar it opens the address field. Returns whether it was any of these.
  */
 function cardPress(s: Scene, at: Point, screen: Point): boolean {
+  const cards = s.index.cardNodes;
+  if (!cards.length) return false;
   const inside = (b: { x: number; y: number; w: number; h: number }) => at.x >= b.x && at.x <= b.x + b.w && at.y >= b.y && at.y <= b.y + b.h;
-  for (const n of index(s.tree).values()) {
+  const sel = store.get().selection;
+  for (let i = 0; i < cards.length; i++) {
+    const n = cards[i]!;
     if (n.props.enabled === false) continue;
     const box = s.boxes.get(n.id);
     if (!box) continue;
     // A selected browser with no address: its bar takes the address.
-    if (n.type === "browser" && !n.props.url && store.get().selection.includes(n.id) && inside(browserBar(box))) {
+    if (n.type === "browser" && !n.props.url && sel.includes(n.id) && inside(browserBar(box))) {
       store.set({ urlEdit: n.id });
       return true;
     }
@@ -658,7 +778,7 @@ function cardPress(s: Scene, at: Point, screen: Point): boolean {
       return true;
     }
     const head = cardHeader(box);
-    if (store.get().selection.includes(n.id) && inside({ ...head, w: Math.min(head.w, 120) })) {
+    if (sel.includes(n.id) && inside({ ...head, w: Math.min(head.w, 120) })) {
       const [, sy] = toScreen(head.x, head.y + head.h);
       store.set({ cardMenu: { id: n.id, x: screen.x, y: sy } });
       return true;
@@ -753,9 +873,10 @@ function nudge(dir: "left" | "right" | "up" | "down", by: number) {
 /** Ctrl/⌘ + ] and [: bring forward or send backward one place. */
 export function step(dir: 1 | -1) {
   const ids = store.get().selection.filter((id) => !docStore.isPart(id));
+  const up = currentScene()?.index.parentOf;
   edit(() => {
     for (const id of dir > 0 ? [...ids].reverse() : ids) {
-      const parent = docStore.parentOf(doc, id);
+      const parent = up?.get(id)?.id ?? docStore.parentOf(doc, id);
       if (!parent) continue;
       const siblings = docStore.childIds(doc, parent);
       const at = siblings.indexOf(id) + dir;
@@ -782,22 +903,28 @@ export function attachGestures(canvas: HTMLCanvasElement): () => void {
     else void placePictures(files, px, py).then(schedule);
     schedule();
   };
+  const onBlur = () => {
+    if (space) space = false;
+    abortGesture();
+  };
   el.addEventListener("dragover", onDragOver);
   el.addEventListener("drop", onDrop);
   el.addEventListener("pointerdown", onDown);
   el.addEventListener("pointermove", onMove);
   el.addEventListener("pointerup", onUp);
-  el.addEventListener("pointercancel", onUp);
+  el.addEventListener("pointercancel", onCancel);
   el.addEventListener("dblclick", onDoubleClick);
   el.addEventListener("pointerleave", onLeave);
+  window.addEventListener("blur", onBlur);
   return () => {
     el.removeEventListener("pointerdown", onDown);
     el.removeEventListener("pointermove", onMove);
     el.removeEventListener("pointerup", onUp);
-    el.removeEventListener("pointercancel", onUp);
+    el.removeEventListener("pointercancel", onCancel);
     el.removeEventListener("dblclick", onDoubleClick);
     el.removeEventListener("pointerleave", onLeave);
     el.removeEventListener("dragover", onDragOver);
     el.removeEventListener("drop", onDrop);
+    window.removeEventListener("blur", onBlur);
   };
 }

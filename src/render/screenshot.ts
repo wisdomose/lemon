@@ -1,10 +1,13 @@
 // Off-screen pictures of a node, for the agent to look at (and for reports).
-import type { CanvasKit } from "canvaskit-wasm";
+import type { CanvasKit, Surface } from "canvaskit-wasm";
 import type { Assets } from "../doc/assets.js";
 import type { TreeNode, Vars } from "../doc/schema.js";
-import type { Boxes } from "../layout/layout.js";
+import type { Box, BoxLookup } from "../layout/layout.js";
 import type { TextEngine } from "../text/paragraph.js";
+import { paintedBounds, type Bounds } from "./damage.js";
 import { drawNode } from "./draw.js";
+import { LARGE_FRAME_CHILDREN, childSpatialIndex } from "../renderer/canvas/spatial.js";
+import type { SceneIndex } from "../renderer/scene-index.js";
 
 export function findNode(root: TreeNode, id: string): TreeNode | undefined {
   if (root.id === id) return root;
@@ -22,6 +25,107 @@ export interface Picture {
   scale: number;
 }
 
+export interface ScreenshotOptions {
+  index?: SceneIndex;
+  bounds?: Bounds;
+}
+
+interface PageLookup {
+  tops: Map<string, TreeNode>;
+  all?: Map<string, TreeNode>;
+}
+
+const SURFACE_POOL_CAP = 4;
+const MAX_POOLED_PIXELS = 2048 * 2048;
+
+const pageLookups = new WeakMap<TreeNode, PageLookup>();
+const nodeBoundsCache = new WeakMap<TreeNode, { vars: Vars; box: Box | undefined; bounds: Bounds<Map<string, Box>> }>();
+const surfacePools = new WeakMap<CanvasKit, Map<string, Surface>>();
+
+function acquireSurface(ck: CanvasKit, width: number, height: number): Surface {
+  const pool = surfacePools.get(ck);
+  if (pool && width * height <= MAX_POOLED_PIXELS) {
+    const key = `${width}x${height}`;
+    const hit = pool.get(key);
+    if (hit) {
+      pool.delete(key);
+      return hit;
+    }
+  }
+  const surface = ck.MakeSurface(width, height);
+  if (!surface) throw new Error("Could not create a drawing surface.");
+  return surface;
+}
+
+function releaseSurface(ck: CanvasKit, width: number, height: number, surface: Surface): void {
+  if (width * height > MAX_POOLED_PIXELS) {
+    surface.delete();
+    return;
+  }
+  let pool = surfacePools.get(ck);
+  if (!pool) surfacePools.set(ck, (pool = new Map()));
+  const key = `${width}x${height}`;
+  const existing = pool.get(key);
+  if (existing && existing !== surface) {
+    existing.delete();
+    pool.delete(key);
+  }
+  pool.set(key, surface);
+  while (pool.size > SURFACE_POOL_CAP) {
+    const [oldKey, oldSurf] = pool.entries().next().value!;
+    pool.delete(oldKey);
+    oldSurf.delete();
+  }
+}
+
+function lookupNode(page: TreeNode, id: string, index?: SceneIndex): { node: TreeNode | undefined; isTop: boolean } {
+  if (index) {
+    const node = index.byId.get(id);
+    return { node, isTop: !!node && index.topOf.get(id) === node };
+  }
+  if (page.id === id) return { node: page, isTop: false };
+  let entry = pageLookups.get(page);
+  if (!entry) {
+    const tops = new Map<string, TreeNode>();
+    const ch = page.children;
+    for (let i = 0; i < ch.length; i++) tops.set(ch[i]!.id, ch[i]!);
+    entry = { tops };
+    pageLookups.set(page, entry);
+  }
+  const topHit = entry.tops.get(id);
+  if (topHit) return { node: topHit, isTop: true };
+  if (!entry.all) {
+    const all = new Map<string, TreeNode>();
+    const walk = (n: TreeNode) => {
+      all.set(n.id, n);
+      const ch = n.children;
+      for (let i = 0; i < ch.length; i++) walk(ch[i]!);
+    };
+    walk(page);
+    entry.all = all;
+  }
+  return { node: entry.all.get(id), isTop: false };
+}
+
+function boundsForScreenshot(
+  node: TreeNode,
+  isTop: boolean,
+  boxes: BoxLookup,
+  box: Box,
+  vars: Vars,
+  text: TextEngine,
+  sceneBounds?: Bounds,
+): Bounds | undefined {
+  if (isTop && sceneBounds) return sceneBounds;
+  if (node.children.length === 0) return undefined;
+  let cached = nodeBoundsCache.get(node);
+  if (!cached || cached.vars !== vars || cached.box !== box) {
+    cached = { vars, box, bounds: paintedBounds(node, boxes, vars, text) };
+    nodeBoundsCache.set(node, cached);
+  }
+  return cached.bounds;
+}
+
 /**
  * Renders node `id` to PNG. The longest side is scaled down to `maxSide` (vision models read about
  * 1,500px well); `scale` reports the factor so coordinates can be mapped back.
@@ -29,33 +133,54 @@ export interface Picture {
 export function screenshot(
   ck: CanvasKit,
   page: TreeNode,
-  boxes: Boxes,
+  boxes: BoxLookup,
   vars: Vars,
   text: TextEngine,
   assets: Assets,
   id: string,
   maxSide = 1568,
+  opts?: ScreenshotOptions,
 ): Picture {
-  const node = findNode(page, id);
+  const { node, isTop } = lookupNode(page, id, opts?.index);
   const box = boxes.get(id);
   if (!node || !box) throw new Error(`No node with id "${id}" to screenshot.`);
   const scale = Math.min(2, maxSide / Math.max(box.w, box.h, 1));
   const width = Math.max(1, Math.round(box.w * scale));
   const height = Math.max(1, Math.round(box.h * scale));
-  const surface = ck.MakeSurface(width, height);
-  if (!surface) throw new Error("Could not create a drawing surface.");
+  const surface = acquireSurface(ck, width, height);
+  const canvas = surface.getCanvas();
+  const saved = canvas.save();
   try {
-    const canvas = surface.getCanvas();
     canvas.clear(ck.WHITE);
     canvas.scale(scale, scale);
     canvas.translate(-box.x, -box.y);
-    drawNode({ ck, text, vars, boxes, assets, scale }, canvas, node);
+    const bounds = boundsForScreenshot(node, isTop, boxes, box, vars, text, opts?.bounds);
+    const spatialFn = bounds
+      ? (parent: TreeNode) =>
+          parent.children.length > LARGE_FRAME_CHILDREN
+            ? childSpatialIndex(bounds, parent, bounds.reach)
+            : undefined
+      : undefined;
+    drawNode(
+      {
+        ck,
+        text,
+        vars,
+        boxes,
+        assets,
+        scale,
+        ...(bounds ? { cull: { rect: box, reach: (nid) => bounds.reach.get(nid) }, spatial: spatialFn } : {}),
+      },
+      canvas,
+      node,
+    );
     const image = surface.makeImageSnapshot();
     const png = image.encodeToBytes();
     image.delete();
     if (!png) throw new Error("Could not encode the picture.");
     return { png, width, height, scale };
   } finally {
-    surface.delete();
+    canvas.restoreToCount(saved);
+    releaseSurface(ck, width, height, surface);
   }
 }

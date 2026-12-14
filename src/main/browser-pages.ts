@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { app, BrowserWindow, nativeImage, shell, type WebContents } from "electron";
 import * as Y from "yjs";
 import * as docStore from "../doc/store.js";
+import { LOAD_ORIGIN } from "../doc/live.js";
 import { PICKED, SIDEBAR, type Importable, type PageShot, type PageDriver } from "../agent/browser-tool.js";
 import { imageUrls, relinkImages, snapshotInPage, toPen, type Snap } from "../agent/import-page.js";
 import { pictureUrl } from "../doc/assets.js";
@@ -131,6 +132,9 @@ export class BrowserPages implements PageDriver {
   private readonly pages = new Map<string, Live>();
   /** The sidebar: whether it is shown, its device, and the size of its page area (from the tab). */
   private readonly side = { device: "laptop" as Device, area: { width: 478, height: 858 }, pick: null as PickInfo | null, expanded: false };
+  private ids: Set<string> | null = null;
+  private dirty = true;
+  private readonly stopDoc: () => void;
 
   constructor(
     private readonly doc: Y.Doc,
@@ -138,13 +142,71 @@ export class BrowserPages implements PageDriver {
     private readonly tab: () => WebContents | undefined,
   ) {
     allPages.add(this);
+    const nodes = docStore.nodesOf(doc);
+    const onTx = (tr: Y.Transaction) => {
+      if (this.ids === null) return;
+      if (tr.origin === LOAD_ORIGIN) {
+        this.ids = null;
+        this.dirty = true;
+        return;
+      }
+      const rootKeys = tr.changed.get(nodes as unknown as Y.AbstractType<Y.YEvent<any>>);
+      if (rootKeys) {
+        for (const k of rootKeys) {
+          if (k === null) {
+            this.ids = null;
+            this.dirty = true;
+            return;
+          }
+          const rec = nodes.get(k);
+          if (rec && rec.get("type") === "browser") {
+            this.ids.add(k);
+            this.dirty = true;
+          } else if (this.ids.delete(k)) {
+            this.dirty = true;
+          }
+        }
+      }
+      for (const [type] of tr.changed) {
+        if ((type as unknown) === nodes) continue;
+        let t: Y.AbstractType<unknown> | null = type as Y.AbstractType<unknown>;
+        while (t && (t.parent as unknown) !== nodes && t.parent) t = t.parent as Y.AbstractType<unknown>;
+        if (t && (t.parent as unknown) === nodes) {
+          const id = t._item?.parentSub;
+          if (id && this.ids.has(id)) this.dirty = true;
+        }
+      }
+    };
+    doc.on("afterTransaction", onTx);
+    this.stopDoc = () => doc.off("afterTransaction", onTx);
+  }
+
+  private ensureIds(): Set<string> {
+    if (this.ids === null) {
+      const ids = new Set<string>();
+      docStore.nodesOf(this.doc).forEach((rec, id) => {
+        if (rec.get("type") === "browser") ids.add(id);
+      });
+      this.ids = ids;
+      this.dirty = true;
+    }
+    return this.ids;
   }
 
   /** Opens, moves, resizes or closes pages to match the document's browser nodes. */
   sync(): void {
+    if (this.ids !== null && !this.dirty) return;
+    const ids = this.ensureIds();
+    this.dirty = false;
+    const nodes = docStore.nodesOf(this.doc);
     const wanted = new Map<string, { url: string; width: number; height: number; zoom: number }>();
-    for (const [id, rec] of docStore.nodesOf(this.doc)) {
-      if (rec.get("type") !== "browser" || rec.get("enabled") === false) continue;
+    for (const id of ids) {
+      const rec = nodes.get(id);
+      if (!rec || rec.get("type") !== "browser") {
+        ids.delete(id);
+        continue;
+      }
+      if (rec.get("enabled") === false) continue;
       const url = rec.get("url");
       if (typeof url !== "string" || !url.trim()) continue;
       const size = (v: unknown, d: number) => (typeof v === "number" && v > 0 ? Math.round(v) : d);
@@ -397,7 +459,12 @@ export class BrowserPages implements PageDriver {
   summary(): string {
     const page = this.pages.get(SIDEBAR);
     const wc = page && !page.win.isDestroyed() ? page.win.webContents : undefined;
-    const nodes = [...docStore.nodesOf(this.doc)].filter(([, r]) => r.get("type") === "browser");
+    const allNodes = docStore.nodesOf(this.doc);
+    const nodes: [string, Y.Map<unknown>][] = [];
+    for (const id of this.ensureIds()) {
+      const r = allNodes.get(id);
+      if (r && r.get("type") === "browser") nodes.push([id, r]);
+    }
     return [
       wc && sidebarOpen
         ? `The integrated browser (a sidebar beside the canvas) shows ${wc.getURL()} ("${wc.getTitle()}"). Use the browser tool without a nodeId to work with it.`
@@ -635,6 +702,7 @@ export class BrowserPages implements PageDriver {
   }
 
   dispose(): void {
+    this.stopDoc();
     allPages.delete(this);
     for (const [id, page] of this.pages) this.close(id, page);
   }

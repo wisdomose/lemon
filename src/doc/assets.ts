@@ -45,6 +45,8 @@ export interface PictureReader {
   read(url: string): Uint8Array | undefined;
   /** Whether the picture is there, without reading it. */
   has?(url: string): boolean;
+  /** Batched check: returns the subset of `urls` that are missing. */
+  hasMany?(urls: Iterable<string>): string[];
 }
 const readers = new WeakMap<Y.Doc, PictureReader>();
 
@@ -86,12 +88,28 @@ export function imageFills(fills: Fills | undefined): ImageFill[] {
 /** The pictures (local urls) the document's nodes use: in fills and strokes, and in refs' changes. */
 export function imageUrls(doc: Y.Doc): Set<string> {
   const out = new Set<string>();
-  const props = (p: Record<string, unknown> | undefined) => {
-    for (const key of ["fill", "stroke"]) for (const f of imageFills(p?.[key] as Fills | undefined)) if (isLocalUrl(f.url)) out.add(f.url);
+  const scanFills = (fills: unknown) => {
+    if (!fills || typeof fills !== "object") return;
+    if (Array.isArray(fills)) {
+      for (let i = 0; i < fills.length; i++) {
+        const f = fills[i] as ImageFill | undefined;
+        if (f && typeof f === "object" && f.type === "image" && isLocalUrl(f.url)) out.add(f.url);
+      }
+    } else {
+      const f = fills as ImageFill;
+      if (f.type === "image" && isLocalUrl(f.url)) out.add(f.url);
+    }
   };
-  for (const [, rec] of nodesOf(doc)) {
-    props({ fill: rec.get("fill"), stroke: rec.get("stroke") });
-    for (const [k, v] of rec) if (k.startsWith("/")) props(v as Record<string, unknown>);
-  }
+  nodesOf(doc).forEach((rec) => {
+    scanFills(rec.get("fill"));
+    scanFills(rec.get("stroke"));
+    rec.forEach((v, k) => {
+      if (k.charCodeAt(0) === 47 && v && typeof v === "object") {
+        const o = v as Record<string, unknown>;
+        scanFills(o.fill);
+        scanFills(o.stroke);
+      }
+    });
+  });
   return out;
 }

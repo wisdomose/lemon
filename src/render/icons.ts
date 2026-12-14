@@ -71,15 +71,21 @@ function shapePath([tag, a]: IconNode[number]): string {
   }
 }
 
+const dataCache = new Map<string, string | null>();
+
 /** The icon as SVG path data on the 24 × 24 grid, to be stroked; null when the library has no icon by that name. */
 export function iconPathData(name: string, library: ShapeLibrary = "lucide"): string | null {
+  const key = `${library}:${name}`;
+  if (dataCache.has(key)) return dataCache.get(key)!;
   const node =
     library === "feather"
       ? Object.hasOwn(featherIcons, name)
         ? featherShapes((featherIcons as Record<string, string>)[name]!)
         : undefined
       : (icons as Record<string, IconNode>)[pascal(name)];
-  return node ? node.map(shapePath).join("") : null;
+  const d = node ? node.map(shapePath).join("") : null;
+  dataCache.set(key, d);
+  return d;
 }
 
 const cache = new WeakMap<CanvasKit, Map<string, Path | null>>();

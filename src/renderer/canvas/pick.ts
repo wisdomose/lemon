@@ -9,11 +9,15 @@
 //     themselves when it starts on the empty canvas); with Ctrl/⌘ the deepest nodes it touches.
 // Pure functions of the laid-out tree, so they can be tested without a window.
 import { ROOT_ID, type TreeNode } from "../../doc/schema.js";
-import type { Box, Boxes } from "../../layout/layout.js";
+import type { Box, BoxLookup } from "../../layout/layout.js";
+import { sceneIndex, type SceneIndex } from "../scene-index.js";
+import { LARGE_FRAME_CHILDREN, childSpatialIndex, sceneSpatialIndex, type SpatialIndex } from "./spatial.js";
 
 export interface Laid {
   tree: TreeNode;
-  boxes: Boxes;
+  boxes: BoxLookup;
+  index?: SceneIndex;
+  spatial?: SpatialIndex<TreeNode>;
 }
 export type Rect = Box;
 
@@ -22,6 +26,28 @@ const touches = (a: Box | undefined, b: Rect) => !!a && a.x <= b.x + b.w && b.x 
 const shown = (n: TreeNode) => n.props.enabled !== false;
 /** What can be picked inside a node: a script's output is part of it, so nothing. */
 const inside = (n: TreeNode) => (n.type === "script" ? [] : n.children);
+
+function topSpatialOf(s: Laid, spatial?: SpatialIndex<TreeNode>): SpatialIndex<TreeNode> {
+  return spatial ?? s.spatial ?? sceneSpatialIndex(s.tree, s.tree.children, s.boxes);
+}
+
+function levelCandidatesPoint(s: Laid, parent: TreeNode, x: number, y: number, topSpatial: SpatialIndex<TreeNode>): readonly TreeNode[] {
+  if (parent === s.tree) return topSpatial.queryPoint(x, y);
+  const kids = inside(parent);
+  if (kids.length > LARGE_FRAME_CHILDREN) {
+    return childSpatialIndex(s.boxes, parent, s.boxes)?.queryPoint(x, y) ?? kids;
+  }
+  return kids;
+}
+
+function levelCandidatesRect(s: Laid, parent: TreeNode, rect: Rect, topSpatial: SpatialIndex<TreeNode>): readonly TreeNode[] {
+  if (parent === s.tree) return topSpatial.queryRect(rect);
+  const kids = inside(parent);
+  if (kids.length > LARGE_FRAME_CHILDREN) {
+    return childSpatialIndex(s.boxes, parent, s.boxes)?.queryRect(rect) ?? kids;
+  }
+  return kids;
+}
 
 /** The parent of every node, by id. */
 export function parents(tree: TreeNode): Map<string, TreeNode> {
@@ -32,30 +58,50 @@ export function parents(tree: TreeNode): Map<string, TreeNode> {
 }
 
 /** The nodes under a point, from the topmost top-level frame down to the deepest node. */
-export function pathAt(s: Laid, x: number, y: number): TreeNode[] {
+export function pathAt(s: Laid, x: number, y: number, spatial?: SpatialIndex<TreeNode>): TreeNode[] {
   const path: TreeNode[] = [];
-  let level = s.tree.children;
+  const topSp = topSpatialOf(s, spatial);
+  let parent = s.tree;
   for (;;) {
-    const hit = [...level].reverse().find((n) => shown(n) && contains(s.boxes.get(n.id), x, y));
+    const level = levelCandidatesPoint(s, parent, x, y, topSp);
+    let hit: TreeNode | undefined;
+    for (let i = level.length - 1; i >= 0; i--) {
+      const n = level[i]!;
+      if (shown(n) && contains(s.boxes.get(n.id), x, y)) {
+        hit = n;
+        break;
+      }
+    }
     if (!hit) return path;
     path.push(hit);
     // What a script draws is part of it: a click picks the script node.
-    level = inside(hit);
+    if (!inside(hit).length) return path;
+    parent = hit;
   }
 }
 
 /** What a click at (x, y) selects, given what is selected now; `deep` for Ctrl/⌘ + click. */
-export function clickPick(s: Laid, x: number, y: number, selection: string[], deep = false): string | null {
-  const path = pathAt(s, x, y);
+export function clickPick(
+  s: Laid,
+  x: number,
+  y: number,
+  selection: string[],
+  deep = false,
+  spatial?: SpatialIndex<TreeNode>,
+  idx?: SceneIndex,
+): string | null {
+  const path = pathAt(s, x, y, spatial);
   if (!path.length) return null;
   if (deep) return path.at(-1)!.id;
-  // Stay at the depth of the selection: the selected node itself, or a sibling of one.
-  const selected = new Set(selection);
-  const up = parents(s.tree);
-  const scopes = new Set(selection.map((id) => up.get(id)?.id));
-  for (let i = path.length - 1; i >= 0; i--) {
-    if (selected.has(path[i]!.id)) return path[i]!.id;
-    if (i > 0 && scopes.has(path[i - 1]!.id)) return path[i]!.id;
+  if (selection.length) {
+    // Stay at the depth of the selection: the selected node itself, or a sibling of one.
+    const selected = new Set(selection);
+    const up = (idx ?? sceneIndex(s)).parentOf;
+    const scopes = new Set(selection.map((id) => up.get(id)?.id));
+    for (let i = path.length - 1; i >= 0; i--) {
+      if (selected.has(path[i]!.id)) return path[i]!.id;
+      if (i > 0 && scopes.has(path[i - 1]!.id)) return path[i]!.id;
+    }
   }
   if (path.length > 1) return path[1]!.id;
   return inside(path[0]!).length ? null : path[0]!.id;
@@ -65,8 +111,15 @@ export function clickPick(s: Laid, x: number, y: number, selection: string[], de
  * What a double-click selects: one level into the selected node under the pointer. `edit` says the
  * double-click was on a selected text or card, which then opens for typing.
  */
-export function doubleClickPick(s: Laid, x: number, y: number, selection: string[]): { id: string | null; edit?: boolean } {
-  const path = pathAt(s, x, y);
+export function doubleClickPick(
+  s: Laid,
+  x: number,
+  y: number,
+  selection: string[],
+  spatial?: SpatialIndex<TreeNode>,
+  idx?: SceneIndex,
+): { id: string | null; edit?: boolean } {
+  const path = pathAt(s, x, y, spatial);
   const selected = new Set(selection);
   for (let i = path.length - 1; i >= 0; i--) {
     if (!selected.has(path[i]!.id)) continue;
@@ -75,51 +128,77 @@ export function doubleClickPick(s: Laid, x: number, y: number, selection: string
     const next = path[i + 1];
     if (next) return { id: next.id };
   }
-  return { id: clickPick(s, x, y, selection) };
+  return { id: clickPick(s, x, y, selection, false, spatial, idx) };
 }
 
 /** The deepest nodes (without children) inside `n` that `rect` touches. */
-function leavesTouching(s: Laid, n: TreeNode, rect: Rect, out: string[]): void {
-  for (const c of inside(n)) {
+function leavesTouching(s: Laid, n: TreeNode, rect: Rect, topSp: SpatialIndex<TreeNode>, out: string[]): void {
+  const kids = levelCandidatesRect(s, n, rect, topSp);
+  for (let i = 0; i < kids.length; i++) {
+    const c = kids[i]!;
     if (!shown(c) || !touches(s.boxes.get(c.id), rect)) continue;
-    if (inside(c).length) leavesTouching(s, c, rect, out);
+    if (inside(c).length) leavesTouching(s, c, rect, topSp, out);
     else out.push(c.id);
   }
 }
 
 /** What a selection box selects; `from` is where the drag started, `deep` for Ctrl/⌘ + drag. */
-export function boxPick(s: Laid, rect: Rect, from: { x: number; y: number }, deep = false): string[] {
-  const frame = [...s.tree.children].reverse().find((f) => shown(f) && contains(s.boxes.get(f.id), from.x, from.y));
+export function boxPick(
+  s: Laid,
+  rect: Rect,
+  from: { x: number; y: number },
+  deep = false,
+  spatial?: SpatialIndex<TreeNode>,
+): string[] {
+  const topSp = topSpatialOf(s, spatial);
+  const topHits = topSp.queryPoint(from.x, from.y);
+  let frame: TreeNode | undefined;
+  for (let i = topHits.length - 1; i >= 0; i--) {
+    const f = topHits[i]!;
+    if (shown(f) && contains(s.boxes.get(f.id), from.x, from.y)) {
+      frame = f;
+      break;
+    }
+  }
   const scope = frame ?? s.tree;
   if (deep) {
     const out: string[] = [];
-    leavesTouching(s, scope, rect, out);
+    leavesTouching(s, scope, rect, topSp, out);
     return out;
   }
-  return inside(scope).filter((c) => shown(c) && touches(s.boxes.get(c.id), rect)).map((c) => c.id);
+  const kids = levelCandidatesRect(s, scope, rect, topSp);
+  const out: string[] = [];
+  for (let i = 0; i < kids.length; i++) {
+    const c = kids[i]!;
+    if (shown(c) && touches(s.boxes.get(c.id), rect)) out.push(c.id);
+  }
+  return out;
 }
 
 /** Enter: the children of the selected frames (the selection stays if none has children). */
-export function selectChildren(s: Laid, selection: string[]): string[] {
-  const byId = index(s.tree);
-  const out = selection.flatMap((id) => { const n = byId.get(id); return n ? inside(n).map((c) => c.id) : []; });
+export function selectChildren(s: Laid, selection: string[], idx?: SceneIndex): string[] {
+  const byId = (idx ?? sceneIndex(s)).byId;
+  const out = selection.flatMap((id) => {
+    const n = byId.get(id);
+    return n ? inside(n).map((c) => c.id) : [];
+  });
   return out.length ? out : selection;
 }
 
 /** Shift + Enter: the parents of the selected nodes (top-level frames stay selected). */
-export function selectParents(s: Laid, selection: string[]): string[] {
-  const up = parents(s.tree);
+export function selectParents(s: Laid, selection: string[], idx?: SceneIndex): string[] {
+  const up = (idx ?? sceneIndex(s)).parentOf;
   return [...new Set(selection.map((id) => (up.get(id)?.id === ROOT_ID ? id : (up.get(id)?.id ?? id))))];
 }
 
 /** Ctrl/⌘ + A: everything beside the selection (in its parent), or every top-level frame. */
-export function selectAll(s: Laid, selection: string[]): string[] {
-  const parent = selection.length ? parents(s.tree).get(selection[0]!) : s.tree;
+export function selectAll(s: Laid, selection: string[], idx?: SceneIndex): string[] {
+  const parent = selection.length ? (idx ?? sceneIndex(s)).parentOf.get(selection[0]!) : s.tree;
   return (parent ?? s.tree).children.map((c) => c.id);
 }
 
 /** The smallest box around the given nodes. */
-export function unionBox(boxes: Boxes, ids: string[]): Box | undefined {
+export function unionBox(boxes: BoxLookup, ids: string[]): Box | undefined {
   let [l, t, r, b] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const id of ids) {
     const bx = boxes.get(id);

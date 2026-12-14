@@ -4,9 +4,10 @@
 import { app } from "electron";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdir, readFile as readFileAsync, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import type * as Y from "yjs";
-import { fileText, picturesOf, readFile, type ReadReport } from "../doc/file.js";
+import { fileText, fileTextAsync, picturesOf, readFile, type ReadReport } from "../doc/file.js";
 import { assetLookup, imageUrls, releaseAssets } from "../doc/assets.js";
 import { pictureFile, picturesBeside } from "../doc/picture-files.js";
 import { PRODUCT } from "../product.js";
@@ -15,10 +16,14 @@ export const EXT = `.${PRODUCT.fileExtension}`;
 /** How many files Open Recent remembers. */
 const MAX_RECENTS = 20;
 
+let _draftsDir: string | undefined;
 /** New files are auto-saved here until Save As puts them somewhere else (as in Pen). */
 export function draftsFolder(): string {
   const dir = join(app.getPath("userData"), "Drafts");
-  mkdirSync(dir, { recursive: true });
+  if (dir !== _draftsDir) {
+    mkdirSync(dir, { recursive: true });
+    _draftsDir = dir;
+  }
   return dir;
 }
 
@@ -44,9 +49,22 @@ export function writeWhole(path: string, text: string | Uint8Array): void {
   renameSync(temp, path);
 }
 
+/** Non-blocking `writeWhole`. */
+export async function writeWholeAsync(path: string, text: string | Uint8Array): Promise<void> {
+  const temp = `${path}.saving`;
+  await writeFile(temp, text);
+  await rename(temp, path);
+}
+
 /** Reads a .pen file into an empty document. Its pictures stay beside it, read when drawn (from `at()` if the file moves). */
 export function readPen(path: string, into: Y.Doc, at: () => string | null | undefined = () => path): ReadReport {
   return readFile(readFileSync(path, "utf8"), into, picturesBeside(at));
+}
+
+/** Non-blocking `readPen`: reads the file asynchronously before hydrating `into`. */
+export async function readPenAsync(path: string, into: Y.Doc, at: () => string | null | undefined = () => path): Promise<ReadReport> {
+  const text = await readFileAsync(path, "utf8");
+  return readFile(text, into, picturesBeside(at));
 }
 
 /**
@@ -67,6 +85,26 @@ export function writePen(path: string, doc: Y.Doc, options: { all?: boolean; kee
     for (const url of imageUrls(doc)) if (!existsSync(pictureFile(path, url))) put(url, read(url));
   } else for (const { url, bytes } of carried) put(url, bytes);
   writeWhole(path, fileText(doc));
+  if (!options.keep) releaseAssets(doc, carried.map((p) => p.url).filter((url) => existsSync(pictureFile(path, url))));
+}
+
+/** Non-blocking `writePen`: yields during large JSON serialization and writes via `fs.promises`. */
+export async function writePenAsync(path: string, doc: Y.Doc, options: { all?: boolean; keep?: boolean } = {}): Promise<void> {
+  const put = async (url: string, bytes: Uint8Array | undefined) => {
+    const file = pictureFile(path, url);
+    if (!bytes || existsSync(file)) return;
+    await mkdir(dirname(file), { recursive: true });
+    await writeWholeAsync(file, bytes);
+  };
+  const carried = picturesOf(doc);
+  if (options.all) {
+    const read = assetLookup(doc);
+    for (const url of imageUrls(doc)) if (!existsSync(pictureFile(path, url))) await put(url, read(url));
+  } else {
+    for (const { url, bytes } of carried) await put(url, bytes);
+  }
+  const text = await fileTextAsync(doc);
+  await writeWholeAsync(path, text);
   if (!options.keep) releaseAssets(doc, carried.map((p) => p.url).filter((url) => existsSync(pictureFile(path, url))));
 }
 
@@ -113,6 +151,14 @@ export function thumbPath(path: string): string {
 export function writeThumb(path: string, png: Uint8Array | undefined): void {
   if (png) writeWhole(thumbPath(path), png);
   else rmSync(thumbPath(path), { force: true });
+}
+
+export async function writeThumbAsync(path: string, png: Uint8Array | undefined): Promise<void> {
+  const dir = join(app.getPath("userData"), "Thumbnails");
+  await mkdir(dir, { recursive: true });
+  const target = join(dir, `${createHash("sha1").update(path).digest("hex").slice(0, 20)}.png`);
+  if (png) await writeWholeAsync(target, png);
+  else await rm(target, { force: true });
 }
 
 // ---- The Dashboard's lists ---------------------------------------------------------------------------

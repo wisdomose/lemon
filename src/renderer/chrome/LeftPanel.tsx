@@ -17,7 +17,6 @@ import {
   Play,
   Presentation,
   Search,
-  Smile,
   Square,
   SquareDashed,
   Code,
@@ -27,7 +26,7 @@ import {
 import type { TreeNode } from "../../doc/schema.js";
 import { screenshot } from "../../render/screenshot.js";
 import { AgentPanel } from "../agent/AgentPanel.js";
-import { assets, currentScene, doc, edit, engine } from "../scene.js";
+import { assets, assetsVersion, currentScene, doc, edit, engine } from "../scene.js";
 import * as docStore from "../../doc/store.js";
 import { ROOT_ID } from "../../doc/schema.js";
 import { store, useEditor, type Tab } from "../store.js";
@@ -81,6 +80,8 @@ export function LeftPanel() {
 // with a crossed-out eye; an eye on the hovered row; the selected row blue and the rows inside it a
 // darker blue, joined into one block.
 const expandAll = new URLSearchParams(location.search).get("expand") === "all";
+const ROW_H = 28;
+const OVERSCAN = 12;
 const INDENT = 13;
 const MAIN_ROW = "#a78bfa";
 const COPY_ROW = "#a5b4fc";
@@ -98,7 +99,11 @@ function stacks(type: string | undefined, layout: unknown): boolean {
 // A script's output isn't listed (it isn't in the document); groups and free frames list top first.
 const listed = (n: TreeNode): TreeNode[] =>
   n.type === "script" ? [] : n.id === ROOT_ID || stacks(n.type, n.props.layout) ? [...n.children].reverse() : n.children;
-const stacksIn = (id: string) => id === ROOT_ID || stacks(docStore.typeOf(doc, id), docStore.propsOf(doc, id).layout);
+const stacksIn = (id: string) => {
+  if (id === ROOT_ID) return true;
+  const n = currentScene()?.index.byId.get(id);
+  return n ? stacks(n.type, n.props.layout) : stacks(docStore.typeOf(doc, id), docStore.propsOf(doc, id).layout);
+};
 
 function typeIcon(n: TreeNode): LucideIcon {
   if (n.instance) return Diamond;
@@ -135,12 +140,16 @@ type Zone = "before" | "after" | "into";
 
 /** Drops dragged layers next to a row (above or below it in the list) or into a frame or group row. */
 function dropLayers(dragged: string[], row: TreeNode, zone: Zone) {
-  const parent = zone === "into" ? row.id : docStore.parentOf(doc, row.id);
+  const s = currentScene();
+  const parent = zone === "into" ? row.id : (s?.index.parentOf.get(row.id)?.id ?? docStore.parentOf(doc, row.id));
   if (!parent) return;
+  const isInst = s ? !!s.index.byId.get(parent)?.instance : docStore.isInstance(doc, parent);
   // The parts of a copy of a component keep their places, and a copy takes no new ones.
-  if (dragged.some(docStore.isPart) || docStore.isPart(parent) || docStore.isInstance(doc, parent)) return;
+  if (dragged.some(docStore.isPart) || docStore.isPart(parent) || isInst) return;
   // Nothing goes inside itself.
-  for (let p: string | undefined = parent; p && p !== ROOT_ID; p = docStore.parentOf(doc, p)) if (dragged.includes(p)) return;
+  for (let p: string | undefined = parent; p && p !== ROOT_ID; p = s?.index.parentOf.get(p)?.id ?? docStore.parentOf(doc, p)) {
+    if (dragged.includes(p)) return;
+  }
   // In a stacking parent the list runs last child first, so below a row means before it in the document.
   const reversed = stacksIn(parent);
   edit(() => {
@@ -174,12 +183,16 @@ function LayersPanel() {
   const [dragging, setDragging] = useState<string[] | null>(null);
   const [target, setTarget] = useState<{ id: string; zone: Zone } | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportH, setViewportH] = useState(600);
   const anchor = useRef<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   useEditor((s) => s.docVersion);
   const selection = useEditor((s) => s.selection);
   const hover = useEditor((s) => s.hover);
-  const tree = currentScene()?.tree;
+  const scene = currentScene();
+  const tree = scene?.tree;
   // Headless checks can open every row with ?expand=all.
   const [open, setOpen] = useState<Set<string>>(() => new Set(expandAll && tree ? allIds(tree) : []));
   const toggle = (id: string) =>
@@ -190,26 +203,71 @@ function LayersPanel() {
       return n;
     });
 
-  // What is selected elsewhere (on the canvas) opens the rows above it and scrolls into view.
   useEffect(() => {
-    if (!tree || !selection.length) return;
-    const parents = new Map<string, string>();
-    const walk = (n: TreeNode) => n.children.forEach((c) => (parents.set(c.id, n.id), walk(c)));
-    walk(tree);
-    const up = new Set<string>();
-    for (const id of selection) for (let p = parents.get(id); p && p !== ROOT_ID; p = parents.get(p)) up.add(p);
-    if ([...up].some((id) => !open.has(id))) setOpen((o) => new Set([...o, ...up]));
-    requestAnimationFrame(() => list.current?.querySelector(`[data-layer="${CSS.escape(selection[0]!)}"]`)?.scrollIntoView({ block: "nearest" }));
-  }, [selection.join("\n")]);
+    const el = list.current;
+    if (!el) return;
+    setViewportH(el.clientHeight || 600);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setViewportH(el.clientHeight || 600));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
+  const selKey = selection.join("\n");
+
+  // What is selected elsewhere (on the canvas) opens the rows above it using O(depth) SceneIndex lookups.
+  useEffect(() => {
+    if (!scene || !selection.length) return;
+    const up = scene.index.parentOf;
+    const missing: string[] = [];
+    for (const id of selection) {
+      for (let p = up.get(id); p && p.id !== ROOT_ID; p = up.get(p.id)) {
+        if (!open.has(p.id)) missing.push(p.id);
+      }
+    }
+    if (missing.length) setOpen((o) => new Set([...o, ...missing]));
+  }, [selKey]);
+
+  const selSet = useMemo(() => new Set(selection), [selKey]);
   const rows: Row[] = [];
   const walk = (n: TreeNode, depth: number, tone: string | null, inside: boolean) => {
     const own = n.instance ? COPY_ROW : n.props.reusable && !docStore.isPart(n.id) ? MAIN_ROW : tone;
     rows.push({ node: n, depth, tone: own, inside });
-    if (open.has(n.id)) listed(n).forEach((c) => walk(c, depth + 1, own, inside || selection.includes(n.id)));
+    if (open.has(n.id)) {
+      const nextInside = inside || selSet.has(n.id);
+      const kids = listed(n);
+      for (let i = 0; i < kids.length; i++) walk(kids[i]!, depth + 1, own, nextInside);
+    }
   };
-  if (tree) listed(tree).forEach((f) => walk(f, 0, null, false));
-  const lit = (r: Row | undefined) => !!r && (r.inside || selection.includes(r.node.id));
+  if (tree) {
+    const tops = listed(tree);
+    for (let i = 0; i < tops.length; i++) walk(tops[i]!, 0, null, false);
+  }
+  const lit = (r: Row | undefined) => !!r && (r.inside || selSet.has(r.node.id));
+
+  // Scroll the primary selected layer row into view in the virtualized list.
+  const firstSel = selection[0];
+  const scrollTargetRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    scrollTargetRef.current = firstSel;
+  }, [firstSel]);
+  useEffect(() => {
+    const targetId = scrollTargetRef.current;
+    const el = list.current;
+    if (!el || !targetId) return;
+    const idx = rows.findIndex((r) => r.node.id === targetId);
+    if (idx < 0) return;
+    scrollTargetRef.current = undefined;
+    const top = idx * ROW_H;
+    const bottom = top + ROW_H;
+    if (top < el.scrollTop) el.scrollTop = top;
+    else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, bottom - el.clientHeight);
+  }, [firstSel, rows.length]);
+
+  const startIdx = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
+  const endIdx = Math.min(rows.length, Math.ceil((scrollTop + viewportH) / ROW_H) + OVERSCAN);
+  const padTop = startIdx * ROW_H;
+  const padBottom = Math.max(0, (rows.length - endIdx) * ROW_H);
 
   const pick = (e: MouseEvent, id: string) => {
     if (e.shiftKey && anchor.current && rows.some((r) => r.node.id === anchor.current)) {
@@ -228,123 +286,128 @@ function LayersPanel() {
   };
 
   return (
-    <ContextRoot>
+    <ContextRoot onOpenChange={setMenuOpen}>
       <ContextTrigger asChild>
         <div
           ref={list}
+          onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
           className="-mt-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-1.5 pb-2"
           // Only a layer row has a menu.
           onContextMenu={(e) => !(e.target as Element).closest("[data-layer]") && e.preventDefault()}
         >
-          {rows.map((row, i) => {
-            const { node, depth, tone } = row;
-            const Icon = typeIcon(node);
-            const selected = selection.includes(node.id);
-            const hidden = isHidden(node);
-            const container = node.type === "frame" || node.type === "group" || !!node.instance;
-            const block = lit(row);
-            const top = !block || !lit(rows[i - 1]);
-            const bottom = !block || !lit(rows[i + 1]);
-            return (
-              <div
-                key={node.id}
-                data-layer={node.id}
-                draggable={!docStore.isPart(node.id) && naming !== node.id}
-                onDragStart={(e) => {
-                  e.dataTransfer.effectAllowed = "move";
-                  // The reference shows only the drop line, no picture of the row under the pointer.
-                  e.dataTransfer.setDragImage(NO_DRAG_IMAGE, 0, 0);
-                  if (!selected) store.set({ selection: [node.id] });
-                  setDragging(selected ? selection : [node.id]);
-                }}
-                onDragOver={(e) => {
-                  if (!dragging) return;
-                  e.preventDefault();
-                  const r = e.currentTarget.getBoundingClientRect();
-                  const k = (e.clientY - r.top) / r.height;
-                  const holds = (node.type === "frame" || node.type === "group") && !node.instance && !docStore.isPart(node.id);
-                  const zone: Zone = holds && k > 0.3 && k < 0.7 ? "into" : k < 0.5 ? "before" : "after";
-                  if (target?.id !== node.id || target.zone !== zone) setTarget({ id: node.id, zone });
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  if (dragging && target) dropLayers(dragging, node, target.zone);
-                  setDragging(null);
-                  setTarget(null);
-                }}
-                onDragEnd={() => (setDragging(null), setTarget(null))}
-                onClick={(e) => pick(e, node.id)}
-                onDoubleClick={() => setNaming(node.id)}
-                onContextMenu={() => {
-                  if (selected) return;
-                  store.set({ selection: [node.id] });
-                  anchor.current = node.id;
-                  schedule();
-                }}
-                onMouseEnter={() => (store.set({ hover: node.id }), schedule())}
-                onMouseLeave={() => (store.set({ hover: null }), schedule())}
-                className={cx(
-                  "group relative flex h-7 cursor-default items-center pr-[10px] text-[12px]",
-                  container ? "font-semibold" : "font-normal",
-                  selected ? "bg-layer-active text-layer-active-text" : block ? "bg-layer-inside text-foreground" : "text-foreground",
-                  !block && (hover === node.id ? "bg-foreground/[0.06]" : "hover:bg-foreground/[0.06]"),
-                  target?.id === node.id && target.zone === "into" && "ring-1 ring-inset ring-[#3d99ff]",
-                )}
-                style={{
-                  paddingLeft: 2 + depth * INDENT,
-                  borderTopLeftRadius: top ? 5 : 0,
-                  borderTopRightRadius: top ? 5 : 0,
-                  borderBottomLeftRadius: bottom ? 5 : 0,
-                  borderBottomRightRadius: bottom ? 5 : 0,
-                }}
-              >
-                <span
-                  className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (listed(node).length) toggle(node.id);
+          <div style={{ paddingTop: padTop, paddingBottom: padBottom }}>
+            {rows.slice(startIdx, endIdx).map((row, offset) => {
+              const i = startIdx + offset;
+              const { node, depth, tone } = row;
+              const Icon = typeIcon(node);
+              const selected = selSet.has(node.id);
+              const hidden = isHidden(node);
+              const container = node.type === "frame" || node.type === "group" || !!node.instance;
+              const block = lit(row);
+              const top = !block || !lit(rows[i - 1]);
+              const bottom = !block || !lit(rows[i + 1]);
+              const hasKids = listed(node).length > 0;
+              return (
+                <div
+                  key={node.id}
+                  data-layer={node.id}
+                  draggable={!docStore.isPart(node.id) && naming !== node.id}
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = "move";
+                    // The reference shows only the drop line, no picture of the row under the pointer.
+                    e.dataTransfer.setDragImage(NO_DRAG_IMAGE, 0, 0);
+                    if (!selected) store.set({ selection: [node.id] });
+                    setDragging(selected ? selection : [node.id]);
                   }}
-                  onDoubleClick={(e) => e.stopPropagation()}
-                >
-                  {listed(node).length > 0 && (open.has(node.id) ? <ChevronDown size={12} strokeWidth={1.5} /> : <ChevronRight size={12} strokeWidth={1.5} />)}
-                </span>
-                <span className={cx("flex min-w-0 flex-1 items-center", hidden && "opacity-40")}>
-                  <Icon size={14} strokeWidth={1.5} className="mr-[10px] ml-[5px] shrink-0 text-muted-foreground" style={tone ? { color: tone } : undefined} />
-                  {naming === node.id ? (
-                    <NameField
-                      initial={labelOf(node)}
-                      onDone={(name) => {
-                        if (name !== null) rename(node.id, name);
-                        setNaming(null);
-                      }}
-                    />
-                  ) : (
-                    <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap" style={tone ? { color: tone } : undefined}>
-                      {labelOf(node)}
-                    </span>
-                  )}
-                </span>
-                <button
-                  type="button"
-                  aria-label={hidden ? "Show layer" : "Hide layer"}
+                  onDragOver={(e) => {
+                    if (!dragging) return;
+                    e.preventDefault();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    const k = (e.clientY - r.top) / r.height;
+                    const holds = (node.type === "frame" || node.type === "group") && !node.instance && !docStore.isPart(node.id);
+                    const zone: Zone = holds && k > 0.3 && k < 0.7 ? "into" : k < 0.5 ? "before" : "after";
+                    if (target?.id !== node.id || target.zone !== zone) setTarget({ id: node.id, zone });
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragging && target) dropLayers(dragging, node, target.zone);
+                    setDragging(null);
+                    setTarget(null);
+                  }}
+                  onDragEnd={() => (setDragging(null), setTarget(null))}
+                  onClick={(e) => pick(e, node.id)}
+                  onDoubleClick={() => setNaming(node.id)}
+                  onContextMenu={() => {
+                    if (selected) return;
+                    store.set({ selection: [node.id] });
+                    anchor.current = node.id;
+                    schedule();
+                  }}
+                  onMouseEnter={() => (store.set({ hover: node.id }), schedule())}
+                  onMouseLeave={() => (store.set({ hover: null }), schedule())}
                   className={cx(
-                    "ml-2 h-4 w-4 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground",
-                    hidden || hover === node.id ? "flex" : "hidden group-hover:flex",
+                    "group relative flex h-7 cursor-default items-center pr-[10px] text-[12px]",
+                    container ? "font-semibold" : "font-normal",
+                    selected ? "bg-layer-active text-layer-active-text" : block ? "bg-layer-inside text-foreground" : "text-foreground",
+                    !block && (hover === node.id ? "bg-foreground/[0.06]" : "hover:bg-foreground/[0.06]"),
+                    target?.id === node.id && target.zone === "into" && "ring-1 ring-inset ring-[#3d99ff]",
                   )}
-                  onClick={(e) => (e.stopPropagation(), setHidden(node, !hidden), schedule())}
-                  onDoubleClick={(e) => e.stopPropagation()}
+                  style={{
+                    paddingLeft: 2 + depth * INDENT,
+                    borderTopLeftRadius: top ? 5 : 0,
+                    borderTopRightRadius: top ? 5 : 0,
+                    borderBottomLeftRadius: bottom ? 5 : 0,
+                    borderBottomRightRadius: bottom ? 5 : 0,
+                  }}
                 >
-                  {hidden ? <EyeOff size={14} strokeWidth={1.5} /> : <Eye size={14} strokeWidth={1.5} />}
-                </button>
-                {target?.id === node.id && target.zone !== "into" && (
-                  <span className={cx("pointer-events-none absolute right-0 -left-1.5 h-px", target.zone === "before" ? "top-0" : "bottom-0")} style={{ background: DROP }} />
-                )}
-              </div>
-            );
-          })}
+                  <span
+                    className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (hasKids) toggle(node.id);
+                    }}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                  >
+                    {hasKids && (open.has(node.id) ? <ChevronDown size={12} strokeWidth={1.5} /> : <ChevronRight size={12} strokeWidth={1.5} />)}
+                  </span>
+                  <span className={cx("flex min-w-0 flex-1 items-center", hidden && "opacity-40")}>
+                    <Icon size={14} strokeWidth={1.5} className="mr-[10px] ml-[5px] shrink-0 text-muted-foreground" style={tone ? { color: tone } : undefined} />
+                    {naming === node.id ? (
+                      <NameField
+                        initial={labelOf(node)}
+                        onDone={(name) => {
+                          if (name !== null) rename(node.id, name);
+                          setNaming(null);
+                        }}
+                      />
+                    ) : (
+                      <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap" style={tone ? { color: tone } : undefined}>
+                        {labelOf(node)}
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={hidden ? "Show layer" : "Hide layer"}
+                    className={cx(
+                      "ml-2 h-4 w-4 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground",
+                      hidden || hover === node.id ? "flex" : "hidden group-hover:flex",
+                    )}
+                    onClick={(e) => (e.stopPropagation(), setHidden(node, !hidden), schedule())}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                  >
+                    {hidden ? <EyeOff size={14} strokeWidth={1.5} /> : <Eye size={14} strokeWidth={1.5} />}
+                  </button>
+                  {target?.id === node.id && target.zone !== "into" && (
+                    <span className={cx("pointer-events-none absolute right-0 -left-1.5 h-px", target.zone === "before" ? "top-0" : "bottom-0")} style={{ background: DROP }} />
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       </ContextTrigger>
-      <CanvasMenu inLayers />
+      <CanvasMenu inLayers open={menuOpen} />
     </ContextRoot>
   );
 }
@@ -376,29 +439,137 @@ function NameField({ initial, onDone }: { initial: string; onDone: (name: string
 }
 
 // ---- Slides ---------------------------------------------------------------------------------------
+const SLIDE_CHUNK_BUDGET_MS = 8;
+
 function SlidesPanel() {
   const version = useEditor((s) => s.docVersion);
-  const thumbs = useMemo(() => {
-    const s = currentScene();
-    if (!s) return [];
-    return s.tree.children.map((f) => {
-      try {
-        const pic = screenshot(engine.ck, s.tree, s.boxes, s.vars, engine.text, assets, f.id, 400);
-        return { id: f.id, url: URL.createObjectURL(new Blob([pic.png as BlobPart], { type: "image/png" })) };
-      } catch {
-        return { id: f.id, url: "" };
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const cacheRef = useRef<Map<string, { node: TreeNode; assetsVer: number; url: string }>>(new Map());
+  const visibleRef = useRef<Set<string>>(new Set());
+  const [, setTick] = useState(0);
+  const s = currentScene();
+  const slides = s?.tree.children ?? [];
+
+  useEffect(() => {
+    const cache = cacheRef.current;
+    const liveIds = new Set(slides.map((f) => f.id));
+    for (const [id, entry] of cache) {
+      if (!liveIds.has(id)) {
+        if (entry.url) URL.revokeObjectURL(entry.url);
+        cache.delete(id);
       }
-    });
-  }, [version]);
+    }
+  }, [version, slides.length]);
+
+  useEffect(() => {
+    return () => {
+      for (const entry of cacheRef.current.values()) {
+        if (entry.url) URL.revokeObjectURL(entry.url);
+      }
+      cacheRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
+
+    const pump = () => {
+      timer = undefined;
+      if (cancelled) return;
+      const scene = currentScene();
+      if (!scene) return;
+      const curAssetsVer = assetsVersion;
+      const t0 = performance.now();
+      let rendered = 0;
+      const vis = visibleRef.current;
+      const cache = cacheRef.current;
+      const list = scene.tree.children;
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i]!;
+        if (vis.size > 0 && !vis.has(f.id)) continue;
+        const prev = cache.get(f.id);
+        if (prev && prev.node === f && prev.assetsVer === curAssetsVer) continue;
+        let url = "";
+        try {
+          const pic = screenshot(engine.ck, scene.tree, scene.boxes, scene.vars, engine.text, assets, f.id, 400, {
+            index: scene.index,
+            bounds: scene.bounds,
+          });
+          url = URL.createObjectURL(new Blob([pic.png as BlobPart], { type: "image/png" }));
+        } catch {
+          url = "";
+        }
+        if (prev?.url) URL.revokeObjectURL(prev.url);
+        cache.set(f.id, { node: f, assetsVer: curAssetsVer, url });
+        rendered++;
+        if (performance.now() - t0 >= SLIDE_CHUNK_BUDGET_MS) break;
+      }
+      if (rendered > 0) {
+        setTick((n) => n + 1);
+      }
+      // If more visible slides remain unrendered, yield and continue on next chunk.
+      const more = list.some((f) => {
+        if (vis.size > 0 && !vis.has(f.id)) return false;
+        const c = cache.get(f.id);
+        return !c || c.node !== f || c.assetsVer !== curAssetsVer;
+      });
+      if (more && !cancelled) timer = setTimeout(pump, 0);
+    };
+
+    const schedulePump = () => {
+      if (timer === undefined && !cancelled) timer = setTimeout(pump, 0);
+    };
+
+    if (typeof IntersectionObserver !== "undefined") {
+      const obs = new IntersectionObserver(
+        (entries) => {
+          let added = false;
+          for (const e of entries) {
+            const id = (e.target as HTMLElement).dataset.slide;
+            if (!id) continue;
+            if (e.isIntersecting) {
+              visibleRef.current.add(id);
+              added = true;
+            } else {
+              visibleRef.current.delete(id);
+            }
+          }
+          if (added) schedulePump();
+        },
+        { root, rootMargin: "320px 0px" },
+      );
+      root.querySelectorAll<HTMLElement>("[data-slide]").forEach((el) => obs.observe(el));
+      schedulePump();
+      return () => {
+        cancelled = true;
+        if (timer !== undefined) clearTimeout(timer);
+        obs.disconnect();
+      };
+    } else {
+      schedulePump();
+      return () => {
+        cancelled = true;
+        if (timer !== undefined) clearTimeout(timer);
+      };
+    }
+  }, [version, slides.length]);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3">
-        {thumbs.map((t, i) => (
-          <div key={t.id} className="relative flex h-[160px] items-center justify-center rounded-[10px] bg-thumb">
-            <span className="absolute top-2 left-2 flex h-5 w-5 items-center justify-center rounded-full bg-input text-[11px]">{i + 1}</span>
-            {t.url && <img src={t.url} alt="" className="max-h-[148px] max-w-[200px] object-contain" />}
-          </div>
-        ))}
+      <div ref={scrollRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3">
+        {slides.map((f, i) => {
+          const cached = cacheRef.current.get(f.id);
+          const url = cached?.url;
+          return (
+            <div key={f.id} data-slide={f.id} className="relative flex h-[160px] items-center justify-center rounded-[10px] bg-thumb">
+              <span className="absolute top-2 left-2 flex h-5 w-5 items-center justify-center rounded-full bg-input text-[11px]">{i + 1}</span>
+              {url && <img src={url} alt="" className="max-h-[148px] max-w-[200px] object-contain" />}
+            </div>
+          );
+        })}
       </div>
       <div className="flex h-12 items-center justify-around text-[14px] font-semibold text-foreground">
         <button type="button" className="flex items-center gap-2"><Play size={14} strokeWidth={1.5} /> Present</button>

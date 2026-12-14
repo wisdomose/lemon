@@ -39,8 +39,12 @@ export function set(ids: string[], props: Partial<NodeProps>) {
 
 /** The value shared by all of `ids`, or "Mixed" (as in Pen). */
 export function shared(ids: string[], value: (id: string) => number | string): number | string {
-  const values = ids.map(value);
-  return values.every((v) => v === values[0]) ? values[0]! : "Mixed";
+  if (!ids.length) return "Mixed";
+  const first = value(ids[0]!);
+  for (let i = 1; i < ids.length; i++) {
+    if (value(ids[i]!) !== first) return "Mixed";
+  }
+  return first;
 }
 
 /** One item or a list, as a list; and back (one item stays one item, none is nothing). */

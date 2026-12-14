@@ -18,7 +18,7 @@
 //   - replacing a node: a record with `replaces` = its id path — Pen's `descendants` entry with `type`.
 // Their own children are ordinary records. Detach an instance (detach) to turn it into ordinary nodes.
 import * as Y from "yjs";
-import { generateKeyBetween } from "fractional-indexing";
+import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import {
   DEFAULTS,
   NODE_TYPES,
@@ -54,26 +54,62 @@ export const recordIdOf = (id: string) => (isPart(id) ? id.slice(0, id.indexOf("
 /** A part's id path inside its instance's component. */
 const pathOf = (id: string) => id.slice(id.indexOf("/") + 1);
 
+let _propsOut: Record<string, unknown> = {};
+let _overridesOut: Overrides | undefined;
+const collectRecordProp = (v: unknown, k: string) => {
+  if (k.charCodeAt(0) !== 47 && !META.has(k)) _propsOut[k] = v;
+};
+const collectRecordOverride = (v: unknown, k: string) => {
+  if (k.charCodeAt(0) === 47) (_overridesOut ??= {})[k.slice(OVERRIDE.length)] = v as Partial<NodeProps>;
+};
+const collectRecordPropOrOverride = (v: unknown, k: string) => {
+  if (k.charCodeAt(0) === 47) {
+    (_overridesOut ??= {})[k.slice(OVERRIDE.length)] = v as Partial<NodeProps>;
+  } else if (k !== "ref" && !META.has(k)) {
+    _propsOut[k] = v;
+  }
+};
+
 /** A record's own properties (not its place, nor a ref's changes to its component's nodes). */
 function recordProps(rec: Y.Map<unknown>): NodeProps {
   const props: Record<string, unknown> = {};
-  for (const [k, v] of rec) if (!META.has(k) && !isOverrideKey(k)) props[k] = v;
-  if (rec.get("type") === "ref") delete props.ref;
+  _propsOut = props;
+  rec.forEach(collectRecordProp);
+  if (props.ref !== undefined && rec.get("type") === "ref") delete props.ref;
   return props as NodeProps;
 }
 
 /** A ref record's changes to its component's nodes, by id path. */
 function recordOverrides(rec: Y.Map<unknown>): Overrides {
-  const out: Overrides = {};
-  for (const [k, v] of rec) if (isOverrideKey(k)) out[k.slice(OVERRIDE.length)] = v as Partial<NodeProps>;
+  _overridesOut = undefined;
+  rec.forEach(collectRecordOverride);
+  const out = _overridesOut ?? {};
+  _overridesOut = undefined;
   return out;
 }
 
+/** Reads both own props and overrides of a ref record in a single Y.Map pass. */
+function recordPropsAndOverrides(rec: Y.Map<unknown>): { props: NodeProps; overrides: Overrides | undefined } {
+  const props: Record<string, unknown> = {};
+  _propsOut = props;
+  _overridesOut = undefined;
+  rec.forEach(collectRecordPropOrOverride);
+  const overrides = _overridesOut;
+  _overridesOut = undefined;
+  return { props: props as NodeProps, overrides };
+}
+
+const compRootPropsCache = new WeakMap<NodeProps, NodeProps>();
 /** What an instance doesn't take from its component's root: its place and its being a component. */
 function componentRootProps(props: NodeProps): NodeProps {
-  const { reusable: _r, x: _x, y: _y, ...rest } = props;
-  void _r, void _x, void _y;
-  return rest;
+  let cached = compRootPropsCache.get(props);
+  if (!cached) {
+    const { reusable: _r, x: _x, y: _y, ...rest } = props;
+    void _r, void _x, void _y;
+    cached = rest;
+    compRootPropsCache.set(props, cached);
+  }
+  return cached;
 }
 
 export function nodesOf(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
@@ -89,13 +125,25 @@ export function metaOf(doc: Y.Doc): Y.Map<unknown> {
 }
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+function randomId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(5));
+  let id = "";
+  for (let i = 0; i < bytes.length; i++) id += ALPHABET[bytes[i]! % ALPHABET.length];
+  return id;
+}
+
 /** A new id like Pen's: five letters and digits, unused in `doc`. */
 export function newId(doc?: Y.Doc): string {
   for (;;) {
-    const bytes = crypto.getRandomValues(new Uint8Array(5));
-    let id = "";
-    for (const b of bytes) id += ALPHABET[b % ALPHABET.length];
+    const id = randomId();
     if (!doc || !nodesOf(doc).has(id)) return id;
+  }
+}
+
+function newIdWithSet(usedIds: Set<string>): string {
+  for (;;) {
+    const id = randomId();
+    if (!usedIds.has(id)) return id;
   }
 }
 
@@ -153,6 +201,10 @@ export interface ChildIndex {
  * placedIn reads every record, so calling them once per node is quadratic (minutes on a board of
  * 25k nodes). Valid until the tree changes.
  */
+const EMPTY_IDS: string[] = [];
+const EMPTY_FILLS = new Map<string, string[]>();
+const EMPTY_REPLACEMENTS = new Map<string, string>();
+
 export function childIndex(doc: Y.Doc): ChildIndex {
   const ordinary = new Map<string, { id: string; order: string }[]>();
   const all = new Map<string, string[]>();
@@ -163,37 +215,60 @@ export function childIndex(doc: Y.Doc): ChildIndex {
     if (list) list.push(v);
     else m.set(k, [v]);
   };
-  for (const [id, rec] of nodesOf(doc)) {
+  nodesOf(doc).forEach((rec, id) => {
     const parent = rec.get("parent");
-    if (typeof parent !== "string") continue;
+    if (typeof parent !== "string") return;
     const order = rec.get("order") as string;
     push(all, parent, id);
-    if (!isPlaced(rec)) push(ordinary, parent, { id, order });
     const within = rec.get("within");
+    const replaces = rec.get("replaces");
     if (typeof within === "string") {
       let m = fills.get(parent);
       if (!m) fills.set(parent, (m = new Map()));
       push(m, within, { id, order });
-    }
-    const replaces = rec.get("replaces");
-    if (typeof replaces === "string") {
+    } else if (typeof replaces === "string") {
       let m = replacements.get(parent);
       if (!m) replacements.set(parent, (m = new Map()));
       m.set(replaces, id);
+    } else {
+      push(ordinary, parent, { id, order });
     }
-  }
+  });
   const sorted = new Map<string, string[]>();
+  const sortedFills = new Map<string, Map<string, string[]>>();
   return {
     children(parentId) {
       let out = sorted.get(parentId);
-      if (!out) sorted.set(parentId, (out = (ordinary.get(parentId) ?? []).sort(byOrder).map((o) => o.id)));
+      if (!out) {
+        const raw = ordinary.get(parentId);
+        if (!raw) return EMPTY_IDS;
+        raw.sort(byOrder);
+        out = raw.map((o) => o.id);
+        sorted.set(parentId, out);
+      }
       return out;
     },
-    all: (parentId) => all.get(parentId) ?? [],
-    placed: (refId) => ({
-      fills: new Map([...(fills.get(refId) ?? [])].map(([k, v]) => [k, [...v].sort(byOrder).map((o) => o.id)])),
-      replacements: new Map(replacements.get(refId) ?? []),
-    }),
+    all: (parentId) => all.get(parentId) ?? EMPTY_IDS,
+    placed(refId) {
+      let fm = sortedFills.get(refId);
+      if (!fm) {
+        const rawFills = fills.get(refId);
+        if (rawFills) {
+          fm = new Map();
+          for (const [k, v] of rawFills) {
+            v.sort(byOrder);
+            fm.set(k, v.map((o) => o.id));
+          }
+          sortedFills.set(refId, fm);
+        } else {
+          fm = EMPTY_FILLS;
+        }
+      }
+      return {
+        fills: fm,
+        replacements: replacements.get(refId) ?? EMPTY_REPLACEMENTS,
+      };
+    },
   };
 }
 
@@ -376,35 +451,118 @@ function splitDescendants(d: Descendants | undefined): { overrides: Overrides; f
   return { overrides, fills, replacements };
 }
 
+const SEQ_KEYS: string[] = [];
+{
+  let last: string | null = null;
+  for (let i = 0; i < 256; i++) SEQ_KEYS.push((last = generateKeyBetween(last, null)));
+}
+
+function addChildrenBatch(
+  doc: Y.Doc,
+  parentId: string,
+  list: PenNode[],
+  where: string | undefined,
+  keepId: boolean,
+  nodes: Y.Map<Y.Map<unknown>>,
+  usedIds: Set<string> | undefined,
+): void {
+  const len = list.length;
+  if (!len) return;
+  const childPlace = where === undefined ? undefined : { within: where };
+  if (len === 1) {
+    const c = list[0];
+    if (c && typeof c === "object") makeRecord(doc, c, parentId, "a0", childPlace, keepId, nodes, usedIds);
+    return;
+  }
+  if (len <= SEQ_KEYS.length) {
+    let keyIdx = 0;
+    for (let i = 0; i < len; i++) {
+      const c = list[i];
+      if (!c || typeof c !== "object") continue;
+      makeRecord(doc, c, parentId, SEQ_KEYS[keyIdx++]!, childPlace, keepId, nodes, usedIds);
+    }
+    return;
+  }
+  let last: string | null = null;
+  for (let i = 0; i < len; i++) {
+    const c = list[i];
+    if (!c || typeof c !== "object") continue;
+    last = generateKeyBetween(last, null);
+    makeRecord(doc, c, parentId, last, childPlace, keepId, nodes, usedIds);
+  }
+}
+
 /** Makes the record for one node (and its subtree) without checks: for reading files and copying. */
-function makeRecord(doc: Y.Doc, spec: PenNode, parent: string, order: string, place?: { within?: string; replaces?: string }, keepId = false): string {
-  const id = keepId && typeof spec.id === "string" && spec.id && !spec.id.includes("/") && !nodesOf(doc).has(spec.id) ? spec.id : newId(doc);
+function makeRecord(
+  doc: Y.Doc,
+  spec: PenNode,
+  parent: string,
+  order: string,
+  place?: { within?: string; replaces?: string },
+  keepId = false,
+  nodes: Y.Map<Y.Map<unknown>> = nodesOf(doc),
+  usedIds?: Set<string>,
+): string {
+  const specId = spec.id;
+  let id: string;
+  if (keepId && typeof specId === "string" && specId && !specId.includes("/") && !(usedIds ? usedIds.has(specId) : nodes.has(specId))) {
+    id = specId;
+  } else {
+    id = usedIds ? newIdWithSet(usedIds) : newId(doc);
+  }
+  usedIds?.add(id);
+
   const rec = new Y.Map<unknown>();
-  rec.set("type", spec.type);
+  const type = spec.type;
+  rec.set("type", type);
   rec.set("parent", parent);
   rec.set("order", order);
   if (place?.within !== undefined) rec.set("within", place.within);
   if (place?.replaces !== undefined) rec.set("replaces", place.replaces);
-  const { children, descendants, id: _id, type, ...props } = spec;
-  void _id;
   if (type === "ref" && typeof spec.ref === "string") rec.set("ref", spec.ref);
-  setProps(rec, props as Partial<NodeProps>);
-  nodesOf(doc).set(id, rec);
-  const { overrides, fills, replacements } = splitDescendants(descendants);
-  if (type === "ref") setOverrides(rec, overrides);
-  const addAll = (list: PenNode[], where?: string) => {
-    let last: string | null = null;
-    for (const c of list) {
-      if (!c || typeof c !== "object") continue;
-      last = generateKeyBetween(last, null);
-      makeRecord(doc, c, id, last, where === undefined ? undefined : { within: where }, keepId);
+
+  for (const k in spec) {
+    if (FIXED.has(k) || k.charCodeAt(0) === 47) continue;
+    const v = spec[k];
+    if (v !== null && v !== undefined) rec.set(k, v);
+  }
+
+  let fills: [string, PenNode[]][] | undefined;
+  let replacements: [string, PenNode][] | undefined;
+  const desc = spec.descendants;
+  if (type === "ref" && desc && typeof desc === "object") {
+    for (const path in desc) {
+      const entry = desc[path];
+      if (!entry || typeof entry !== "object") continue;
+      if (typeof entry.type === "string") {
+        (replacements ??= []).push([path, entry as PenNode]);
+        continue;
+      }
+      let next: Record<string, unknown> | undefined;
+      for (const k in entry) {
+        if (k === "children" || FIXED.has(k) || k === "reusable") continue;
+        const v = (entry as Record<string, unknown>)[k];
+        if (v !== null && v !== undefined) (next ??= {})[k] = v;
+      }
+      if (next) rec.set(OVERRIDE + path, next);
+      if (Array.isArray(entry.children)) (fills ??= []).push([path, entry.children as PenNode[]]);
     }
-  };
+  }
+
+  nodes.set(id, rec);
+
+  const children = spec.children;
   if (type === "ref") {
-    if (Array.isArray(children)) addAll(children, "");
-    for (const [path, list] of fills) addAll(list, path);
-    for (const [path, node] of replacements) makeRecord(doc, node, id, "a0", { replaces: path }, keepId);
-  } else if (Array.isArray(children)) addAll(children);
+    if (Array.isArray(children)) addChildrenBatch(doc, id, children, "", keepId, nodes, usedIds);
+    if (fills) for (let i = 0; i < fills.length; i++) addChildrenBatch(doc, id, fills[i]![1], fills[i]![0], keepId, nodes, usedIds);
+    if (replacements) {
+      for (let i = 0; i < replacements.length; i++) {
+        makeRecord(doc, replacements[i]![1], id, "a0", { replaces: replacements[i]![0] }, keepId, nodes, usedIds);
+      }
+    }
+  } else if (Array.isArray(children)) {
+    addChildrenBatch(doc, id, children, undefined, keepId, nodes, usedIds);
+  }
   return id;
 }
 
@@ -426,6 +584,16 @@ export function insert(doc: Y.Doc, parentId: string, spec: PenNode, index?: numb
 /** Reads a whole node tree as given (file contents), keeping its ids where they're free. */
 export function insertAsIs(doc: Y.Doc, parentId: string, spec: PenNode, order: string): string {
   return makeRecord(doc, spec, parentId, order, undefined, true);
+}
+
+/** Batch-inserts top-level file children into `doc` in a single pass using a local ID set. */
+export function insertBatch(doc: Y.Doc, children: PenNode[]): void {
+  const nodes = nodesOf(doc);
+  const usedIds = new Set<string>(nodes.keys());
+  const keys = generateNKeysBetween(null, null, children.length);
+  for (let i = 0; i < children.length; i++) {
+    makeRecord(doc, children[i]!, ROOT_ID, keys[i]!, undefined, true, nodes, usedIds);
+  }
 }
 
 export function update(doc: Y.Doc, id: string, props: Partial<NodeProps>): void {
@@ -649,6 +817,13 @@ function detachInstancesOf(doc: Y.Doc, mains: string[], except?: string): void {
 }
 
 /** The whole document (or one subtree) as a tree, with every instance read through its component. */
+/** Pre-indexed document adjacency for `toTree`, e.g. from `IncrementalTree`. */
+export interface TreeIndex {
+  children(parentId: string): readonly string[];
+  fills(refId: string): Map<string, readonly string[]> | undefined;
+  replacements(refId: string): Map<string, string> | undefined;
+}
+
 /**
  * Earlier nodes to reuse (see doc/incremental.ts): a record's node from the last tree is given back
  * as it was, children and all, unless it is in `rebuild`; every record node built is put in `made`.
@@ -659,6 +834,7 @@ export interface TreeReuse {
   rebuild: Set<string>;
   made: Map<string, TreeNode>;
   graft?: (node: TreeNode) => void;
+  index?: TreeIndex;
 }
 
 export function toTree(doc: Y.Doc, rootId: string = ROOT_ID, reuse?: TreeReuse): TreeNode {
@@ -668,36 +844,62 @@ export function toTree(doc: Y.Doc, rootId: string = ROOT_ID, reuse?: TreeReuse):
     return part;
   }
   const nodes = nodesOf(doc);
-  const byParent = new Map<string, { id: string; order: string }[]>();
-  const fillsOf = new Map<string, Map<string, { id: string; order: string }[]>>();
-  const replacementsOf = new Map<string, Map<string, string>>();
-  for (const [id, rec] of nodes) {
-    const p = rec.get("parent") as string;
-    const within = rec.get("within");
-    const replaces = rec.get("replaces");
-    if (typeof within === "string") {
-      let m = fillsOf.get(p);
-      if (!m) fillsOf.set(p, (m = new Map()));
-      let list = m.get(within);
-      if (!list) m.set(within, (list = []));
-      list.push({ id, order: rec.get("order") as string });
-    } else if (typeof replaces === "string") {
-      let m = replacementsOf.get(p);
-      if (!m) replacementsOf.set(p, (m = new Map()));
-      m.set(replaces, id);
-    } else {
-      let list = byParent.get(p);
-      if (!list) byParent.set(p, (list = []));
-      list.push({ id, order: rec.get("order") as string });
+  let index = reuse?.index;
+  if (!index) {
+    const byParent = new Map<string, { id: string; order: string }[]>();
+    const fillsRaw = new Map<string, Map<string, { id: string; order: string }[]>>();
+    const replacementsOf = new Map<string, Map<string, string>>();
+    nodes.forEach((rec, id) => {
+      const p = rec.get("parent") as string;
+      const within = rec.get("within");
+      const replaces = rec.get("replaces");
+      if (typeof within === "string") {
+        let m = fillsRaw.get(p);
+        if (!m) fillsRaw.set(p, (m = new Map()));
+        let list = m.get(within);
+        if (!list) m.set(within, (list = []));
+        list.push({ id, order: rec.get("order") as string });
+      } else if (typeof replaces === "string") {
+        let m = replacementsOf.get(p);
+        if (!m) replacementsOf.set(p, (m = new Map()));
+        m.set(replaces, id);
+      } else {
+        let list = byParent.get(p);
+        if (!list) byParent.set(p, (list = []));
+        list.push({ id, order: rec.get("order") as string });
+      }
+    });
+    const childrenMap = new Map<string, string[]>();
+    for (const [p, list] of byParent) {
+      if (list.length > 1) list.sort(byOrder);
+      const ids = new Array<string>(list.length);
+      for (let i = 0; i < list.length; i++) ids[i] = list[i]!.id;
+      childrenMap.set(p, ids);
     }
+    const fillsMap = new Map<string, Map<string, string[]>>();
+    for (const [refId, m] of fillsRaw) {
+      const fm = new Map<string, string[]>();
+      for (const [path, list] of m) {
+        if (list.length > 1) list.sort(byOrder);
+        const ids = new Array<string>(list.length);
+        for (let i = 0; i < list.length; i++) ids[i] = list[i]!.id;
+        fm.set(path, ids);
+      }
+      fillsMap.set(refId, fm);
+    }
+    index = {
+      children: (id) => childrenMap.get(id) ?? EMPTY_IDS,
+      fills: (refId) => fillsMap.get(refId),
+      replacements: (refId) => replacementsOf.get(refId),
+    };
   }
-  for (const list of byParent.values()) list.sort(byOrder);
-  for (const m of fillsOf.values()) for (const list of m.values()) list.sort(byOrder);
+
   // Components as read, once each; a component being read can't be read again inside itself.
   const mains = new Map<string, TreeNode>();
   const reading = new Set<string>();
   const mainTree = (of: string): TreeNode | undefined => {
-    if (mains.has(of)) return mains.get(of);
+    const cached = mains.get(of);
+    if (cached) return cached;
     if (reading.has(of) || !nodes.has(of)) return undefined;
     reading.add(of);
     const t = build(of);
@@ -705,80 +907,199 @@ export function toTree(doc: Y.Doc, rootId: string = ROOT_ID, reuse?: TreeReuse):
     mains.set(of, t);
     return t;
   };
+  const hasPrev = reuse ? reuse.prev.size > 0 : false;
   const build = (id: string): TreeNode => {
     if (!reuse) return buildNew(id);
+    if (!hasPrev) {
+      const node = buildNew(id);
+      reuse.made.set(id, node);
+      return node;
+    }
     const kept = reuse.rebuild.has(id) ? undefined : reuse.prev.get(id);
     const node = kept ?? buildNew(id);
-    reuse.made.set(id, node);
+    if (reuse.made !== reuse.prev || node !== kept) reuse.made.set(id, node);
     return node;
   };
+  const buildKids = (ids: readonly string[]): TreeNode[] => {
+    const len = ids.length;
+    if (!len) return EMPTY_CHILDREN;
+    const out = new Array<TreeNode>(len);
+    for (let i = 0; i < len; i++) out[i] = build(ids[i]!);
+    return out;
+  };
   const buildNew = (id: string): TreeNode => {
-    if (id === ROOT_ID) return { id, type: "frame", props: { layout: "none" }, children: (byParent.get(id) ?? []).map((c) => build(c.id)) };
+    if (id === ROOT_ID) return { id, type: "frame", props: { layout: "none" }, children: buildKids(index!.children(id)) };
     const rec = nodes.get(id)!;
     const type = rec.get("type") as NodeType;
-    const props = recordProps(rec);
     if (type !== "ref") {
-      const node: TreeNode = { id, type, props, children: (byParent.get(id) ?? []).map((c) => build(c.id)) };
+      const props = recordProps(rec);
+      const node: TreeNode = { id, type, props, children: buildKids(index!.children(id)) };
       if (type === "script") reuse?.graft?.(node);
       return node;
     }
+    const { props, overrides } = recordPropsAndOverrides(rec);
     const of = rec.get("ref") as string;
     const main = mainTree(of);
     // An instance whose component is gone (or would contain itself) shows as an empty frame of its own properties.
-    if (!main) return { id, type: "frame", props, children: [], instance: of };
-    return readInstance(main, id, props, recordOverrides(rec), of, fillsOf.get(id), replacementsOf.get(id), build);
+    if (!main) return { id, type: "frame", props, children: EMPTY_CHILDREN, instance: of };
+    return readInstance(main, id, props, overrides, of, index!.fills(id), index!.replacements(id), build);
   };
   if (rootId !== ROOT_ID) requireNode(doc, rootId);
   return build(rootId);
 }
 
+export const EMPTY_CHILDREN = Object.freeze([]) as unknown as TreeNode[];
+
+function clonePlainChildren(src: readonly TreeNode[], idPrefix: string): TreeNode[] {
+  const len = src.length;
+  if (len === 0) return EMPTY_CHILDREN;
+  const out = new Array<TreeNode>(len);
+  for (let i = 0; i < len; i++) {
+    const n = src[i]!;
+    const kids = n.children.length === 0 ? EMPTY_CHILDREN : clonePlainChildren(n.children, idPrefix);
+    out[i] = n.instance
+      ? { id: idPrefix + n.id, type: n.type, props: n.props, children: kids, instance: n.instance }
+      : { id: idPrefix + n.id, type: n.type, props: n.props, children: kids };
+  }
+  return out;
+}
+
+function copyInstanceChildren(
+  src: readonly TreeNode[],
+  idPrefix: string,
+  isChained: boolean,
+  chainedPrefix: string,
+  changes: Overrides | undefined,
+  hasFills: boolean,
+  fills: Map<string, readonly string[]> | undefined,
+  hasReplacements: boolean,
+  replacements: Map<string, string> | undefined,
+  build: (id: string) => TreeNode,
+): TreeNode[] {
+  const len = src.length;
+  if (len === 0) return EMPTY_CHILDREN;
+  const out = new Array<TreeNode>(len);
+  for (let i = 0; i < len; i++) {
+    const n = src[i]!;
+    const path = isChained && n.id.startsWith(chainedPrefix) ? n.id.slice(chainedPrefix.length) : n.id;
+    if (hasReplacements) {
+      const replacement = replacements!.get(path);
+      if (replacement) {
+        out[i] = build(replacement);
+        continue;
+      }
+    }
+    const change = changes ? changes[path] : undefined;
+    const fill = hasFills ? fills!.get(path) : undefined;
+    let kids: TreeNode[];
+    if (fill) {
+      const flen = fill.length;
+      if (flen === 0) {
+        kids = EMPTY_CHILDREN;
+      } else {
+        kids = new Array<TreeNode>(flen);
+        for (let j = 0; j < flen; j++) kids[j] = build(fill[j]!);
+      }
+    } else {
+      kids = n.children.length === 0
+        ? EMPTY_CHILDREN
+        : copyInstanceChildren(n.children, idPrefix, isChained, chainedPrefix, changes, hasFills, fills, hasReplacements, replacements, build);
+    }
+    const props = change ? { ...n.props, ...change } : n.props;
+    const nodeId = idPrefix + path;
+    out[i] = n.instance
+      ? { id: nodeId, type: n.type, props, children: kids, instance: n.instance }
+      : { id: nodeId, type: n.type, props, children: kids };
+  }
+  return out;
+}
+
 /** An instance as it reads: `main`'s tree under the ref's ids, with its own properties, changes, fills and replacements. */
+export function expandInstance(
+  main: TreeNode,
+  id: string,
+  own: NodeProps,
+  changes: Overrides | undefined,
+  of: string,
+  fills: Map<string, readonly string[]> | undefined,
+  replacements: Map<string, string> | undefined,
+  build: (id: string) => TreeNode,
+): TreeNode {
+  return readInstance(main, id, own, changes, of, fills, replacements, build);
+}
+
 function readInstance(
   main: TreeNode,
   id: string,
   own: NodeProps,
-  changes: Overrides,
+  changes: Overrides | undefined,
   of: string,
-  fills: Map<string, { id: string }[]> | undefined,
+  fills: Map<string, readonly string[]> | undefined,
   replacements: Map<string, string> | undefined,
   build: (id: string) => TreeNode,
 ): TreeNode {
-  // Nodes of the component are named by their id in it; when the component is itself an instance, without its prefix.
-  const prefix = main.id + "/";
-  const filled = (path: string, children: TreeNode[]) => {
-    const fill = fills?.get(path);
-    return fill ? fill.map((c) => build(c.id)) : children;
-  };
-  const copy = (n: TreeNode): TreeNode => {
-    const path = n.id.startsWith(prefix) ? n.id.slice(prefix.length) : n.id;
-    const replacement = replacements?.get(path);
-    if (replacement) return build(replacement);
-    const change = changes[path];
-    return {
-      id: `${id}/${path}`,
-      type: n.type,
-      props: change ? { ...n.props, ...change } : n.props,
-      children: filled(path, n.children.map(copy)),
-      ...(n.instance ? { instance: n.instance } : {}),
-    };
-  };
-  return { id, type: main.type, props: { ...componentRootProps(main.props), ...own }, children: filled("", main.children.map(copy)), instance: of };
+  const isChained = Boolean(main.instance);
+  const hasFills = Boolean(fills && fills.size > 0);
+  const hasReplacements = Boolean(replacements && replacements.size > 0);
+  const idPrefix = id + "/";
+  const rootFill = hasFills ? fills!.get("") : undefined;
+  let rootKids: TreeNode[];
+  if (rootFill) {
+    const flen = rootFill.length;
+    if (flen === 0) {
+      rootKids = EMPTY_CHILDREN;
+    } else {
+      rootKids = new Array<TreeNode>(flen);
+      for (let i = 0; i < flen; i++) rootKids[i] = build(rootFill[i]!);
+    }
+  } else if (main.children.length === 0) {
+    rootKids = EMPTY_CHILDREN;
+  } else if (!isChained && !changes && !hasFills && !hasReplacements) {
+    rootKids = clonePlainChildren(main.children, idPrefix);
+  } else {
+    rootKids = copyInstanceChildren(
+      main.children,
+      idPrefix,
+      isChained,
+      isChained ? main.id + "/" : "",
+      changes,
+      hasFills,
+      fills,
+      hasReplacements,
+      replacements,
+      build,
+    );
+  }
+  return { id, type: main.type, props: { ...componentRootProps(main.props), ...own }, children: rootKids, instance: of };
 }
 
 /** The ref's own record of an instance as Pen writes it: `ref`, properties, `descendants` and `children`. */
 export function refAsPen(doc: Y.Doc, id: string, nodeAsPen: (id: string) => PenNode, index?: ChildIndex): PenNode {
   const rec = requireNode(doc, id);
-  const out: PenNode = { type: "ref", id, ref: rec.get("ref") as string, ...recordProps(rec) };
-  const descendants: Descendants = {};
-  for (const [path, props] of Object.entries(recordOverrides(rec))) descendants[path] = { ...props };
+  const out: PenNode = { type: "ref", id, ref: rec.get("ref") as string };
+  let descendants: Descendants | undefined;
+  rec.forEach((v, k) => {
+    if (k.charCodeAt(0) === 47) {
+      descendants ??= {};
+      descendants[k.slice(1)] = { ...(v as Partial<PenNode>) };
+    } else if (k !== "ref" && !META.has(k)) {
+      out[k] = v;
+    }
+  });
   const placed = index ? index.placed(id) : placedIn(doc, id);
   for (const [path, list] of placed.fills) {
     const kids = list.map(nodeAsPen);
     if (path === "") out.children = kids;
-    else descendants[path] = { ...descendants[path], children: kids };
+    else {
+      descendants ??= {};
+      descendants[path] = { ...descendants[path], children: kids };
+    }
   }
-  for (const [path, r] of placed.replacements) descendants[path] = nodeAsPen(r);
-  if (Object.keys(descendants).length) out.descendants = descendants;
+  for (const [path, r] of placed.replacements) {
+    descendants ??= {};
+    descendants[path] = nodeAsPen(r);
+  }
+  if (descendants) out.descendants = descendants;
   return out;
 }
 
@@ -791,9 +1112,45 @@ export function getThemes(doc: Y.Doc): Themes {
   return (metaOf(doc).get("themes") as Themes | undefined) ?? {};
 }
 
+const varsCache = new WeakMap<Y.Doc, { dirty: boolean; vars: Vars }>();
+
 /** The variables resolved for the default theme (layout and drawing switch theme where a node sets one). */
 export function getVars(doc: Y.Doc): Vars {
-  return varsFor(getVariables(doc), getThemes(doc));
+  let entry = varsCache.get(doc);
+  if (!entry) {
+    entry = { dirty: false, vars: varsFor(getVariables(doc), getThemes(doc)) };
+    varsCache.set(doc, entry);
+    const variables = variablesOf(doc);
+    const meta = metaOf(doc);
+    doc.on("afterTransaction", (tr: Y.Transaction) => {
+      if (entry!.dirty) return;
+      if (tr.origin === "doc-load") {
+        entry!.dirty = true;
+        return;
+      }
+      if (tr.changed.has(variables as unknown as Y.AbstractType<Y.YEvent<any>>)) {
+        entry!.dirty = true;
+        return;
+      }
+      const metaKeys = tr.changed.get(meta as unknown as Y.AbstractType<Y.YEvent<any>>);
+      if (metaKeys && metaKeys.has("themes")) {
+        entry!.dirty = true;
+        return;
+      }
+      for (const [type] of tr.changed) {
+        if (type.parent === variables) {
+          entry!.dirty = true;
+          return;
+        }
+      }
+    });
+    return entry.vars;
+  }
+  if (entry.dirty) {
+    entry.vars = varsFor(getVariables(doc), getThemes(doc));
+    entry.dirty = false;
+  }
+  return entry.vars;
 }
 
 const VAR_TYPES = new Set(["color", "number", "string", "boolean"]);
