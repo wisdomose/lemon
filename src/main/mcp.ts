@@ -36,6 +36,8 @@ export interface Editor {
   path: string | null;
   /** The canvas's selected node ids (none headless). */
   selection: string[];
+  /** Settles once the file is read in (an app tab reads it in the background); none when it already is. */
+  readonly ready?: Promise<void>;
   /** The file's browser pages: its browser nodes' and the integrated browser's. */
   readonly pages: PageDriver & { state(): { url: string | null; pick: PickInfo | null } };
   /** Shows the person these nodes (the highlight tool): the view moves to them and outlines them. */
@@ -103,7 +105,7 @@ const sameFile = (a: string, b: string) => {
 };
 
 /** The Markdown get_app_state answers with (as Pen's). */
-export function appState(host: McpHost): string {
+export async function appState(host: McpHost): Promise<string> {
   const editor = host.shown();
   const lines = ["# Current App State", "", "Use your best judgement based on the app state whether the user task relates to the canvas, the browser or both.", "", "## Canvas Editor", ""];
   if (!editor) {
@@ -111,6 +113,7 @@ export function appState(host: McpHost): string {
     const open = host.editors().filter((e) => e.path);
     lines.push(`- Open files: ${open.length ? open.map((e) => `\`${e.path}\``).join(", ") : "none"}`);
   } else {
+    await editor.ready;
     const nodes = nodesOf(editor.doc);
     const label = (id: string) => {
       const n = nodes.get(id);
@@ -214,19 +217,26 @@ export function serveAgent(host: McpHost, link: AgentLink, agentId: string): () 
     }
   };
   /** The tab for `filePath`: an open one, else the file opened now; "" is the tab shown. */
-  const editorFor = (filePath: string | undefined): Editor => {
+  const editorFor = async (filePath: string | undefined): Promise<Editor> => {
+    let editor: Editor;
     if (!filePath) {
       const shown = host.shown();
       if (!shown) throw new Error(`No file is shown in ${PRODUCT.name}. Pass the filePath of a .pen file.`);
-      return shown;
+      editor = shown;
+    } else {
+      const open = host.editors().find((e) => e.path && sameFile(e.path, filePath));
+      if (open) {
+        editor = open;
+      } else {
+        if (!filePath.toLowerCase().endsWith(EXT)) throw new Error(`"${filePath}" isn't a ${EXT} file.`);
+        if (!existsSync(filePath)) throw new Error(`There is no file at "${filePath}".`);
+        const opened = host.open(resolve(filePath));
+        if (!opened) throw new Error(`${PRODUCT.name} couldn't open "${filePath}".`);
+        editor = opened;
+      }
     }
-    const open = host.editors().find((e) => e.path && sameFile(e.path, filePath));
-    if (open) return open;
-    if (!filePath.toLowerCase().endsWith(EXT)) throw new Error(`"${filePath}" isn't a ${EXT} file.`);
-    if (!existsSync(filePath)) throw new Error(`There is no file at "${filePath}".`);
-    const opened = host.open(resolve(filePath));
-    if (!opened) throw new Error(`${PRODUCT.name} couldn't open "${filePath}".`);
-    return opened;
+    await editor.ready;
+    return editor;
   };
   const failure = (e: unknown) => ({ content: [{ type: "text" as const, text: e instanceof Error ? e.message : String(e) }], isError: true });
 
@@ -234,7 +244,13 @@ export function serveAgent(host: McpHost, link: AgentLink, agentId: string): () 
 
   mcp.registerTool("read_skill", TOOLS.read_skill, async (args) => answerLocally("read_skill", args)!);
   mcp.registerTool("get_style", TOOLS.get_style, async (args) => answerLocally("get_style", args)!);
-  mcp.registerTool("get_app_state", TOOLS.get_app_state, async () => ({ content: [{ type: "text", text: appState(host) }] }));
+  mcp.registerTool("get_app_state", TOOLS.get_app_state, async () => {
+    try {
+      return { content: [{ type: "text", text: await appState(host) }] };
+    } catch (e) {
+      return failure(e);
+    }
+  });
 
   mcp.registerTool(
     "execute",
@@ -242,7 +258,7 @@ export function serveAgent(host: McpHost, link: AgentLink, agentId: string): () 
     async ({ input, editId, edits, filePath, description }) => {
       let editor: Editor;
       try {
-        editor = editorFor(filePath);
+        editor = await editorFor(filePath);
       } catch (e) {
         return failure(e);
       }
@@ -280,7 +296,7 @@ export function serveAgent(host: McpHost, link: AgentLink, agentId: string): () 
   mcp.registerTool("highlight", TOOLS.highlight, async ({ nodeIds, note, filePath }) => {
     let editor: Editor;
     try {
-      editor = editorFor(filePath);
+      editor = await editorFor(filePath);
     } catch (e) {
       return failure(e);
     }
@@ -301,7 +317,7 @@ export function serveAgent(host: McpHost, link: AgentLink, agentId: string): () 
     async ({ filePath, ...input }) => {
       let editor: Editor;
       try {
-        editor = editorFor(filePath);
+        editor = await editorFor(filePath);
       } catch (e) {
         return failure(e);
       }

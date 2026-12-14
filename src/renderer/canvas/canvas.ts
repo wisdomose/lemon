@@ -1,26 +1,40 @@
-// The design canvas: draws the document with CanvasKit, plus the editor's overlays (frame names,
-// hover and selection outlines, size pill, agent cursor), and handles panning, zooming and selecting.
-import type { Canvas, Image, SkPicture, Surface } from "canvaskit-wasm";
-import { drawNode, offscreen, type DrawContext } from "../../render/draw.js";
+// The design canvas: draws the document with CanvasKit on a direct WebGL GPU compositor backed by
+// a bounded multi-tier FrameCache and 2D SpatialIndex, plus the editor's overlays (frame names, hover
+// and selection outlines, size pill, agent cursor), and handles panning, zooming and selecting.
+import type { Canvas, Image, Paint as CKPaint, Surface } from "canvaskit-wasm";
+import { acquirePaint, drawNode, offscreen, releasePaint, varsAt, type DrawContext } from "../../render/draw.js";
 import { damage, overlaps, sceneBounds, withBehind, type Bounds, type BoundsCache } from "../../render/damage.js";
-import { TILE, Tiles, ViewComposite, tileRect, type Tile } from "./tiles.js";
 import { EditorShaders } from "./shaders.js";
 import { ICON_GRID, ICON_LINE, iconPath } from "../../render/icons.js";
 import type { TreeNode } from "../../doc/schema.js";
 import type { Box } from "../../layout/layout.js";
 import { CANVAS_UI_FONT, assets, bridge, currentScene, doc, engine, pictureBytes, type Scene } from "../scene.js";
 import { PictureStore } from "../picture-store.js";
-import { imageFills, isLocalUrl } from "../../doc/assets.js";
 import { pageImage, pagesVersion, startLivePages } from "./live-pages.js";
 import { scriptOutput } from "../scripts.js";
 import { store } from "../store.js";
 import { overlay } from "./overlay.js";
 import { index, unionBox } from "./pick.js";
 import { COPY_COLOUR, MAIN_COLOUR, kindOf } from "../components.js";
-import { findNode } from "../../render/screenshot.js";
 import { drawTextEditing } from "./text-edit.js";
 import { colorOf } from "../../doc/values.js";
 import { getSettings } from "../settings.js";
+import { childSpatialIndex, sceneSpatialIndex, type BoxLookup, type SpatialIndex } from "./spatial.js";
+import {
+  CHUNK_SIZE,
+  DENSE_FRAME_DESCENDANTS,
+  FrameCache,
+  browserNodes,
+  descendantCount,
+  frameImageUrls,
+  hasBackgroundBlur,
+  hasBrowser,
+  hasPictures,
+  hasShaders,
+  overviewChunkSize,
+  pickChunkScale,
+  pickMipScale,
+} from "./frame-cache.js";
 import { linksFrom } from "../prototype.js";
 
 // Overlay look, measured from the reference captures.
@@ -169,29 +183,61 @@ export function schedule(): void {
   requestAnimationFrame(draw);
 }
 
+function detectMaxTextureSize(canvasEl: HTMLCanvasElement): number {
+  try {
+    const gl = (canvasEl.getContext("webgl2") ?? canvasEl.getContext("webgl")) as WebGLRenderingContext | null;
+    if (gl) {
+      const val = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+      if (typeof val === "number" && Number.isFinite(val) && val > 0) return Math.min(4096, val);
+    }
+  } catch {
+    /* ignore */
+  }
+  return 4096;
+}
+
 function makeSurface() {
   const dpr = devicePixelRatio || 1;
   el.width = Math.round(el.clientWidth * dpr);
   el.height = Math.round(el.clientHeight * dpr);
   surface?.delete();
-  // Tiles live on the old surface's GPU context.
-  tiles.clear();
-  tileSurface?.delete();
-  tileSurface = null;
-  dropComposite();
-  pictures = new WeakMap();
-  // Pictures are textures on the old surface's GPU context too.
+  frameCache.clear();
+  dropDragBackdrop();
   pictureStore?.reset();
   for (const b of behind.values()) b.image?.delete();
   behind.clear();
   shown = undefined;
+  settled = undefined;
   // WebGL when the machine has a GPU; CanvasKit's software surface otherwise.
   try {
-    surface = engine.ck.MakeWebGLCanvasSurface(el);
+    surface =
+      engine.ck.MakeWebGLCanvasSurface(el, undefined, { alpha: 0, antialias: 0, depth: 0, stencil: 1 }) ??
+      engine.ck.MakeWebGLCanvasSurface(el);
   } catch {
     surface = null;
   }
   surface ??= engine.ck.MakeSWCanvasSurface(el);
+  frameCache.setMaxTextureSize(detectMaxTextureSize(el));
+}
+
+/** Exposes the active WebGL canvas surface and max texture cap for shared GPU export. */
+export function getActiveSurface(): { surface: Surface; maxTex: number } | null {
+  return surface ? { surface, maxTex: frameCache.maxTextureSize } : null;
+}
+
+/** Allocates an offscreen GPU surface on the active WebGL context (clamped to maxTex). */
+export function makeSharedSurface(width: number, height: number): Surface | null {
+  if (!surface) return null;
+  const { ck } = engine;
+  const w = Math.max(1, Math.min(frameCache.maxTextureSize, Math.round(width)));
+  const h = Math.max(1, Math.min(frameCache.maxTextureSize, Math.round(height)));
+  return surface.makeSurface({
+    width: w,
+    height: h,
+    colorType: ck.ColorType.RGBA_8888,
+    alphaType: ck.AlphaType.Premul,
+    colorSpace: ck.ColorSpace.SRGB,
+  });
 }
 
 export const toScreen = (px: number, py: number) => [(px - view.x) * view.zoom, (py - view.y) * view.zoom] as const;
@@ -203,6 +249,8 @@ export function setZoom(zoom: number, sx = el.clientWidth / 2, sy = el.clientHei
   view.zoom = zoom;
   view.x = px - sx / zoom;
   view.y = py - sy / zoom;
+  zoomedAt = performance.now();
+  settled = undefined;
   store.set({ zoom });
   schedule();
 }
@@ -243,6 +291,9 @@ export function zoomToFit(animate = true, box?: Box, maxZoom = 1): void {
   if (animation) cancelAnimationFrame(animation);
   if (!animate) {
     Object.assign(view, target);
+    zoomedAt = -Infinity;
+    pannedAt = -Infinity;
+    settled = undefined;
     store.set({ zoom });
     return schedule();
   }
@@ -254,6 +305,7 @@ export function zoomToFit(animate = true, box?: Box, maxZoom = 1): void {
     view.zoom = from.zoom + (target.zoom - from.zoom) * e;
     view.x = from.x + (target.x - from.x) * e;
     view.y = from.y + (target.y - from.y) * e;
+    settled = undefined;
     store.set({ zoom: view.zoom });
     schedule();
     animation = k < 1 ? requestAnimationFrame(tick) : undefined;
@@ -261,7 +313,6 @@ export function zoomToFit(animate = true, box?: Box, maxZoom = 1): void {
   animation = requestAnimationFrame(tick);
 }
 
-/** How much of the canvas's left side the floating panels cover (left panel + tool rail). */
 /** The part of the page in view: the canvas right of the tool rail. */
 export function pageInView(): Box {
   const left = obstructionLeft();
@@ -274,12 +325,48 @@ function obstructionLeft(): number {
   return rail ? rail.right : 0;
 }
 
+// ---- Spatial & Scene Indexing ---------------------------------------------------------------------
+type SceneWithExtras = Scene & {
+  index?: {
+    readonly byId: ReadonlyMap<string, TreeNode>;
+    readonly topOf?: ReadonlyMap<string, TreeNode>;
+  };
+  spatial?: SpatialIndex<TreeNode>;
+};
+
+const boxSpatials = new WeakMap<Scene, SpatialIndex<TreeNode>>();
+function getBoxSpatial(s: Scene): SpatialIndex<TreeNode> {
+  const ext = s as SceneWithExtras;
+  if (ext.spatial) return ext.spatial;
+  let sp = boxSpatials.get(s);
+  if (!sp) {
+    sp = sceneSpatialIndex(s.tree, s.tree.children, s.boxes as BoxLookup);
+    boxSpatials.set(s, sp);
+  }
+  return sp;
+}
+
+const reachSpatials = new WeakMap<Bounds, SpatialIndex<TreeNode>>();
+function getReachSpatial(s: Scene, bounds: Bounds): SpatialIndex<TreeNode> {
+  let sp = reachSpatials.get(bounds);
+  if (!sp) {
+    sp = sceneSpatialIndex(bounds, s.tree.children, bounds.reach as BoxLookup);
+    reachSpatials.set(bounds, sp);
+  }
+  return sp;
+}
+
 // ---- Hit testing ----------------------------------------------------------------------------------
 /** The top-level frame whose name label is at page (x, y): clicking a label selects its frame. */
 export function labelAt(x: number, y: number): string | null {
   const s = currentScene();
   if (!s) return null;
-  for (const f of [...s.tree.children].reverse()) {
+  const sp = getBoxSpatial(s);
+  const padX = Math.max(320 / Math.max(0.01, view.zoom), 1);
+  const padY = (LABEL_LIFT + 4) / Math.max(0.01, view.zoom);
+  const candidates = sp.queryRect({ x: x - padX, y, w: padX, h: padY });
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const f = candidates[i]!;
     const b = s.boxes.get(f.id);
     if (b && labelHit(f, b, x, y)) return f.id;
   }
@@ -295,12 +382,34 @@ export function labelHit(f: TreeNode, b: Box, x: number, y: number): boolean {
 }
 
 // ---- Drawing --------------------------------------------------------------------------------------
-/** Every node of a scene by id (built once per scene). */
+/** Every node of a scene by id (uses SceneIndex when available, else built once per scene). */
 const indexes = new WeakMap<Scene, Map<string, TreeNode>>();
 function nodeIn(s: Scene, id: string): TreeNode | undefined {
+  const ext = s as SceneWithExtras;
+  if (ext.index) return ext.index.byId.get(id);
   let byId = indexes.get(s);
   if (!byId) indexes.set(s, (byId = index(s.tree)));
   return byId.get(id);
+}
+
+const topIdSets = new WeakMap<TreeNode, Set<string>>();
+function isTopLevel(tree: TreeNode, id: string): boolean {
+  let set = topIdSets.get(tree);
+  if (!set) {
+    set = new Set(tree.children.map((c) => c.id));
+    topIdSets.set(tree, set);
+  }
+  return set.has(id);
+}
+
+const placeholderFlags = new WeakMap<TreeNode, boolean>();
+function hasAnyPlaceholder(tree: TreeNode): boolean {
+  let flag = placeholderFlags.get(tree);
+  if (flag === undefined) {
+    flag = tree.children.some((f) => !!f.props.placeholder);
+    placeholderFlags.set(tree, flag);
+  }
+  return flag;
 }
 
 /** The outline colour for nodes: magenta for a main component, violet (dashed for the copy itself) inside a copy. */
@@ -313,6 +422,12 @@ function accent(s: Scene, ids: string[]): { color: string; dashed: boolean } {
   if (k === "main") return { color: MAIN_COLOUR, dashed: false };
   if (k === "instance" || k === "part") return { color: COPY_COLOUR, dashed: k === "instance" };
   return { color: SELECT, dashed: false };
+}
+
+function layoutUiPara(p: ReturnType<typeof uiText>, w: number): void {
+  const fn = (engine.text as { layoutParagraph?: (para: ReturnType<typeof uiText>, width: number) => void }).layoutParagraph;
+  if (fn) fn.call(engine.text, p, w);
+  else p.layout(w);
 }
 
 function uiText(text: string, size: number, color: string, weight = 400) {
@@ -347,39 +462,41 @@ function labelWidth(f: TreeNode, b: Box) {
   return leadOf(f) + text || KIND_ICON;
 }
 
-/** `text` cut with "…" to fit `max` pixels (paragraphs are cached by the text engine; never deleted here). */
+/** `text` cut with "…" to fit `max` pixels (caches only cut strings; Paragraph handles stay safely managed by TextEngine). */
 function fitLabel(text: string, color: string, max: number) {
-  // Where a label is cut is kept, so a frame drawn again lays out one paragraph, not a binary search's worth.
   const key = `${color}|${Math.round(max)}|${text}`;
   const known = cuts.get(key);
   if (known !== undefined) {
+    cuts.delete(key);
+    cuts.set(key, known);
     const p = uiText(known, LABEL_SIZE, color);
-    p.layout(10000);
+    layoutUiPara(p, 10000);
     return p;
   }
   let p = uiText(text, LABEL_SIZE, color);
-  p.layout(10000);
+  layoutUiPara(p, 10000);
   if (p.getMaxIntrinsicWidth() <= max) return remember(key, text, p);
   let lo = 0;
   let hi = text.length;
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
     p = uiText(text.slice(0, mid).trimEnd() + "…", LABEL_SIZE, color);
-    p.layout(10000);
+    layoutUiPara(p, 10000);
     if (p.getMaxIntrinsicWidth() <= max) lo = mid;
     else hi = mid - 1;
   }
   const cut = text.slice(0, lo).trimEnd() + "…";
   p = uiText(cut, LABEL_SIZE, color);
-  p.layout(10000);
+  layoutUiPara(p, 10000);
   return remember(key, cut, p);
 }
 
-/** Labels' cut text, by colour, room and full text (the oldest let go past a few hundred). */
+/** Labels' cut text, by colour, room and full text (bounded LRU >= 2,048 entries). */
+const CUTS_CAP = 4096;
 const cuts = new Map<string, string>();
-function remember<P>(key: string, cut: string, p: P): P {
+function remember<P extends ReturnType<typeof uiText>>(key: string, cut: string, p: P): P {
   cuts.set(key, cut);
-  if (cuts.size > 500) cuts.delete(cuts.keys().next().value!);
+  if (cuts.size > CUTS_CAP) cuts.delete(cuts.keys().next().value!);
   return p;
 }
 
@@ -405,14 +522,8 @@ function watchTheme(): () => void {
   return () => (observer.disconnect(), dark.removeEventListener("change", forget));
 }
 
-/** How long a frame spends painting tiles before it shows what it has and asks for another. */
-const BUDGET_MS = 8;
-/**
- * And the most tiles it paints. The time above is what painting costs here; the GPU's share comes due
- * when the frame is put together, and an empty stretch of page (quick to paint here, hundreds of tiles
- * in the time) would cost a fifth of a second there.
- */
-const MOST_TILES = 32;
+/** Incremental FrameCache rasterization time budget per frame (ms). */
+const BUDGET_MS = 6;
 
 function draw() {
   queued = false;
@@ -432,21 +543,51 @@ function draw() {
   let more = false;
   if (s) {
     const scale = view.zoom * dpr;
-    // The view moves in whole device pixels, so tiles are drawn as painted, never resampled.
     view.x = Math.round(view.x * scale) / scale;
     view.y = Math.round(view.y * scale) / scale;
     followers.forEach((place) => place());
-    more = paintTiles(s, scale, bg, t0);
+    more = paintScene(s, scale, bg, t0);
     // Pictures decoded since the last frame become textures, a few milliseconds' worth.
     if (pictureStore?.pump()) more = true;
     const st = store.get();
     canvas.save();
     canvas.scale(dpr, dpr);
-    for (const frame of s.tree.children) {
-      if (frame.props.placeholder) drawGenerating(canvas, s.boxes.get(frame.id));
-    }
-    for (const frame of s.tree.children) {
-      if (hasLabel(frame)) drawLabel(canvas, frame, s.boxes.get(frame.id), st.selection.includes(frame.id) || st.hover === frame.id);
+    const dragging = overlay.moving || overlay.resizing;
+    if (dragging) {
+      // During active drag/resize, skip rebuilding BoxSpatial and only update edited frame labels.
+      const selSet = st.selection.length > 1 ? new Set(st.selection) : undefined;
+      const drawnTops = new Set<string>();
+      for (const id of st.selection) {
+        const top = findTopForId(s, id);
+        if (!top || drawnTops.has(top.id)) continue;
+        drawnTops.add(top.id);
+        if (hasLabel(top)) {
+          const lit = selSet ? selSet.has(top.id) : st.selection[0] === top.id;
+          drawLabel(canvas, top, s.boxes.get(top.id), lit || st.hover === top.id);
+        }
+      }
+    } else {
+      // Spatially-culled Generating overlays & frame labels (padded for LABEL_LIFT).
+      const viewPage: Box = { x: view.x, y: view.y, w: el.width / scale, h: el.height / scale };
+      const padLeft = (LABEL_MIN_W + KIND_W + 4) / view.zoom;
+      const padTop = (LABEL_LIFT + 6) / view.zoom;
+      const labelRect: Box = { x: viewPage.x - padLeft, y: viewPage.y, w: viewPage.w + padLeft, h: viewPage.h + padTop };
+      const visibleLabelFrames = getBoxSpatial(s).queryRect(labelRect);
+      const nowDraw = performance.now();
+      const activelyZooming = nowDraw - zoomedAt < ZOOM_SETTLE_MS;
+      const crowdedPanning = nowDraw - pannedAt < PAN_SETTLE_MS && visibleLabelFrames.length > 24;
+      if (!activelyZooming && !crowdedPanning) {
+        for (const frame of visibleLabelFrames) {
+          if (frame.props.placeholder) drawGenerating(canvas, s.boxes.get(frame.id));
+        }
+        const selSet = st.selection.length > 1 ? new Set(st.selection) : undefined;
+        for (const frame of visibleLabelFrames) {
+          if (hasLabel(frame)) {
+            const lit = selSet ? selSet.has(frame.id) : st.selection[0] === frame.id;
+            drawLabel(canvas, frame, s.boxes.get(frame.id), lit || st.hover === frame.id);
+          }
+        }
+      }
     }
     if (st.hover && !st.selection.includes(st.hover) && !overlay.moving) outline(canvas, s.boxes.get(st.hover), accent(s, [st.hover]));
     drawSelection(canvas, s, st.selection);
@@ -462,7 +603,7 @@ function draw() {
   // selected shader moves. The sheen is slow (a sweep every 2.4 s): when only it moves, 30 frames a
   // second show it as well as 60, at half the work.
   if (more || cursors.size || highlighted || overlay.editing || moving.ids.length) schedule();
-  else if (s?.tree.children.some((f) => f.props.placeholder)) scheduleSlow();
+  else if (s && hasAnyPlaceholder(s.tree)) scheduleSlow();
 }
 
 /** The next frame in about 33 ms rather than at the next screen refresh (a frame asked for meanwhile still comes at once). */
@@ -476,288 +617,1242 @@ function scheduleSlow(): void {
 }
 const SLOW_FRAME_MS = 33;
 
-// ---- The document, in tiles (tiles.ts) ------------------------------------------------------------
-/** Shader fills and effects; bumped when one has more to show (its file read, a picture decoded). */
+// ---- Direct WebGL Compositor & Bounded GPU FrameCache ---------------------------------------------
 let shaders: EditorShaders | undefined;
 let shadersVersion = 0;
-/** Shaders sample pictures at the zoom rounded to a power of two (re-drawn when that changes), times the screen's density. */
 const shaderScale = () => (devicePixelRatio || 1) * 2 ** Math.max(-2, Math.min(2, Math.round(Math.log2(view.zoom))));
 
-const tiles = new Tiles<Image>((i) => i.delete(), 2048);
-/**
- * How far around the view tiles are painted ahead (device pixels; Pen keeps 512 around its view too),
- * and how many frames ahead of a moving view the margin is painted first.
- */
-const AROUND = 512;
+const frameCache = new FrameCache();
+const AROUND = 256;
+const AROUND_PAN = 2048;
 const LEAD_FRAMES = 12;
-/** Where the view was in the last frame (device pixels, and its scale), to tell which way it is going. */
-let lastView: { ox: number; oy: number; scale: number } | undefined;
-/** When the zoom last changed: for this long after, it is still taken to be changing. */
+let lastView: { x: number; y: number; scale: number; viewKey: string } | undefined;
 let zoomedAt = -Infinity;
+let pannedAt = -Infinity;
 const ZOOM_SETTLE_MS = 150;
-/** The surface tiles are painted on (on the canvas's GPU), and the scene the tiles show. */
-let tileSurface: Surface | null = null;
+const PAN_SETTLE_MS = 150;
+let settleTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleSettle(delay: number): void {
+  if (settleTimer !== undefined) return;
+  settleTimer = setTimeout(() => {
+    settleTimer = undefined;
+    schedule();
+  }, delay);
+}
+let prevVisibleFrames: TreeNode[] = [];
+let prevScaleLow = false;
+
 let shown: { scene: Scene; bounds: Bounds; pages: number; shaders: number; bg: string; dpr: number } | undefined;
 const boundsCache: BoundsCache = new WeakMap();
-/** Each top-level frame recorded once, replayed into every tile it reaches. */
-let pictures = new WeakMap<TreeNode, { key: string; picture: SkPicture }>();
-/** What is behind each node with a "pencil:background" shader, kept while nothing behind it changes. */
 const behind = new Map<string, { key: string; image: Image | null }>();
 let sceneCount = 0;
 
-/**
- * The document's pictures as the canvas draws them: fetched and decoded when first drawn, at the size
- * they show (picture-store.ts). What it tells of (a picture come, or bettered, or given up on) is
- * painted again in the next frame.
- */
 let pictureStore: PictureStore | undefined;
 const pictureNews = new Set<string>();
-/** The view when pictures still waiting were last dropped, and when. */
 let waitingFor = { view: "", at: 0 };
-/** How often, at most, a moving view drops the pictures it no longer waits for. */
 const DROP_WAITING_MS = 250;
 
-/** The nodes that show each picture, by its url (built once per scene, when a picture has news). */
-const pictureUsers = new WeakMap<Scene, Map<string, string[]>>();
-function usersOf(s: Scene): Map<string, string[]> {
-  let users = pictureUsers.get(s);
-  if (users) return users;
-  pictureUsers.set(s, (users = new Map()));
-  const walk = (n: TreeNode) => {
-    for (const f of [...imageFills(n.props.fill), ...imageFills(n.props.stroke)]) {
-      if (!isLocalUrl(f.url)) continue;
-      const list = users!.get(f.url);
-      if (list) list.push(n.id);
-      else users!.set(f.url, [n.id]);
+/** Top-level frames using each local image URL, built lazily per scene when image news arrives. */
+const topPictureUsers = new WeakMap<Scene, Map<string, TreeNode[]>>();
+function topUsersOf(s: Scene): Map<string, TreeNode[]> {
+  let map = topPictureUsers.get(s);
+  if (map) return map;
+  map = new Map();
+  for (const top of s.tree.children) {
+    for (const url of frameImageUrls(top)) {
+      const list = map.get(url);
+      if (list) list.push(top);
+      else map.set(url, [top]);
     }
-    n.children.forEach(walk);
-  };
-  walk(s.tree);
-  return users;
+  }
+  topPictureUsers.set(s, map);
+  return map;
 }
 
-const pictureTops = new WeakMap<TreeNode, boolean>();
-/** Whether anything in the frame shows a picture. */
-function hasPictures(n: TreeNode): boolean {
-  let known = pictureTops.get(n);
-  if (known === undefined) pictureTops.set(n, (known = imageFills(n.props.fill).length > 0 || imageFills(n.props.stroke).length > 0 || n.children.some(hasPictures)));
-  return known;
+const readsBehindTopsCache = new WeakMap<Bounds, Set<string>>();
+function getReadsBehindTops(s: Scene, bounds: Bounds): Set<string> {
+  let set = readsBehindTopsCache.get(bounds);
+  if (set) return set;
+  set = new Set();
+  const ext = s as SceneWithExtras & { index?: { readonly topOf: ReadonlyMap<string, TreeNode> } };
+  if (ext.index?.topOf) {
+    for (const id of bounds.readsBehind) {
+      const top = ext.index.topOf.get(id);
+      if (top) set.add(top.id);
+    }
+  } else {
+    for (const top of s.tree.children) {
+      if (hasBackgroundBlur(top) || hasShaders(top)) set.add(top.id);
+    }
+  }
+  readsBehindTopsCache.set(bounds, set);
+  return set;
 }
 
-/**
- * Shaders that move (Pen's way): only those of the selection and what is inside it, each on its own
- * clock; the rest are drawn still, at their clock's time. A clock moves on only once the last step is
- * on screen (its tiles painted); until then the time owed adds up and is given at once.
- */
+function varsEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  if (a === b) return true;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (let i = 0; i < ka.length; i++) {
+    const k = ka[i]!;
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+function sameBox(a: Box | undefined, b: Box | undefined): boolean {
+  return a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h);
+}
+
 const moving = { ids: [] as string[], tops: new Set<string>(), last: 0, owed: 0, clocks: new Map<string, number>() };
 
-function paintTiles(s: Scene, scale: number, bg: string, t0: number): boolean {
+/** Retained GPU snapshot of non-edited frames during active dragMove/resize for < 8 ms frames. */
+let dragBackdrop: { surface: Surface; w: number; h: number; image: Image | null; key: string; nestedExclude: boolean } | undefined;
+let dragSubject:
+  | { key: string; image: Image; rect: Box; baseX: number; baseY: number; w: number; h: number; children: readonly TreeNode[]; props: TreeNode["props"] }
+  | undefined;
+let forceExcludeTopDragKey = "";
+let preDrag: { scene: Scene; bounds: Bounds } | undefined;
+function dropDragBackdrop(): void {
+  dragBackdrop?.image?.delete();
+  dragBackdrop?.surface.delete();
+  dragBackdrop = undefined;
+  dragSubject?.image.delete();
+  dragSubject = undefined;
+}
+
+function samePropsExceptXY(a: TreeNode["props"], b: TreeNode["props"]): boolean {
+  if (a === b) return true;
+  const ra = a as unknown as Record<string, unknown>;
+  const rb = b as unknown as Record<string, unknown>;
+  const ka = Object.keys(ra);
+  const kb = Object.keys(rb);
+  if (ka.length !== kb.length) return false;
+  for (let i = 0; i < ka.length; i++) {
+    const k = ka[i]!;
+    if (k === "x" || k === "y") continue;
+    if (ra[k] !== rb[k]) return false;
+  }
+  return true;
+}
+
+function sameChildrenRefs(a: readonly TreeNode[], b: readonly TreeNode[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function findNodePath(node: TreeNode, id: string, out: TreeNode[] = []): TreeNode[] | null {
+  out.push(node);
+  if (node.id === id) return out;
+  for (let i = 0; i < node.children.length; i++) {
+    const hit = findNodePath(node.children[i]!, id, out);
+    if (hit) return hit;
+  }
+  out.pop();
+  return null;
+}
+
+function siblingsUnchanged(
+  preNode: TreeNode,
+  currNode: TreeNode,
+  exclude: ReadonlySet<string>,
+  preBounds: Bounds,
+  currBounds: Bounds,
+): boolean {
+  if (preNode === currNode) return true;
+  if (exclude.has(currNode.id)) return true;
+  if (preNode.children.length !== currNode.children.length) return false;
+  for (let i = 0; i < currNode.children.length; i++) {
+    const pc = preNode.children[i]!;
+    const cc = currNode.children[i]!;
+    if (pc === cc || exclude.has(cc.id)) continue;
+    if (pc.id !== cc.id) return false;
+    if (!sameBox(preBounds.own.get(pc.id), currBounds.own.get(cc.id))) return false;
+    if (!siblingsUnchanged(pc, cc, exclude, preBounds, currBounds)) return false;
+  }
+  return true;
+}
+
+function findTopForId(s: Scene, id: string): TreeNode | undefined {
+  const ext = s as SceneWithExtras;
+  const fromIdx = ext.index?.topOf?.get(id);
+  if (fromIdx) return fromIdx;
+  const hasId = (n: TreeNode): boolean => n.id === id || n.children.some(hasId);
+  for (const top of s.tree.children) {
+    if (hasId(top)) return top;
+  }
+  return undefined;
+}
+
+function paintScene(s: Scene, scale: number, bg: string, t0: number): boolean {
   const { ck } = engine;
   shaders ??= new EditorShaders(ck, (url) => bridge.shaderSource(url), assets, () => (shadersVersion++, schedule()));
   shaders.scale = shaderScale();
   shaders.pixel = 1 / scale;
   shaders.time = (node) => moving.clocks.get(node.id) ?? 0;
   const dpr = devicePixelRatio || 1;
-  // What changed since the tiles were painted.
-  if (!shown || shown.scene !== s || shown.pages !== pagesVersion || shown.shaders !== shadersVersion || shown.bg !== bg || shown.dpr !== dpr) {
-    const bounds = sceneBounds(s, boundsCache, engine.text);
-    if (!shown || shown.bg !== bg || shown.dpr !== dpr || shown.shaders !== shadersVersion) {
-      tiles.invalidate("all", t0);
-      if (shown && shown.shaders !== shadersVersion) pictures = new WeakMap();
-    } else {
-      const rects = shown.scene === s ? [] : damage(shown.scene, shown.bounds, s, bounds);
-      // A live page changed: its browser nodes.
-      if (shown.pages !== pagesVersion) for (const id of browserNodes(s.tree)) rects.push(bounds.reach.get(id)!);
-      tiles.invalidate(withBehind(rects.filter(Boolean), bounds), t0);
+  const surfaceNow = surface!;
+  const makeOffscreen = (w: number, h: number) =>
+    surfaceNow.makeSurface({ width: w, height: h, colorType: ck.ColorType.RGBA_8888, alphaType: ck.AlphaType.Premul, colorSpace: ck.ColorSpace.SRGB });
+  const isDragging = overlay.moving || overlay.resizing;
+  const viewKey = `${view.x},${view.y},${scale},${el.width}x${el.height},${bg}`;
+
+  // Ultra-fast drag/resize hit: skip damage(), withBehind(), getReachSpatial(), and FrameCache work completely.
+  if (
+    isDragging &&
+    dragBackdrop?.image &&
+    dragBackdrop.w === el.width &&
+    dragBackdrop.h === el.height &&
+    shown &&
+    shown.bg === bg &&
+    shown.dpr === dpr &&
+    shown.shaders === shadersVersion &&
+    shown.pages === pagesVersion &&
+    !pictureNews.size
+  ) {
+    const sel = store.get().selection;
+    const liveEditTops: TreeNode[] = [];
+    const liveIds = new Set<string>();
+    for (const id of sel) {
+      const top = findTopForId(s, id);
+      const tid = top ? top.id : id;
+      if (!liveIds.has(tid)) {
+        liveIds.add(tid);
+        if (top) liveEditTops.push(top);
+      }
     }
+    const excludeKey = [...liveIds].sort().join(",");
+    const dragKey = `${viewKey}|${excludeKey}|${shadersVersion}|${pagesVersion}`;
+    if (dragBackdrop.key === dragKey) {
+      preDrag ??= { scene: shown.scene, bounds: shown.bounds };
+      // Invalidate dragBackdrop if vars changed or any non-selected frame changed (e.g., undo / applyIncoming).
+      const sIdx = (s as SceneWithExtras).index?.byId;
+      let extChanged =
+        !varsEqual(preDrag.scene.vars, s.vars) ||
+        s.tree.children.length !== preDrag.scene.tree.children.length;
+      if (!extChanged) {
+        for (let i = 0; i < prevVisibleFrames.length; i++) {
+          const oldTop = prevVisibleFrames[i]!;
+          if (liveIds.has(oldTop.id)) continue;
+          const curTop = sIdx?.get(oldTop.id) ?? s.tree.children.find((t) => t.id === oldTop.id);
+          if (curTop !== oldTop) {
+            extChanged = true;
+            break;
+          }
+        }
+      }
+      if (extChanged) {
+        dropDragBackdrop();
+      } else {
+        const bounds = sceneBounds(s, boundsCache, engine.text);
+        const selSet = new Set(sel);
+        const preIdx = (preDrag.scene as SceneWithExtras).index?.byId;
+        let nestedOk = dragBackdrop.nestedExclude;
+        if (nestedOk) {
+          for (const top of liveEditTops) {
+            const preTop = preIdx?.get(top.id) ?? preDrag.scene.tree.children.find((t) => t.id === top.id);
+            if (
+              !preTop ||
+              !sameBox(preDrag.bounds.own.get(top.id), bounds.own.get(top.id)) ||
+              !siblingsUnchanged(preTop, top, selSet, preDrag.bounds, bounds)
+            ) {
+              nestedOk = false;
+              break;
+            }
+          }
+        }
+        if (!dragBackdrop.nestedExclude || nestedOk) {
+        shown = { scene: s, bounds, pages: pagesVersion, shaders: shadersVersion, bg, dpr };
+        const surfaceCanvas = surfaceNow.getCanvas();
+        surfaceCanvas.drawImage(dragBackdrop.image, 0, 0, null);
+        if (liveEditTops.length) {
+          const page: Box = { x: view.x, y: view.y, w: el.width / scale, h: el.height / scale };
+          let liveCtxDrag: DrawContext | undefined;
+          const getLiveCtx = (): DrawContext =>
+            (liveCtxDrag ??= {
+              ...drawContext(s, bounds, getReachSpatial(preDrag!.scene, preDrag!.bounds)),
+              scale,
+              lod: true,
+              fastDrag: true,
+              cull: { rect: page, reach: (id) => bounds.reach.get(id) },
+            });
+          let readsBehind: Set<string> | undefined;
+          const getReadsBehind = () => (readsBehind ??= getReadsBehindTops(s, bounds));
+          const dragPaint = acquirePaint(ck);
+          surfaceCanvas.save();
+          surfaceCanvas.scale(scale, scale);
+          surfaceCanvas.translate(-view.x, -view.y);
+          if (nestedOk) {
+            for (const top of liveEditTops) {
+              for (const id of sel) {
+                const path = findNodePath(top, id, []);
+                if (!path) continue;
+                const node = path[path.length - 1]!;
+                surfaceCanvas.save();
+                for (let ai = 0; ai < path.length - 1; ai++) {
+                  const anc = path[ai]!;
+                  if (anc.props.clip) {
+                    const ab = bounds.own.get(anc.id);
+                    if (ab) surfaceCanvas.clipRect(ck.XYWHRect(ab.x, ab.y, ab.w, ab.h), ck.ClipOp.Intersect, false);
+                  }
+                }
+                const nodeReach = bounds.reach.get(node.id);
+                const nodeOwn = bounds.own.get(node.id);
+                const subjKey = `${dragKey}|${node.id}|${scale}`;
+                if (
+                  overlay.moving &&
+                  !overlay.resizing &&
+                  sel.length === 1 &&
+                  nodeReach &&
+                  nodeOwn &&
+                  !hasBrowser(node) &&
+                  !hasShaders(node) &&
+                  !hasBackgroundBlur(node)
+                ) {
+                  if (
+                    dragSubject &&
+                    dragSubject.key === subjKey &&
+                    Math.abs(nodeOwn.w - dragSubject.w) < 0.01 &&
+                    Math.abs(nodeOwn.h - dragSubject.h) < 0.01 &&
+                    sameChildrenRefs(node.children, dragSubject.children) &&
+                    samePropsExceptXY(node.props, dragSubject.props)
+                  ) {
+                    const dx = nodeReach.x - dragSubject.baseX;
+                    const dy = nodeReach.y - dragSubject.baseY;
+                    surfaceCanvas.drawImageRectOptions(
+                      dragSubject.image,
+                      ck.XYWHRect(0, 0, dragSubject.image.width(), dragSubject.image.height()),
+                      ck.XYWHRect(dragSubject.rect.x + dx, dragSubject.rect.y + dy, dragSubject.rect.w, dragSubject.rect.h),
+                      ck.FilterMode.Linear,
+                      ck.MipmapMode.None,
+                      dragPaint,
+                    );
+                    surfaceCanvas.restore();
+                    continue;
+                  }
+                  const vars = varsAt(top, id, s.vars);
+                  const x0 = Math.floor(nodeReach.x * scale) / scale;
+                  const y0 = Math.floor(nodeReach.y * scale) / scale;
+                  const x1 = Math.ceil((nodeReach.x + nodeReach.w) * scale) / scale;
+                  const y1 = Math.ceil((nodeReach.y + nodeReach.h) * scale) / scale;
+                  const sRect: Box = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+                  const sw = Math.max(1, Math.round(sRect.w * scale));
+                  const sh = Math.max(1, Math.round(sRect.h * scale));
+                  const sSurf = sw <= frameCache.maxTextureSize && sh <= frameCache.maxTextureSize ? makeOffscreen(sw, sh) : null;
+                  if (sSurf) {
+                    const sc = sSurf.getCanvas();
+                    sc.clear(ck.TRANSPARENT);
+                    sc.scale(scale, scale);
+                    sc.translate(-sRect.x, -sRect.y);
+                    drawNode({ ...getLiveCtx(), vars, cull: undefined }, sc, node);
+                    const sImg = sSurf.makeImageSnapshot();
+                    sSurf.delete();
+                    dragSubject?.image.delete();
+                    dragSubject = {
+                      key: subjKey,
+                      image: sImg,
+                      rect: sRect,
+                      baseX: nodeReach.x,
+                      baseY: nodeReach.y,
+                      w: nodeOwn.w,
+                      h: nodeOwn.h,
+                      children: node.children,
+                      props: node.props,
+                    };
+                    surfaceCanvas.drawImageRectOptions(
+                      sImg,
+                      ck.XYWHRect(0, 0, sImg.width(), sImg.height()),
+                      ck.XYWHRect(sRect.x, sRect.y, sRect.w, sRect.h),
+                      ck.FilterMode.Linear,
+                      ck.MipmapMode.None,
+                      dragPaint,
+                    );
+                    surfaceCanvas.restore();
+                    continue;
+                  }
+                }
+                const vars = varsAt(top, id, s.vars);
+                drawNode({ ...getLiveCtx(), vars }, surfaceCanvas, node);
+                surfaceCanvas.restore();
+              }
+            }
+          } else {
+            for (const top of liveEditTops) {
+              const preTop = preIdx?.get(top.id) ?? preDrag.scene.tree.children.find((t) => t.id === top.id);
+              const preOwn = preTop ? preDrag.bounds.own.get(preTop.id) : undefined;
+              const currOwn = bounds.own.get(top.id);
+              const preReach = preTop ? preDrag.bounds.reach.get(preTop.id) : undefined;
+              const currReach = bounds.reach.get(top.id);
+              const canBlitTranslated =
+                overlay.moving &&
+                !overlay.resizing &&
+                preTop &&
+                sameChildrenRefs(top.children, preTop.children) &&
+                top.props.fill === preTop.props.fill &&
+                top.props.stroke === preTop.props.stroke &&
+                top.props.opacity === preTop.props.opacity &&
+                !hasBrowser(top) &&
+                !hasShaders(top) &&
+                !getReadsBehind().has(top.id) &&
+                preOwn &&
+                currOwn &&
+                Math.abs(currOwn.w - preOwn.w) < 0.01 &&
+                Math.abs(currOwn.h - preOwn.h) < 0.01 &&
+                preReach &&
+                currReach &&
+                Math.abs(currReach.w - preReach.w) < 0.01 &&
+                Math.abs(currReach.h - preReach.h) < 0.01;
+              const cachedMip = canBlitTranslated ? frameCache.getNearestMip(preTop, scale) : undefined;
+              if (cachedMip && preReach && currReach) {
+                const dx = currReach.x - preReach.x;
+                const dy = currReach.y - preReach.y;
+                surfaceCanvas.drawImageRectOptions(
+                  cachedMip.image,
+                  ck.XYWHRect(0, 0, cachedMip.image.width(), cachedMip.image.height()),
+                  ck.XYWHRect(cachedMip.rect.x + dx, cachedMip.rect.y + dy, cachedMip.rect.w, cachedMip.rect.h),
+                  ck.FilterMode.Linear,
+                  ck.MipmapMode.None,
+                  dragPaint,
+                );
+              } else {
+                drawNode(getLiveCtx(), surfaceCanvas, top);
+              }
+            }
+          }
+          surfaceCanvas.restore();
+          releasePaint(ck, dragPaint);
+        }
+        settled = undefined;
+        const tEnd = performance.now();
+        spent = {
+          paint: Math.max(spent.paint, tEnd - t0),
+          compose: Math.max(spent.compose, 0),
+          painted: Math.max(spent.painted, 0),
+        };
+        return false;
+      }
+      forceExcludeTopDragKey = dragKey;
+      dropDragBackdrop();
+      }
+    }
+  }
+
+  // Detect scene / environment changes and perform surgical cache invalidation.
+  if (!shown || shown.scene !== s || (preDrag && !isDragging) || shown.pages !== pagesVersion || shown.shaders !== shadersVersion || shown.bg !== bg || shown.dpr !== dpr) {
+    const bounds = sceneBounds(s, boundsCache, engine.text);
+    const prevScene = preDrag && !isDragging ? preDrag.scene : shown?.scene;
+    const prevBounds = preDrag && !isDragging ? preDrag.bounds : shown?.bounds;
+    if (!isDragging) preDrag = undefined;
+    if (!shown || shown.bg !== bg || shown.dpr !== dpr || shown.shaders !== shadersVersion) {
+      if (shown && shown.shaders !== shadersVersion) frameCache.clear();
+      else frameCache.invalidateImages();
+      dropDragBackdrop();
+      for (const b of behind.values()) b.image?.delete();
+      behind.clear();
+      settled = undefined;
+    } else if (prevScene && prevBounds && prevScene !== s) {
+      if (!varsEqual(prevScene.vars, s.vars)) {
+        frameCache.clear();
+        for (const b of behind.values()) b.image?.delete();
+        behind.clear();
+      } else {
+        const rects = damage(prevScene, prevBounds, s, bounds);
+        const dmg = withBehind(rects.filter(Boolean), bounds);
+        if (dmg.length) {
+          frameCache.invalidateChunks(dmg);
+          for (const [id, b] of behind) {
+            const own = bounds.own.get(id);
+            if (!own || dmg.some((r) => overlaps(r, own))) {
+              b.image?.delete();
+              behind.delete(id);
+            }
+          }
+        }
+        // Invalidate only changed top-level frames (preserving dense-frame tiles outside damage rects).
+        const oldById = new Map<string, TreeNode>();
+        for (const t of prevScene.tree.children) oldById.set(t.id, t);
+        const seen = new Set<string>();
+        for (const top of s.tree.children) {
+          seen.add(top.id);
+          const prev = oldById.get(top.id);
+          if (!prev || prev !== top || !sameBox(prevBounds.reach.get(top.id), bounds.reach.get(top.id))) {
+            frameCache.invalidateTop(top.id, dmg);
+          }
+        }
+        for (const oldId of oldById.keys()) {
+          if (!seen.has(oldId)) frameCache.invalidateTop(oldId);
+        }
+      }
+      if (shown.pages !== pagesVersion) {
+        const bIds = browserNodes(s.tree);
+        const bRects = bIds.map((id) => bounds.reach.get(id)).filter((b): b is Box => !!b);
+        if (bRects.length) frameCache.invalidateChunks(withBehind(bRects, bounds));
+        for (const top of s.tree.children) {
+          if (hasBrowser(top)) frameCache.invalidateTop(top.id);
+        }
+      }
+      settled = undefined;
+    } else if (shown.pages !== pagesVersion) {
+      const bIds = browserNodes(s.tree);
+      const bRects = bIds.map((id) => bounds.reach.get(id)).filter((b): b is Box => !!b);
+      if (bRects.length) frameCache.invalidateChunks(withBehind(bRects, bounds));
+      for (const top of s.tree.children) {
+        if (hasBrowser(top)) frameCache.invalidateTop(top.id);
+      }
+      settled = undefined;
+    }
+
     if (shown?.scene !== s) {
       sceneCount++;
       shaders.keepFields((id) => bounds.own.has(id));
     }
     shown = { scene: s, bounds, pages: pagesVersion, shaders: shadersVersion, bg, dpr };
   }
+
   const bounds = shown.bounds;
   animate(s, bounds, t0);
-  const surfaceNow = surface!;
-  const ox = Math.round(view.x * scale);
-  const oy = Math.round(view.y * scale);
-  const viewKey = `${ox},${oy},${scale},${el.width}x${el.height},${bg}`;
+
   pictureStore ??= new PictureStore(doc, {
     ck,
     surface: () => surface,
     fetch: (url) => bridge.pictureBytes(url),
     changed: (urls) => (urls.forEach((u) => pictureNews.add(u)), schedule()),
   });
-  // The view moved on: pictures it was waiting for and hasn't begun to load are asked for again by
-  // whatever is in view now, ahead of them.
+
+  const page: Box = { x: view.x, y: view.y, w: el.width / scale, h: el.height / scale };
+  const reachSpatial = getReachSpatial(s, bounds);
+  const visibleFrames = reachSpatial.queryRect(page);
+  const lowOverview = scale <= 0.05;
+
+  // Only rebuild visible image URL set and reprioritize PictureStore when visible frames changed.
+  // At ultra-low overview (scale <= 0.05, sub-16px thumbnails), skip PictureStore fetch/decode churn.
+  let visChanged = visibleFrames.length !== prevVisibleFrames.length || lowOverview !== prevScaleLow;
+  if (!visChanged) {
+    for (let i = 0; i < visibleFrames.length; i++) {
+      if (visibleFrames[i] !== prevVisibleFrames[i]) {
+        visChanged = true;
+        break;
+      }
+    }
+  }
+  if (visChanged) {
+    prevVisibleFrames = visibleFrames;
+    prevScaleLow = lowOverview;
+    const visibleImgUrls = new Set<string>();
+    if (!lowOverview) {
+      for (const top of visibleFrames) {
+        if (hasPictures(top)) {
+          for (const u of frameImageUrls(top)) visibleImgUrls.add(u);
+        }
+      }
+    }
+    lastVisibleImgUrls = visibleImgUrls;
+    pictureStore.prioritize(visibleImgUrls);
+  }
+  const visibleImgUrls = lastVisibleImgUrls;
+
   if (viewKey !== waitingFor.view && t0 - waitingFor.at > DROP_WAITING_MS) {
     waitingFor = { view: viewKey, at: t0 };
-    for (const url of pictureStore.dropWaiting()) pictureNews.add(url);
+    for (const url of pictureStore.dropWaiting(visibleImgUrls)) pictureNews.add(url);
   }
-  // Pictures that came (or came bigger): what shows them is painted again.
+
   if (pictureNews.size) {
-    const users = usersOf(s);
+    const users = topUsersOf(s);
+    const affectedTops = new Set<TreeNode>();
     const rects: Box[] = [];
-    for (const url of pictureNews) for (const id of users.get(url) ?? []) rects.push(bounds.reach.get(id)!);
+    for (const url of pictureNews) {
+      for (const top of users.get(url) ?? []) {
+        affectedTops.add(top);
+        const r = bounds.reach.get(top.id);
+        if (r) rects.push(r);
+      }
+    }
     pictureNews.clear();
-    if (rects.length) {
-      // What is kept of the page behind a shader may show them too.
+    if (affectedTops.size) {
       sceneCount++;
-      tiles.invalidate(withBehind(rects.filter(Boolean), bounds), t0);
+      const dmg = withBehind(rects, bounds);
+      frameCache.bumpFrameImages(affectedTops);
+      for (const top of affectedTops) frameCache.invalidateTop(top.id, dmg);
+      if (!lowOverview) frameCache.invalidateChunks(dmg);
+      dropDragBackdrop();
+      settled = undefined;
     }
   }
-  // Nothing changed since the last frame that had every tile in view painted and shown: show that
-  // frame's picture of the view again, without going through the tiles (only something on top moves).
-  if (settled && settled.key === viewKey && settled.version === tiles.version && composite?.image) {
-    surfaceNow.getCanvas().drawImage(composite.image, 0, 0, null);
-    return false;
-  }
+
   settled = undefined;
-  tileSurface ??= surfaceNow.makeSurface({ width: TILE, height: TILE, colorType: ck.ColorType.RGBA_8888, alphaType: ck.AlphaType.Premul, colorSpace: ck.ColorSpace.SRGB });
-  if (!tileSurface) return false;
-  tiles.begin();
-  const page = { x: view.x, y: view.y, w: el.width / scale, h: el.height / scale };
-  // While the zoom is changing, tiles are painted at the nearest whole step of it (a power of two) and
-  // shown scaled; at the zoom it comes to rest on, at that zoom exactly.
+
+  frameCache.beginFrame();
   if (lastView && lastView.scale !== scale) zoomedAt = t0;
   const zooming = t0 - zoomedAt < ZOOM_SETTLE_MS;
-  const paintScale = zooming ? 2 ** Math.round(Math.log2(scale)) : scale;
-  const inView = tiles.inView(page, scale, !zooming || paintScale === scale);
-  const toShow = paintScale === scale ? inView : tiles.inView(page, paintScale);
-  const context = drawContext(s, bounds);
-  // Drawn straight into a tile, at its scale: pictures no bigger than they show, nothing under half a pixel.
-  const live: DrawContext = { ...context, scale: paintScale, lod: true };
-  const background = ck.parseColorString(bg);
-  // The margin around the view, painted once the view itself is: what comes into view next is there
-  // already. First the part the view is heading for.
-  const pad = AROUND / paintScale;
-  const inside = new Set(toShow);
-  const around = tiles.inView({ x: page.x - pad, y: page.y - pad, w: page.w + 2 * pad, h: page.h + 2 * pad }, paintScale).filter((t) => !inside.has(t));
-  const moved = lastView && lastView.scale === scale ? { x: ox - lastView.ox, y: oy - lastView.oy } : { x: 0, y: 0 };
-  lastView = { ox, oy, scale };
-  const lead = (d: number) => Math.max(-AROUND, Math.min(AROUND, d * LEAD_FRAMES));
-  const k = paintScale / scale;
-  const ahead = { i: ((ox + el.width / 2 + lead(moved.x)) * k) / TILE - 0.5, j: ((oy + el.height / 2 + lead(moved.y)) * k) / TILE - 0.5 };
-  let painted = 0;
-  for (const t of [...tiles.toPaint(toShow), ...tiles.toPaint(around, ahead)]) {
-    if (painted && (painted >= MOST_TILES || performance.now() - t0 > BUDGET_MS)) break;
-    tiles.painted(t, paintTile(s, bounds, context, live, t.i, t.j, paintScale, background));
-    painted++;
-  }
-  const tPainted = performance.now();
-  const holding = tiles.commit(inView, performance.now());
-  // The view put together from its tiles once (another zoom's tiles, scaled, where this zoom's aren't
-  // painted yet), and drawn as one picture in every frame until a tile in it or the view itself changes.
-  const view$ = viewPicture(surfaceNow, viewKey, inView, scale, ox, oy, background);
-  if (view$) surfaceNow.getCanvas().drawImage(view$, 0, 0, null);
-  const tComposed = performance.now();
-  spent = { paint: Math.max(spent.paint, tPainted - t0), compose: Math.max(spent.compose, tComposed - tPainted), painted: Math.max(spent.painted, painted) };
-  tiles.evict();
-  const more = holding || zooming || inView.some((t) => t.dirty) || toShow.some((t) => t.dirty) || around.some((t) => t.dirty);
-  // Tiles in view with nothing to show at their middle: neither their own picture nor one from another zoom.
+  const moved = lastView && lastView.scale === scale ? { x: (view.x - lastView.x) * scale, y: (view.y - lastView.y) * scale } : { x: 0, y: 0 };
+  const isPanning = !zooming && (Math.abs(moved.x) > 0.01 || Math.abs(moved.y) > 0.01);
+  if (isPanning) pannedAt = t0;
+  const recentlyPanning = !zooming && t0 - pannedAt < PAN_SETTLE_MS;
+  if (recentlyPanning) scheduleSettle(Math.max(16, PAN_SETTLE_MS - (t0 - pannedAt) + 4));
+  lastView = { x: view.x, y: view.y, scale, viewKey };
+
+  const baseContext = drawContext(s, bounds, reachSpatial);
+  const context: DrawContext = lowOverview
+    ? {
+        ...baseContext,
+        pictures: (url, wanted) => (wanted < 16 ? pictureStore!.peek(url, wanted) : pictureStore!.get(url, wanted)),
+      }
+    : baseContext;
+  const liveCtx: DrawContext = { ...context, scale, lod: true };
+  const readsBehindTops = getReadsBehindTops(s, bounds);
+  const isLiveFrame = (top: TreeNode) =>
+    moving.tops.has(top.id) || hasBrowser(top) || hasShaders(top) || readsBehindTops.has(top.id);
+  const isChunkLiveFrame = (top: TreeNode) =>
+    moving.tops.has(top.id) || (!lowOverview && (hasBrowser(top) || hasShaders(top)));
+  const bgColor = ck.parseColorString(bg);
+
+  const surfaceCanvas = surfaceNow.getCanvas();
+  const blitPaint = acquirePaint(ck);
+  let built = 0;
+  let more = false;
+  let hasLoading = false;
   bare = 0;
-  for (const t of inView) {
-    if (t.image !== undefined) continue;
-    const r = tileRect(t.i, t.j, scale);
-    if (!tiles.coveredAt(r.x + r.w / 2, r.y + r.h / 2, scale)) bare++;
+
+  const drawLiveLod = (top: TreeNode, cullRect: Box, targetCanvas: Canvas = surfaceCanvas) => {
+    let sawLoad = false;
+    drawNode(
+      {
+        ...liveCtx,
+        cull: { rect: cullRect, reach: (id) => bounds.reach.get(id) },
+        pictures: context.pictures
+          ? (url, wanted) => {
+              const r = context.pictures!(url, wanted);
+              if (r === "loading") sawLoad = true;
+              return r;
+            }
+          : undefined,
+      },
+      targetCanvas,
+      top,
+    );
+    if (sawLoad) hasLoading = true;
+  };
+
+  const drawLivePictureOrNode = (top: TreeNode, reach: Box, cullRect: Box) => {
+    if (!zooming && !moving.tops.has(top.id) && !hasBrowser(top) && !hasShaders(top) && descendantCount(top) <= DENSE_FRAME_DESCENDANTS) {
+      const picScale = scale <= 0.25 ? Math.round(scale * 1e6) / 1e6 : 0;
+      const picKey = `${shaders!.scale}|${pagesVersion}|${frameCache.imageKeyFor(top)}|${picScale}`;
+      const rec = frameCache.getOrRecordPicture(ck, top, reach, picKey, { ...context, scale }, scale <= 0.25);
+      if (rec.loading) hasLoading = true;
+      surfaceCanvas.drawPicture(rec.picture);
+      if (rec.ephemeral) rec.picture.delete();
+      return;
+    }
+    drawLiveLod(top, cullRect);
+  };
+
+  // Active drag/resize fast path: retain static backdrop of non-edited frames, draw ONLY edited frame(s) live.
+  if (isDragging && el.width > 0 && el.height > 0) {
+    const sel = store.get().selection;
+    const liveEditTops = new Set<string>();
+    for (const id of sel) {
+      const top = findTopForId(s, id);
+      liveEditTops.add(top ? top.id : id);
+    }
+    const excludeKey = [...liveEditTops].sort().join(",");
+    const dragKey = `${viewKey}|${excludeKey}|${shadersVersion}|${pagesVersion}`;
+    const selSet = new Set(sel);
+    const useNestedDragExclude =
+      dragKey !== forceExcludeTopDragKey &&
+      sel.length > 0 &&
+      !sel.some((id) => liveEditTops.has(id)) &&
+      visibleFrames.some((t) => liveEditTops.has(t.id) && !hasBrowser(t));
+    if (!dragBackdrop || dragBackdrop.w !== el.width || dragBackdrop.h !== el.height) {
+      dropDragBackdrop();
+      const surf = makeOffscreen(el.width, el.height);
+      if (surf) dragBackdrop = { surface: surf, w: el.width, h: el.height, image: null, key: "", nestedExclude: false };
+    }
+    if (dragBackdrop && (!dragBackdrop.image || dragBackdrop.key !== dragKey)) {
+      dragBackdrop.image?.delete();
+      dragBackdrop.image = null;
+      const dc = dragBackdrop.surface.getCanvas();
+      dc.clear(bgColor);
+      dc.save();
+      dc.scale(scale, scale);
+      dc.translate(-view.x, -view.y);
+      const tier = pickMipScale(scale);
+      const chunkKeyDrag = `${bg}|${shadersVersion}|${pagesVersion}`;
+      for (const top of visibleFrames) {
+        if (liveEditTops.has(top.id)) {
+          if (useNestedDragExclude) {
+            drawNode({ ...liveCtx, exclude: selSet, cull: { rect: page, reach: (id) => bounds.reach.get(id) } }, dc, top);
+          }
+          continue;
+        }
+        const reach = bounds.reach.get(top.id);
+        if (!reach) continue;
+        const mip = frameCache.getNearestMip(top, tier ?? scale);
+        if (mip) {
+          dc.drawImageRectOptions(
+            mip.image,
+            ck.XYWHRect(0, 0, mip.image.width(), mip.image.height()),
+            ck.XYWHRect(mip.rect.x, mip.rect.y, mip.rect.w, mip.rect.h),
+            ck.FilterMode.Linear,
+            ck.MipmapMode.None,
+            blitPaint,
+          );
+          continue;
+        }
+        const tiles = tier !== undefined ? frameCache.findStandInFrameTile(top, tier, "", true) : [];
+        if (tiles.length > 0) {
+          for (const tl of tiles) {
+            if (!overlaps(tl.rect, page)) continue;
+            dc.drawImageRectOptions(
+              tl.image,
+              ck.XYWHRect(0, 0, tl.image.width(), tl.image.height()),
+              ck.XYWHRect(tl.rect.x, tl.rect.y, tl.rect.w, tl.rect.h),
+              ck.FilterMode.Linear,
+              ck.MipmapMode.None,
+              blitPaint,
+            );
+          }
+          continue;
+        }
+        const chunks = frameCache.findStandInChunks(reach, scale, chunkKeyDrag);
+        if (chunks.length > 0) {
+          dc.save();
+          dc.clipRect(ck.XYWHRect(reach.x - 1, reach.y - 1, reach.w + 2, reach.h + 2), ck.ClipOp.Intersect, false);
+          for (const sc of chunks) {
+            dc.drawImageRectOptions(
+              sc.image,
+              ck.XYWHRect(0, 0, sc.image.width(), sc.image.height()),
+              ck.XYWHRect(sc.rect.x, sc.rect.y, sc.rect.w, sc.rect.h),
+              ck.FilterMode.Linear,
+              ck.MipmapMode.None,
+              blitPaint,
+            );
+          }
+          dc.restore();
+          continue;
+        }
+        drawLiveLod(top, page, dc);
+      }
+      dc.restore();
+      dragBackdrop.image = dragBackdrop.surface.makeImageSnapshot();
+      dragBackdrop.key = dragKey;
+      dragBackdrop.nestedExclude = useNestedDragExclude;
+    }
+    if (dragBackdrop?.image) {
+      surfaceCanvas.drawImage(dragBackdrop.image, 0, 0, null);
+      surfaceCanvas.save();
+      surfaceCanvas.scale(scale, scale);
+      surfaceCanvas.translate(-view.x, -view.y);
+      if (dragBackdrop.nestedExclude) {
+        for (const top of visibleFrames) {
+          if (!liveEditTops.has(top.id)) continue;
+          for (const id of sel) {
+            const path = findNodePath(top, id, []);
+            if (!path) continue;
+            const node = path[path.length - 1]!;
+            surfaceCanvas.save();
+            for (let ai = 0; ai < path.length - 1; ai++) {
+              const anc = path[ai]!;
+              if (anc.props.clip) {
+                const ab = bounds.own.get(anc.id);
+                if (ab) surfaceCanvas.clipRect(ck.XYWHRect(ab.x, ab.y, ab.w, ab.h), ck.ClipOp.Intersect, false);
+              }
+            }
+            const vars = varsAt(top, id, s.vars);
+            drawNode({ ...liveCtx, vars, fastDrag: true, cull: { rect: page, reach: (nid) => bounds.reach.get(nid) } }, surfaceCanvas, node);
+            surfaceCanvas.restore();
+          }
+        }
+      } else {
+        for (const top of visibleFrames) {
+          if (!liveEditTops.has(top.id)) continue;
+          const reach = bounds.reach.get(top.id);
+          const mip = reach ? frameCache.getNearestMip(top, scale) : undefined;
+          if (mip && overlay.moving && !overlay.resizing && !hasBrowser(top) && !hasShaders(top) && !readsBehindTops.has(top.id)) {
+            surfaceCanvas.drawImageRectOptions(
+              mip.image,
+              ck.XYWHRect(0, 0, mip.image.width(), mip.image.height()),
+              ck.XYWHRect(mip.rect.x, mip.rect.y, mip.rect.w, mip.rect.h),
+              ck.FilterMode.Linear,
+              ck.MipmapMode.None,
+              blitPaint,
+            );
+          } else {
+            drawNode({ ...liveCtx, fastDrag: true, cull: { rect: page, reach: (nid) => bounds.reach.get(nid) } }, surfaceCanvas, top);
+          }
+        }
+      }
+      surfaceCanvas.restore();
+      releasePaint(ck, blitPaint);
+      const tEnd = performance.now();
+      spent = {
+        paint: Math.max(spent.paint, tEnd - t0),
+        compose: Math.max(spent.compose, 0),
+        painted: Math.max(spent.painted, 0),
+      };
+      return false;
+    }
+  } else {
+    forceExcludeTopDragKey = "";
+    if (dragBackdrop) dropDragBackdrop();
   }
-  if (!more && view$ && inView.every((t) => t.image !== undefined)) settled = { key: viewKey, version: tiles.version };
-  return more;
+
+  surfaceCanvas.save();
+  surfaceCanvas.scale(scale, scale);
+  surfaceCanvas.translate(-view.x, -view.y);
+
+  // Overview Chunk Mode: only for large multi-frame boards (> 40 frames); small files stay in Per-Frame Mipmap Mode.
+  if (s.tree.children.length > 40 && visibleFrames.length > 40 && scale <= 0.25) {
+    const chunkScale = zooming ? pickChunkScale(scale) : Math.round(scale * 1e6) / 1e6;
+    const chunkPx = overviewChunkSize(chunkScale);
+    const pageSize = chunkPx / chunkScale;
+    const i0 = Math.floor(page.x / pageSize);
+    const i1 = Math.ceil((page.x + page.w) / pageSize) - 1;
+    const j0 = Math.floor(page.y / pageSize);
+    const j1 = Math.ceil((page.y + page.h) / pageSize) - 1;
+    const ci = (i0 + i1) / 2;
+    const cj = (j0 + j1) / 2;
+    const coords: { i: number; j: number; dist: number }[] = [];
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        coords.push({ i, j, dist: Math.hypot(i - ci, j - cj) });
+      }
+    }
+    coords.sort((a, b) => a.dist - b.dist);
+    const chunkKey = `${bg}|${shadersVersion}|${pagesVersion}`;
+    const deadline = t0 + (zooming || recentlyPanning ? 1.5 : chunkScale <= 0.05 ? 28 : BUDGET_MS);
+    const maxChunkFrames = zooming || recentlyPanning ? 2 : chunkScale <= 0.05 ? 512 : 64;
+    let inViewUnfinished = false;
+    let sliceExhausted = false;
+
+    const blitChunkImage = (img: Image, rect: Box, imgScale: number) => {
+      const sx = (rect.x - view.x) * scale;
+      const sy = (rect.y - view.y) * scale;
+      const aligned =
+        Math.abs(imgScale - scale) < 1e-4 &&
+        Math.abs(sx - Math.round(sx)) < 0.02 &&
+        Math.abs(sy - Math.round(sy)) < 0.02;
+      surfaceCanvas.drawImageRectOptions(
+        img,
+        ck.XYWHRect(0, 0, img.width(), img.height()),
+        ck.XYWHRect(rect.x, rect.y, rect.w, rect.h),
+        aligned ? ck.FilterMode.Nearest : ck.FilterMode.Linear,
+        ck.MipmapMode.None,
+        blitPaint,
+      );
+    };
+
+    const overviewZoomStandIns = zooming ? new Set<{ image: Image; rect: Box; scale: number }>() : undefined;
+    const overviewZoomExacts: { image: Image; rect: Box; scale: number }[] = [];
+    const overviewZoomLives: { rect: Box; frames: TreeNode[] }[] = [];
+
+    for (const { i, j } of coords) {
+      const rect: Box = { x: i * pageSize, y: j * pageSize, w: pageSize, h: pageSize };
+      const chunkFrames = reachSpatial.queryRect(rect);
+      if (!chunkFrames.length) continue;
+
+      const hasLive = chunkFrames.some(isChunkLiveFrame);
+      const drawChunkLive = () => {
+        if (!hasLive) return;
+        if (zooming) {
+          overviewZoomLives.push({ rect, frames: chunkFrames });
+          return;
+        }
+        surfaceCanvas.save();
+        surfaceCanvas.clipRect(ck.XYWHRect(rect.x, rect.y, rect.w, rect.h), ck.ClipOp.Intersect, false);
+        for (const top of chunkFrames) if (isChunkLiveFrame(top)) drawLiveLod(top, rect);
+        surfaceCanvas.restore();
+      };
+
+      const chunk = frameCache.getChunk(chunkScale, i, j, chunkKey);
+      if (chunk) {
+        if (chunk.provisional) {
+          hasLoading = true;
+          more = true;
+        }
+        if (zooming) overviewZoomExacts.push(chunk);
+        else blitChunkImage(chunk.image, chunk.rect, chunk.scale);
+        drawChunkLive();
+        continue;
+      }
+
+      const standIns = frameCache.findStandInChunks(rect, chunkScale, chunkKey);
+
+      // During active zoom or active pan: blit existing stand-ins without synchronously building chunks.
+      if ((zooming || recentlyPanning) && standIns.length > 0) {
+        more = true;
+        inViewUnfinished = true;
+        if (zooming) {
+          for (const st of standIns) overviewZoomStandIns!.add(st);
+        } else {
+          surfaceCanvas.save();
+          surfaceCanvas.clipRect(ck.XYWHRect(rect.x, rect.y, rect.w, rect.h), ck.ClipOp.Intersect, false);
+          for (const st of standIns) blitChunkImage(st.image, st.rect, st.scale);
+          surfaceCanvas.restore();
+        }
+        drawChunkLive();
+        continue;
+      }
+
+      // During zooming or active pan, never run synchronous stepChunk if stand-ins exist, lowOverview, or pan budget spent.
+      const canBuildNow =
+        !zooming &&
+        !sliceExhausted &&
+        (!recentlyPanning
+          ? built === 0 || performance.now() < deadline
+          : !standIns.length && !lowOverview && built === 0 && performance.now() < t0 + 1.5);
+      if (canBuildNow) {
+        const hasBgBlur = chunkFrames.some((t) => readsBehindTops.has(t.id));
+        const res = frameCache.stepChunk(
+          ck,
+          makeOffscreen,
+          chunkScale,
+          i,
+          j,
+          chunkKey,
+          chunkFrames,
+          bounds,
+          context,
+          blitPaint,
+          isChunkLiveFrame,
+          deadline,
+          hasBgBlur ? bgColor : undefined,
+          maxChunkFrames,
+        );
+        built++;
+        if (res.done && res.entry) {
+          if (res.loading) {
+            hasLoading = true;
+            more = true;
+          }
+          blitChunkImage(res.entry.image, res.entry.rect, res.entry.scale);
+          drawChunkLive();
+          continue;
+        }
+        // Only hold 1 active partial chunk at a time so pendingChunks never thrashes at MAX_PENDING_CHUNKS.
+        sliceExhausted = true;
+        more = true;
+        inViewUnfinished = true;
+        if (standIns.length) {
+          surfaceCanvas.save();
+          surfaceCanvas.clipRect(ck.XYWHRect(rect.x, rect.y, rect.w, rect.h), ck.ClipOp.Intersect, false);
+          for (const st of standIns) blitChunkImage(st.image, st.rect, st.scale);
+          surfaceCanvas.restore();
+        }
+        drawChunkLive();
+        continue;
+      }
+
+      more = true;
+      inViewUnfinished = true;
+      if (standIns.length) {
+        if (zooming) {
+          for (const st of standIns) overviewZoomStandIns!.add(st);
+        } else {
+          surfaceCanvas.save();
+          surfaceCanvas.clipRect(ck.XYWHRect(rect.x, rect.y, rect.w, rect.h), ck.ClipOp.Intersect, false);
+          for (const st of standIns) blitChunkImage(st.image, st.rect, st.scale);
+          surfaceCanvas.restore();
+        }
+        drawChunkLive();
+      } else {
+        bare++;
+      }
+    }
+
+    if (zooming) {
+      for (const st of overviewZoomStandIns!) blitChunkImage(st.image, st.rect, st.scale);
+      for (const ex of overviewZoomExacts) blitChunkImage(ex.image, ex.rect, ex.scale);
+      for (const lv of overviewZoomLives) {
+        surfaceCanvas.save();
+        surfaceCanvas.clipRect(ck.XYWHRect(lv.rect.x, lv.rect.y, lv.rect.w, lv.rect.h), ck.ClipOp.Intersect, false);
+        for (const top of lv.frames) if (isChunkLiveFrame(top)) drawLiveLod(top, lv.rect);
+        surfaceCanvas.restore();
+      }
+    }
+
+    // Pre-warm immediate AROUND margin chunks on settle within 16ms budget without blocking settled (more = true).
+    if (!inViewUnfinished && !more && !zooming && !recentlyPanning && performance.now() < t0 + 16) {
+      const pad = Math.min(AROUND / scale, pageSize);
+      const ai0 = Math.floor((page.x - pad) / pageSize);
+      const ai1 = Math.ceil((page.x + page.w + pad) / pageSize) - 1;
+      const aj0 = Math.floor((page.y - pad) / pageSize);
+      const aj1 = Math.ceil((page.y + page.h + pad) / pageSize) - 1;
+      for (let j = aj0; j <= aj1 && performance.now() < t0 + 16; j++) {
+        for (let i = ai0; i <= ai1 && performance.now() < t0 + 16; i++) {
+          if (i >= i0 && i <= i1 && j >= j0 && j <= j1) continue;
+          if (frameCache.getChunk(chunkScale, i, j, chunkKey)) continue;
+          const rect: Box = { x: i * pageSize, y: j * pageSize, w: pageSize, h: pageSize };
+          const chunkFrames = reachSpatial.queryRect(rect);
+          if (!chunkFrames.length) continue;
+          const hasBgBlur = chunkFrames.some((t) => readsBehindTops.has(t.id));
+          const res = frameCache.stepChunk(ck, makeOffscreen, chunkScale, i, j, chunkKey, chunkFrames, bounds, context, blitPaint, isChunkLiveFrame, t0 + 16, hasBgBlur ? bgColor : undefined, 32);
+          built++;
+          if (!res.done) break;
+        }
+      }
+    }
+  } else {
+    // Per-frame DPR-aware Mipmap + Dense-Frame Spatial Tile mode.
+    // Match exact device scale at overview (<= 0.25) whenever not zooming so panned overview reuses 1:1 cached mips.
+    const tierScale = scale <= 0.25 && !zooming ? Math.round(scale * 1e6) / 1e6 : pickMipScale(scale);
+    const deadline = t0 + (recentlyPanning ? 4 : BUDGET_MS);
+    const chunkStandInKey = `${bg}|${shadersVersion}|${pagesVersion}`;
+    const zoomChunks = zooming ? new Set<{ image: Image; rect: Box; scale: number }>() : undefined;
+    const zoomMips: { image: Image; rect: Box; scale: number }[] = [];
+    const zoomLive: { top: TreeNode; reach: Box }[] = [];
+
+    const blitImage = (img: Image, rect: Box, imgScale: number) => {
+      const sx = (rect.x - view.x) * scale;
+      const sy = (rect.y - view.y) * scale;
+      const aligned =
+        Math.abs(imgScale - scale) < 1e-4 &&
+        Math.abs(sx - Math.round(sx)) < 0.02 &&
+        Math.abs(sy - Math.round(sy)) < 0.02;
+      surfaceCanvas.drawImageRectOptions(
+        img,
+        ck.XYWHRect(0, 0, img.width(), img.height()),
+        ck.XYWHRect(rect.x, rect.y, rect.w, rect.h),
+        aligned ? ck.FilterMode.Nearest : ck.FilterMode.Linear,
+        ck.MipmapMode.None,
+        blitPaint,
+      );
+    };
+
+    for (const top of visibleFrames) {
+      const reach = bounds.reach.get(top.id);
+      if (!reach) continue;
+
+      if (zooming) {
+        if (!moving.tops.has(top.id)) {
+          const imgKeyZ = frameCache.imageKeyFor(top);
+          const mipKeyZ = `${hasShaders(top) ? shaders!.scale : 0}|${hasBrowser(top) ? pagesVersion : 0}|${hasPictures(top) ? imgKeyZ : 0}|${dpr}`;
+          const nearest = frameCache.getNearestMip(top, tierScale ?? scale, mipKeyZ);
+          if (nearest) {
+            more = true;
+            zoomMips.push(nearest);
+            continue;
+          }
+          const standInChunksZ = frameCache.findStandInChunks(reach, scale, chunkStandInKey);
+          if (standInChunksZ.length > 0) {
+            more = true;
+            for (const sc of standInChunksZ) zoomChunks!.add(sc);
+            continue;
+          }
+          const standInTilesZ = frameCache.findStandInFrameTile(top, tierScale ?? scale, mipKeyZ, true);
+          if (standInTilesZ.length > 0) {
+            more = true;
+            for (const st of standInTilesZ) zoomMips.push(st);
+            continue;
+          }
+        }
+        zoomLive.push({ top, reach });
+        continue;
+      }
+
+      if (isLiveFrame(top)) {
+        drawLivePictureOrNode(top, reach, page);
+        continue;
+      }
+
+      if (tierScale === undefined) {
+        // Zoomed > 2.5x: render crisp vector directly.
+        drawLivePictureOrNode(top, reach, page);
+        continue;
+      }
+
+      const imgKey = frameCache.imageKeyFor(top);
+      const picKey = `${hasShaders(top) ? shaders!.scale : 0}|${hasBrowser(top) ? pagesVersion : 0}|${hasPictures(top) ? imgKey : 0}`;
+      const mipKey = `${picKey}|${dpr}`;
+      const rw = Math.ceil((reach.w + 2) * tierScale);
+      const rh = Math.ceil((reach.h + 2) * tierScale);
+      const isDense =
+        rw > frameCache.maxTextureSize ||
+        rh > frameCache.maxTextureSize ||
+        (descendantCount(top) > DENSE_FRAME_DESCENDANTS && scale > 0.25);
+
+      if (isDense) {
+        const tileScale = tierScale;
+        const pageSize = CHUNK_SIZE / tileScale;
+        const vx0 = Math.max(page.x, reach.x - 1);
+        const vy0 = Math.max(page.y, reach.y - 1);
+        const vx1 = Math.min(page.x + page.w, reach.x + reach.w + 1);
+        const vy1 = Math.min(page.y + page.h, reach.y + reach.h + 1);
+        if (vx1 <= vx0 || vy1 <= vy0) continue;
+        const ti0 = Math.floor(vx0 / pageSize);
+        const ti1 = Math.ceil(vx1 / pageSize) - 1;
+        const tj0 = Math.floor(vy0 / pageSize);
+        const tj1 = Math.ceil(vy1 / pageSize) - 1;
+
+        for (let tj = tj0; tj <= tj1; tj++) {
+          for (let ti = ti0; ti <= ti1; ti++) {
+            let tile = frameCache.getFrameTile(top, tileScale, ti, tj, mipKey);
+            if (!tile) {
+              const rect: Box = { x: ti * pageSize, y: tj * pageSize, w: pageSize, h: pageSize };
+              if (!zooming && !recentlyPanning && built === 0 && performance.now() < deadline) {
+                const res = frameCache.buildFrameTile(ck, makeOffscreen, top, bounds, tileScale, ti, tj, mipKey, context);
+                built++;
+                if (res.loading) {
+                  hasLoading = true;
+                  more = true;
+                  if (res.ephemeral) {
+                    blitImage(res.ephemeral, rect, tileScale);
+                    res.ephemeral.delete();
+                  }
+                  continue;
+                }
+                tile = res.entry;
+              }
+            }
+            if (tile) {
+              blitImage(tile.image, tile.rect, tile.scale);
+            } else {
+              more = true;
+              const rect: Box = { x: ti * pageSize, y: tj * pageSize, w: pageSize, h: pageSize };
+              const nearest = frameCache.getNearestMip(top, tileScale, mipKey);
+              if (nearest) {
+                surfaceCanvas.save();
+                surfaceCanvas.clipRect(ck.XYWHRect(rect.x, rect.y, rect.w, rect.h), ck.ClipOp.Intersect, false);
+                blitImage(nearest.image, nearest.rect, nearest.scale);
+                surfaceCanvas.restore();
+              } else {
+                const standInChunks = frameCache.findStandInChunks(rect, tileScale, chunkStandInKey);
+                if (standInChunks.length > 0) {
+                  surfaceCanvas.save();
+                  surfaceCanvas.clipRect(ck.XYWHRect(rect.x, rect.y, rect.w, rect.h), ck.ClipOp.Intersect, false);
+                  for (const sc of standInChunks) blitImage(sc.image, sc.rect, sc.scale);
+                  surfaceCanvas.restore();
+                } else {
+                  surfaceCanvas.save();
+                  surfaceCanvas.clipRect(ck.XYWHRect(rect.x, rect.y, rect.w, rect.h), ck.ClipOp.Intersect, false);
+                  drawLiveLod(top, rect);
+                  surfaceCanvas.restore();
+                }
+              }
+            }
+          }
+        }
+        continue;
+      }
+
+      // Normal frame: DPR-aware mipmap GPU Image.
+      let mip = frameCache.getMip(top, tierScale, mipKey);
+      if (!mip) {
+        const nearest = frameCache.getNearestMip(top, tierScale, mipKey);
+        const standInChunks = !nearest ? frameCache.findStandInChunks(reach, tierScale, chunkStandInKey) : [];
+        // Never run blocking synchronous buildMip during zooming or active pan; build at most 1 mip per settle frame.
+        const canBuildMip = !zooming && !recentlyPanning && built === 0;
+        if (canBuildMip) {
+          const res = frameCache.buildMip(ck, makeOffscreen, top, reach, tierScale, mipKey, picKey, context);
+          built++;
+          if (res.loading) {
+            hasLoading = true;
+            more = true;
+            if (res.loadingImage && res.loadingRect) {
+              blitImage(res.loadingImage, res.loadingRect, tierScale);
+              res.loadingImage.delete();
+            }
+            continue;
+          }
+          mip = res.entry;
+        }
+        if (!mip) {
+          more = true;
+          if (nearest) {
+            blitImage(nearest.image, nearest.rect, nearest.scale);
+          } else if (standInChunks.length > 0) {
+            surfaceCanvas.save();
+            surfaceCanvas.clipRect(ck.XYWHRect(reach.x - 1, reach.y - 1, reach.w + 2, reach.h + 2), ck.ClipOp.Intersect, false);
+            for (const sc of standInChunks) blitImage(sc.image, sc.rect, sc.scale);
+            surfaceCanvas.restore();
+          } else {
+            drawLiveLod(top, page);
+          }
+          continue;
+        }
+      }
+
+      blitImage(mip.image, mip.rect, mip.scale);
+    }
+
+    if (zooming) {
+      for (const sc of zoomChunks!) blitImage(sc.image, sc.rect, sc.scale);
+      for (const zm of zoomMips) blitImage(zm.image, zm.rect, zm.scale);
+      const zoomFallbackCtx: DrawContext = {
+        ...liveCtx,
+        backdrop: undefined,
+        shaders: undefined,
+        cull: { rect: page, reach: (id) => bounds.reach.get(id) },
+      };
+      for (const zl of zoomLive) drawNode(zoomFallbackCtx, surfaceCanvas, zl.top);
+    }
+
+    // Pre-warm immediate adjacent frames on settle if budget remains (no background scheduleSlow contention).
+    if (!more && !zooming && !recentlyPanning && scale > 0.25 && tierScale !== undefined && performance.now() < t0 + 12) {
+      const pad = Math.min(AROUND_PAN / scale, Math.max(page.w, page.h));
+      const aroundBox: Box = { x: page.x - pad, y: page.y - pad, w: page.w + 2 * pad, h: page.h + 2 * pad };
+      const aroundFrames = reachSpatial.queryRect(aroundBox);
+      const vcx = page.x + page.w / 2;
+      const vcy = page.y + page.h / 2;
+      aroundFrames.sort((a, b) => {
+        const ra = bounds.reach.get(a.id);
+        const rb = bounds.reach.get(b.id);
+        const da = ra ? Math.hypot(ra.x + ra.w / 2 - vcx, ra.y + ra.h / 2 - vcy) : Infinity;
+        const db = rb ? Math.hypot(rb.x + rb.w / 2 - vcx, rb.y + rb.h / 2 - vcy) : Infinity;
+        return da - db;
+      });
+      for (const top of aroundFrames) {
+        if (performance.now() >= t0 + 12) break;
+        const reach = bounds.reach.get(top.id);
+        if (!reach || overlaps(reach, page) || isLiveFrame(top)) continue;
+        if (descendantCount(top) > DENSE_FRAME_DESCENDANTS) continue;
+        const rw = Math.ceil((reach.w + 2) * tierScale);
+        const rh = Math.ceil((reach.h + 2) * tierScale);
+        if (rw > frameCache.maxTextureSize || rh > frameCache.maxTextureSize) continue;
+        const imgKey = frameCache.imageKeyFor(top);
+        const picKey = `${hasShaders(top) ? shaders!.scale : 0}|${hasBrowser(top) ? pagesVersion : 0}|${hasPictures(top) ? imgKey : 0}`;
+        const mipKey = `${picKey}|${dpr}`;
+        if (frameCache.getMip(top, tierScale, mipKey)) continue;
+        frameCache.buildMip(ck, makeOffscreen, top, reach, tierScale, mipKey, picKey, context);
+        built++;
+      }
+    }
+  }
+
+  surfaceCanvas.restore();
+  releasePaint(ck, blitPaint);
+
+  const tPainted = performance.now();
+  frameCache.evict();
+
+  const visiblePending = visibleImgUrls.size > 0 && pictureStore.hasPendingFor(visibleImgUrls);
+  const doneNow = !more && !zooming && !recentlyPanning && !hasLoading && !visiblePending && !pictureNews.size;
+
+  const tComposed = performance.now();
+  spent = {
+    paint: Math.max(spent.paint, tPainted - t0),
+    compose: Math.max(spent.compose, tComposed - tPainted),
+    painted: Math.max(spent.painted, built),
+  };
+
+  if (doneNow) settled = { key: viewKey, version: frameCache.version };
+  return more || zooming || hasLoading || visiblePending;
 }
 
-/** How many tiles in view showed the bare canvas in the last frame: not painted at this zoom, and none from another zoom to stand in. */
+/** How many tiles in view showed the bare canvas in the last frame. */
 let bare = 0;
-/** The longest a frame spent painting tiles and putting the view together since last asked (canvasState), in ms. */
+/** The longest a frame spent painting and compositing since last asked (canvasState), in ms. */
 let spent = { paint: 0, compose: 0, painted: 0 };
-
-/** The last frame whose view was whole (every tile in it painted and shown): its view and tiles' version. */
+/** The last frame whose view was whole and settled. */
 let settled: { key: string; version: number } | undefined;
 
-/** The whole view as one picture (on the canvas's GPU), and what it was made from. */
-let composite: { surface: Surface; w: number; h: number; image: Image | null } | undefined;
-const composed = new ViewComposite<Image>();
-
-function dropComposite(): void {
-  composite?.image?.delete();
-  composite?.surface.delete();
-  composite = undefined;
-  composed.reset();
-}
-
-function viewPicture(on: Surface, key: string, inView: Tile<Image>[], scale: number, ox: number, oy: number, background: Float32Array): Image | null {
+function drawContext(s: Scene, bounds: Bounds, reachSpatial: SpatialIndex<TreeNode>): DrawContext {
   const { ck } = engine;
-  if (!composite || composite.w !== el.width || composite.h !== el.height) {
-    dropComposite();
-    const made = on.makeSurface({ width: el.width, height: el.height, colorType: ck.ColorType.RGBA_8888, alphaType: ck.AlphaType.Premul, colorSpace: ck.ColorSpace.SRGB });
-    if (!made) return null;
-    composite = { surface: made, w: el.width, h: el.height, image: null };
-  }
-  if (composite.image && !composed.changed(key, inView)) return composite.image;
-  if (!composite.image) composed.changed(key, inView);
-  // Let go of the last picture first: drawing on a surface while a picture of it lives copies the surface.
-  composite.image?.delete();
-  composite.image = null;
-  const canvas = composite.surface.getCanvas();
-  canvas.clear(background);
-  const paint = new ck.Paint();
-  for (const t of inView) {
-    if (t.image) continue;
-    const r = tileRect(t.i, t.j, scale);
-    const dst = ck.XYWHRect(t.i * TILE - ox, t.j * TILE - oy, TILE, TILE);
-    canvas.save();
-    canvas.clipRect(dst, ck.ClipOp.Intersect, false);
-    for (const { level, tile } of tiles.standIns(r, scale)) {
-      const k = scale / level.scale;
-      canvas.drawImageRectOptions(tile.image!, ck.XYWHRect(0, 0, TILE, TILE), ck.XYWHRect(tile.i * TILE * k - ox, tile.j * TILE * k - oy, TILE * k, TILE * k), ck.FilterMode.Linear, ck.MipmapMode.None, paint);
-    }
-    canvas.restore();
-  }
-  for (const t of inView) if (t.image) canvas.drawImage(t.image, t.i * TILE - ox, t.j * TILE - oy, paint);
-  paint.delete();
-  composite.image = composite.surface.makeImageSnapshot();
-  return composite.image;
-}
-
-/** One tile: the canvas colour, then every top-level frame reaching it. */
-function paintTile(s: Scene, bounds: Bounds, context: DrawContext, live: DrawContext, i: number, j: number, scale: number, background: Float32Array): Image {
-  const r = tileRect(i, j, scale);
-  const c = tileSurface!.getCanvas();
-  c.save();
-  c.clear(background);
-  c.scale(scale, scale);
-  c.translate(-r.x, -r.y);
-  for (const top of s.tree.children) {
-    const reach = bounds.reach.get(top.id);
-    if (!reach || !overlaps(reach, r)) continue;
-    // A frame with a moving shader is drawn afresh (only what reaches the tile), and so is one with
-    // pictures: a recording would ask for every picture in the frame, at no size in particular, and
-    // be made again as each came. The rest are replayed.
-    if (moving.tops.has(top.id) || hasPictures(top)) drawNode({ ...live, cull: { rect: r, reach: (id) => bounds.reach.get(id) } }, c, top);
-    else c.drawPicture(pictureOf(top, context, bounds));
-  }
-  c.restore();
-  return tileSurface!.makeImageSnapshot();
-}
-
-function pictureOf(top: TreeNode, context: DrawContext, bounds: Bounds): SkPicture {
-  const { ck } = engine;
-  const key = `${hasShaders(top) ? shaders!.scale : 0}|${hasBrowser(top) ? pagesVersion : 0}`;
-  const known = pictures.get(top);
-  if (known?.key === key) return known.picture;
-  known?.picture.delete();
-  const recorder = new ck.PictureRecorder();
-  const reach = bounds.reach.get(top.id) ?? { x: -1e7, y: -1e7, w: 2e7, h: 2e7 };
-  // With a bounds tree: a tile replays only what reaches it, not the whole frame.
-  const c = recorder.beginRecording(ck.XYWHRect(reach.x - 1, reach.y - 1, reach.w + 2, reach.h + 2), true);
-  drawNode(context, c, top);
-  const picture = recorder.finishRecordingAsPicture();
-  recorder.delete();
-  pictures.set(top, { key, picture });
-  return picture;
-}
-
-function drawContext(s: Scene, bounds: Bounds): DrawContext {
-  const { ck } = engine;
+  const spatialFn = (parent: TreeNode) => childSpatialIndex(bounds, parent, bounds.reach as BoxLookup);
   const context: DrawContext = {
     ck,
     text: engine.text,
@@ -768,10 +1863,17 @@ function drawContext(s: Scene, bounds: Bounds): DrawContext {
     pages: pageImage,
     scripts: scriptOutput,
     shaders: shaders!,
-    surface: (w, h) => surface?.makeSurface({ width: w, height: h, colorType: ck.ColorType.RGBA_8888, alphaType: ck.AlphaType.Premul, colorSpace: ck.ColorSpace.SRGB }) ?? null,
+    spatial: spatialFn,
+    surface: (w, h) =>
+      surface?.makeSurface({
+        width: Math.max(1, Math.min(frameCache.maxTextureSize, w)),
+        height: Math.max(1, Math.min(frameCache.maxTextureSize, h)),
+        colorType: ck.ColorType.RGBA_8888,
+        alphaType: ck.AlphaType.Premul,
+        colorSpace: ck.ColorSpace.SRGB,
+      }) ?? null,
   };
-  // What's behind a node: the page drawn into a picture of its box, up to the node. Kept until the
-  // scene changes (or, under a moving shader, its clock does).
+  // What's behind a node: the page drawn into a picture of its box, up to the node (spatially culled).
   context.backdrop = (node, box) => {
     const under = moving.ids.filter((id) => id !== node.id && overlapsOwn(bounds, id, box)).map((id) => moving.clocks.get(id) ?? 0);
     const key = `${sceneCount}|${box.x},${box.y},${box.w},${box.h}|${shaders!.scale}|${under.join(",")}`;
@@ -784,7 +1886,9 @@ function drawContext(s: Scene, bounds: Bounds): DrawContext {
       shaders!.scale,
       (o) => {
         const stop = { id: node.id, hit: false };
-        for (const frame of s.tree.children) drawNode({ ...context, scale: shaders!.scale, stop, cull: { rect: box, reach: (id) => bounds.reach.get(id) } }, o, frame);
+        for (const frame of reachSpatial.queryRect(box)) {
+          drawNode({ ...context, scale: shaders!.scale, stop, cull: { rect: box, reach: (id) => bounds.reach.get(id) } }, o, frame);
+        }
       },
       context.surface,
     );
@@ -799,21 +1903,42 @@ const overlapsOwn = (b: Bounds, id: string, box: Box) => {
   return !!own && overlaps(own, box);
 };
 
-/** The selection's moving shaders: which they are, their clocks, and the tiles they damage. */
+/** The selection's moving shaders: which they are, their clocks, and the frames they damage. */
 function animate(s: Scene, bounds: Bounds, now: number): void {
   const ids: string[] = [];
   const tops = new Set<string>();
-  const sel = new Set(store.get().selection);
+  const sel = store.get().selection;
   // Nothing selected and nothing moving: no shader moves, and the tree needn't be walked.
-  if (!sel.size && !moving.ids.length && !moving.tops.size) return;
-  const walk = (n: TreeNode, top: string, inside: boolean) => {
-    const here = inside || sel.has(n.id);
-    if (here && readsTime(n)) (ids.push(n.id), tops.add(top));
-    n.children.forEach((c) => walk(c, top, here));
+  if (!sel.length && !moving.ids.length && !moving.tops.size) return;
+  const ext = s as SceneWithExtras;
+  const visited = new Set<string>();
+  const walkSubtree = (n: TreeNode, topId: string) => {
+    if (visited.has(n.id)) return;
+    visited.add(n.id);
+    if (readsTime(n)) (ids.push(n.id), tops.add(topId));
+    for (let i = 0; i < n.children.length; i++) walkSubtree(n.children[i]!, topId);
   };
-  for (const top of s.tree.children) walk(top, top.id, false);
-  // A frame whose shaders stopped moving is recorded again, still, at their clocks' time.
-  for (const id of moving.tops) if (!tops.has(id)) pictures.delete(s.tree.children.find((t) => t.id === id)!);
+  if (shaders && sel.length) {
+    if (ext.index?.byId && ext.index.topOf) {
+      for (const id of sel) {
+        const node = ext.index.byId.get(id);
+        const top = ext.index.topOf.get(id);
+        if (!node || !top || !hasShaders(top)) continue;
+        walkSubtree(node, top.id);
+      }
+    } else {
+      const selSet = new Set(sel);
+      const walkFallback = (n: TreeNode, topId: string, inside: boolean) => {
+        const here = inside || selSet.has(n.id);
+        if (here && readsTime(n)) (ids.push(n.id), tops.add(topId));
+        for (let i = 0; i < n.children.length; i++) walkFallback(n.children[i]!, topId, here);
+      };
+      for (const top of s.tree.children) {
+        if (hasShaders(top)) walkFallback(top, top.id, false);
+      }
+    }
+  }
+  for (const id of moving.tops) if (!tops.has(id)) frameCache.invalidateTop(id);
   const started = !moving.ids.length && ids.length;
   moving.ids = ids;
   moving.tops = tops;
@@ -822,13 +1947,13 @@ function animate(s: Scene, bounds: Bounds, now: number): void {
   moving.owed += now - moving.last;
   moving.last = now;
   const reach = ids.map((id) => bounds.reach.get(id)).filter((b): b is Box => !!b);
-  // Back-pressure: time moves on only once the last step is painted everywhere it shows.
   const page = { x: view.x, y: view.y, w: el.width / (view.zoom * (devicePixelRatio || 1)), h: el.height / (view.zoom * (devicePixelRatio || 1)) };
   if (!reach.some((r) => overlaps(r, page))) return;
-  if (tiles.pendingUnder(reach, view.zoom * (devicePixelRatio || 1))) return;
   for (const id of ids) moving.clocks.set(id, (moving.clocks.get(id) ?? 0) + moving.owed / 1000);
   moving.owed = 0;
-  tiles.invalidate(withBehind(reach, bounds), now);
+  const dmg = withBehind(reach, bounds);
+  for (const id of tops) frameCache.invalidateTop(id, dmg);
+  frameCache.invalidateChunks(dmg);
 }
 
 /** Whether a node has a shader that reads the time. */
@@ -839,29 +1964,6 @@ function readsTime(n: TreeNode): boolean {
 }
 const list = (v: unknown): unknown[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 
-const shaderTops = new WeakMap<TreeNode, boolean>();
-/** Whether anything in the frame has a shader fill or effect. */
-function hasShaders(n: TreeNode): boolean {
-  let known = shaderTops.get(n);
-  if (known === undefined) {
-    const has = (v: unknown) => list(v).some((f) => !!f && typeof f === "object" && (f as { type?: string }).type === "shader");
-    known = has(n.props.fill) || has(n.props.effect) || n.children.some(hasShaders);
-    shaderTops.set(n, known);
-  }
-  return known;
-}
-const browserTops = new WeakMap<TreeNode, boolean>();
-function hasBrowser(n: TreeNode): boolean {
-  let known = browserTops.get(n);
-  if (known === undefined) browserTops.set(n, (known = n.type === "browser" || n.children.some(hasBrowser)));
-  return known;
-}
-function browserNodes(n: TreeNode, out: string[] = []): string[] {
-  if (n.type === "browser") out.push(n.id);
-  if (hasBrowser(n)) n.children.forEach((c) => browserNodes(c, out));
-  return out;
-}
-
 /** A frame an agent is building: a blue-violet tint growing towards the bottom, a slow sheen, a blue outline. */
 function drawGenerating(canvas: Canvas, b: Box | undefined) {
   if (!b) return;
@@ -870,8 +1972,7 @@ function drawGenerating(canvas: Canvas, b: Box | undefined) {
   const w = b.w * view.zoom;
   const h = b.h * view.zoom;
   const rect = ck.XYWHRect(x, y, w, h);
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   const tint = ck.Shader.MakeLinearGradient([x, y], [x, y + h], [ck.Color4f(...LIVE_RGB, 0), ck.Color4f(...LIVE_RGB, LIVE_TINT)], null, ck.TileMode.Clamp);
   paint.setShader(tint);
   canvas.drawRect(rect, paint);
@@ -897,7 +1998,7 @@ function drawGenerating(canvas: Canvas, b: Box | undefined) {
   paint.setStrokeWidth(2);
   paint.setColor(ck.parseColorString(LIVE));
   canvas.drawRect(ck.XYWHRect(Math.round(x) - 1, Math.round(y) - 1, Math.round(w) + 2, Math.round(h) + 2), paint);
-  paint.delete();
+  releasePaint(ck, paint);
 }
 
 /** A frame's label above its top-left corner: blue while it is selected or pointed at, a component's or copy's in its own colour. */
@@ -923,8 +2024,7 @@ function drawKindIcon(canvas: Canvas, name: string, colour: string, x: number, c
   // Lucide's shapes leave 2 of their 24 units clear on each side.
   const box = (KIND_ICON * ICON_GRID) / (ICON_GRID - 4);
   const k = box / ICON_GRID;
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   paint.setStyle(ck.PaintStyle.Stroke);
   paint.setStrokeWidth(ICON_LINE);
   paint.setStrokeCap(ck.StrokeCap.Round);
@@ -935,7 +2035,7 @@ function drawKindIcon(canvas: Canvas, name: string, colour: string, x: number, c
   canvas.scale(k, k);
   canvas.drawPath(path, paint);
   canvas.restore();
-  paint.delete();
+  releasePaint(ck, paint);
 }
 
 /** The sparkle before "Generating": a four-point star with a small one above it. */
@@ -945,22 +2045,21 @@ function drawSparkle(canvas: Canvas, cx: number, cy: number) {
     const k = r * 0.28;
     return [x, y - r, x + k, y - k, x + r, y, x + k, y + k, x, y + r, x - k, y + k, x - r, y, x - k, y - k];
   };
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   paint.setColor(ck.parseColorString(LIVE));
   for (const pts of [star(cx, cy + 1, 5), star(cx + 5, cy - 4, 2.5)]) {
     const path = new ck.PathBuilder().addPolygon(pts, true).detachAndDelete();
     canvas.drawPath(path, paint);
     path.delete();
   }
-  paint.delete();
+  releasePaint(ck, paint);
 }
 
 function outline(canvas: Canvas, b: Box | undefined, look: { color: string; dashed: boolean } = { color: SELECT, dashed: false }) {
   if (!b) return;
   const { ck } = engine;
   const [x, y] = toScreen(b.x, b.y);
-  const paint = new ck.Paint();
+  const paint = acquirePaint(ck);
   paint.setColor(ck.parseColorString(look.color));
   paint.setStyle(ck.PaintStyle.Stroke);
   paint.setStrokeWidth(1);
@@ -968,8 +2067,9 @@ function outline(canvas: Canvas, b: Box | undefined, look: { color: string; dash
   const dash = look.dashed ? ck.PathEffect.MakeDash([4, 3], 0) : null;
   if (dash) paint.setPathEffect(dash);
   canvas.drawRect(ck.XYWHRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(b.w * view.zoom), Math.round(b.h * view.zoom)), paint);
+  paint.setPathEffect(null);
   dash?.delete();
-  paint.delete();
+  releasePaint(ck, paint);
 }
 
 /**
@@ -991,9 +2091,8 @@ function drawSelection(canvas: Canvas, s: Scene, ids: string[]) {
   const [x, y] = toScreen(b.x, b.y);
   const w = b.w * view.zoom;
   const h = b.h * view.zoom;
-  const fill = new ck.Paint();
-  fill.setAntiAlias(true);
-  const stroke = new ck.Paint();
+  const fill = acquirePaint(ck);
+  const stroke = acquirePaint(ck);
   stroke.setStyle(ck.PaintStyle.Stroke);
   stroke.setStrokeWidth(1);
   stroke.setColor(ck.parseColorString(look.color));
@@ -1005,7 +2104,7 @@ function drawSelection(canvas: Canvas, s: Scene, ids: string[]) {
       canvas.drawRect(r, fill);
       canvas.drawRect(r, stroke);
     }
-    const node = id ? findNode(tree, id) : undefined;
+    const node = id ? nodeIn(s, id) : undefined;
     if (node?.type === "rectangle" || node?.type === "frame") {
       for (const [hx, hy] of radiusHandles({ x, y, w, h })) {
         canvas.drawCircle(hx, hy, RADIUS_HANDLE / 2, fill);
@@ -1017,25 +2116,24 @@ function drawSelection(canvas: Canvas, s: Scene, ids: string[]) {
   drawPill(canvas, b, look.color);
   fill.setColor(ck.parseColorString(look.color));
   // A selected top-level frame shows a small badge outside its top-right corner.
-  if (id && !overlay.resizing && tree.children.some((f) => f.id === id)) {
+  if (id && !overlay.resizing && isTopLevel(tree, id)) {
     const bx = Math.round(x + w + 7);
     const by = Math.round(y + 7);
     canvas.drawRRect(ck.RRectXY(ck.XYWHRect(bx, by, BADGE, BADGE), 4, 4), fill);
-    const star = new ck.Paint();
+    const star = acquirePaint(ck);
     star.setColor(ck.WHITE);
     star.setStyle(ck.PaintStyle.Stroke);
     star.setStrokeWidth(1.5);
-    star.setAntiAlias(true);
     const cx = bx + BADGE / 2;
     const cy = by + BADGE / 2;
     for (const a of [0, 60, 120]) {
       const r = (a * Math.PI) / 180;
       canvas.drawLine(cx - Math.sin(r) * 4, cy - Math.cos(r) * 4, cx + Math.sin(r) * 4, cy + Math.cos(r) * 4, star);
     }
-    star.delete();
+    releasePaint(ck, star);
   }
-  fill.delete();
-  stroke.delete();
+  releasePaint(ck, fill);
+  releasePaint(ck, stroke);
 }
 
 // ---- Prototype links -------------------------------------------------------------------------------
@@ -1145,16 +2243,15 @@ function drawPill(canvas: Canvas, b: Box, color = SELECT) {
   const { ck } = engine;
   const [x, y] = toScreen(b.x, b.y);
   const label = uiText(`${Math.round(b.w)} × ${Math.round(b.h)}`, 12, "#ffffff");
-  label.layout(10000);
+  layoutUiPara(label, 10000);
   const pw = Math.ceil(label.getMaxIntrinsicWidth()) + 12;
   const px = Math.round(x + (b.w * view.zoom) / 2 - pw / 2);
   const py = Math.round(y + b.h * view.zoom + PILL_GAP);
-  const fill = new ck.Paint();
-  fill.setAntiAlias(true);
+  const fill = acquirePaint(ck);
   fill.setColor(ck.parseColorString(color));
   canvas.drawRRect(ck.RRectXY(ck.XYWHRect(px, py, pw, PILL_H), 4, 4), fill);
   canvas.drawParagraph(label, px + 6, py + (PILL_H - label.getHeight()) / 2);
-  fill.delete();
+  releasePaint(ck, fill);
 }
 
 /** Where a rectangle's corner-radius handles sit (screen coordinates), when it is big enough to show them. */
@@ -1167,8 +2264,7 @@ export function radiusHandles(r: Box): [number, number][] {
 /** The selection box, snapping guides, drop line, dragged outlines and the shape being drawn. */
 function drawOverlay(canvas: Canvas, s: Scene) {
   const { ck } = engine;
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   const rect = (b: Box) => {
     const [x, y] = toScreen(b.x, b.y);
     return ck.XYWHRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(b.w * view.zoom), Math.round(b.h * view.zoom));
@@ -1276,7 +2372,7 @@ function drawOverlay(canvas: Canvas, s: Scene) {
       canvas.drawCircle(x, y, 3.5, paint);
     }
   }
-  paint.delete();
+  releasePaint(ck, paint);
   if (overlay.editing) drawTextEditing(canvas, s);
 }
 
@@ -1289,19 +2385,18 @@ function drawCursor(canvas: Canvas, c: Cursor) {
   const [sx, sy] = toScreen(at.x, at.y);
   const x = sx + Math.sin(now / 650 + c.since) * 1.5;
   const y = sy + Math.sin(now / 830 + 1 + c.since) * 1.5;
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   const [r, g, b] = colorOf(c.color, {});
   paint.setColor(ck.Color4f(r, g, b, alpha));
   const path = new ck.PathBuilder().addPolygon([x, y, x + 4, y + 16, x + 7.5, y + 9.5, x + 14, y + 7], true).detachAndDelete();
   canvas.drawPath(path, paint);
   path.delete();
   const label = uiText(c.name, 11, "#ffffff", 600);
-  label.layout(200);
+  layoutUiPara(label, 200);
   const w = Math.ceil(label.getMaxIntrinsicWidth()) + 10;
   canvas.drawRRect(ck.RRectXY(ck.XYWHRect(x + 12, y + 14, w, 17), 3, 3), paint);
   canvas.drawParagraph(label, x + 17, y + 15);
-  paint.delete();
+  releasePaint(ck, paint);
 }
 
 function drawHighlight(canvas: Canvas, s: Scene) {
@@ -1374,10 +2469,11 @@ export function attach(canvasEl: HTMLCanvasElement): () => void {
     if (e.ctrlKey || e.metaKey || wheelZooms) {
       const dy = invertZoom ? -e.deltaY : e.deltaY;
       setZoom(view.zoom * Math.exp(-dy * 0.01), e.offsetX, e.offsetY);
-    }
-    else {
+    } else {
       view.x += (e.shiftKey ? e.deltaY : e.deltaX) / view.zoom;
       view.y += (e.shiftKey ? 0 : e.deltaY) / view.zoom;
+      pannedAt = performance.now();
+      settled = undefined;
       schedule();
     }
   };
@@ -1397,17 +2493,32 @@ export function attach(canvasEl: HTMLCanvasElement): () => void {
   };
 }
 
+let lastVisibleImgUrls = new Set<string>();
+
 /** For benchmarks and headless checks (scripts/bench-volume.ts): the view, and how the pictures are coming. */
 export function canvasState(reset = false) {
   const took = spent;
   if (reset) spent = { paint: 0, compose: 0, painted: 0 };
-  return { spent: took, view: { ...view }, size: el ? { width: el.clientWidth, height: el.clientHeight } : undefined, settled: !!settled && !pictureStore?.busy && !pictureNews.size, tiles: tiles.size, bare, pictures: pictureStore?.stats };
+  const fc = frameCache.stats;
+  const visiblePending = lastVisibleImgUrls.size > 0 && !!pictureStore?.hasPendingFor(lastVisibleImgUrls);
+  return {
+    spent: took,
+    view: { ...view },
+    size: el ? { width: el.clientWidth, height: el.clientHeight } : undefined,
+    settled: !!settled && !visiblePending && !pictureNews.size,
+    tiles: fc.mips + fc.chunks + fc.frameTiles,
+    bare,
+    pictures: pictureStore?.stats,
+  };
 }
 
 /** Sets the view directly (headless checks reproduce a capture's view this way). */
 export function setView(x: number, y: number, zoom: number): void {
   fitted = true;
   Object.assign(view, { x, y, zoom });
+  zoomedAt = -Infinity;
+  pannedAt = -Infinity;
+  settled = undefined;
   store.set({ zoom });
   schedule();
 }

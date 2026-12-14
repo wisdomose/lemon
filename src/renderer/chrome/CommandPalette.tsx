@@ -89,7 +89,7 @@ import { bridge, currentScene, doc, edit, history } from "../scene.js";
 import { store, useEditor, type Tool } from "../store.js";
 import { getSettings, setSetting, useSettings, type Settings } from "../settings.js";
 import { schedule, setZoom, zoomStep, zoomToFit } from "../canvas/canvas.js";
-import { index, parents, selectAll, selectChildren, selectParents, unionBox } from "../canvas/pick.js";
+import { selectAll, selectChildren, selectParents, unionBox } from "../canvas/pick.js";
 import { placedFreely } from "../canvas/place.js";
 import { step } from "../canvas/gestures.js";
 import { deleteSelection, reorder, setLayout } from "./CanvasMenu.js";
@@ -115,12 +115,13 @@ interface Action {
   on?: () => boolean;
 }
 
+const EMPTY_SEL: string[] = [];
 const NOT_YET = () => "Not in Lemon yet";
 const sel = () => store.get().selection;
 const nodes = (): TreeNode[] => {
   const s = currentScene();
   if (!s) return [];
-  const byId = index(s.tree);
+  const byId = s.index.byId;
   return sel().map((id) => byId.get(id)).filter((n): n is TreeNode => !!n);
 };
 const needSelection = () => (sel().length ? null : "Nothing selected");
@@ -130,10 +131,10 @@ const reselect = (rule: typeof selectAll) => {
 };
 
 /** Aligns the selection: several to their bounds, one to its parent; only freely placed nodes move. */
-function align(side: "left" | "center" | "right" | "top" | "middle" | "bottom") {
+function align(side: "left" | "centerX" | "right" | "top" | "centerY" | "bottom" | "center" | "middle") {
   const s = currentScene();
   if (!s) return;
-  const up = parents(s.tree);
+  const up = s.index.parentOf;
   const list = nodes().filter((n) => up.get(n.id) && placedFreely(n, up.get(n.id)!));
   const target = sel().length > 1 ? unionBox(s.boxes, sel()) : up.get(sel()[0]!)?.id !== ROOT_ID ? s.boxes.get(up.get(sel()[0]!)!.id) : undefined;
   if (!target) return;
@@ -141,8 +142,8 @@ function align(side: "left" | "center" | "right" | "top" | "middle" | "bottom") 
     for (const n of list) {
       const b = s.boxes.get(n.id)!;
       const pb = s.boxes.get(up.get(n.id)!.id) ?? { x: 0, y: 0, w: 0, h: 0 };
-      const x = side === "left" ? target.x : side === "center" ? target.x + (target.w - b.w) / 2 : side === "right" ? target.x + target.w - b.w : b.x;
-      const y = side === "top" ? target.y : side === "middle" ? target.y + (target.h - b.h) / 2 : side === "bottom" ? target.y + target.h - b.h : b.y;
+      const x = side === "left" ? target.x : side === "center" || side === "centerX" ? target.x + (target.w - b.w) / 2 : side === "right" ? target.x + target.w - b.w : b.x;
+      const y = side === "top" ? target.y : side === "middle" || side === "centerY" ? target.y + (target.h - b.h) / 2 : side === "bottom" ? target.y + target.h - b.h : b.y;
       docStore.update(doc, n.id, { x: Math.round(x - pb.x), y: Math.round(y - pb.y) });
     }
   });
@@ -334,13 +335,13 @@ function Marked({ label, query }: { label: string; query: string }) {
 
 export function CommandPalette() {
   const open = useEditor((s) => s.paletteOpen);
-  useEditor((s) => s.selection);
-  useEditor((s) => s.docVersion);
+  useEditor((s) => (open ? s.selection : EMPTY_SEL));
+  useEditor((s) => (open ? s.docVersion : 0));
   useSettings();
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
   const list = useRef<HTMLDivElement>(null);
-  const all = useMemo(actions, [open]);
+  const all = useMemo(() => (open ? actions() : []), [open]);
   const q = query.trim().toLowerCase();
   // Best matches first: names starting with the text, then containing it.
   const shown = q

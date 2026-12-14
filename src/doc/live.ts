@@ -13,8 +13,8 @@
 //   - A person's delete wins over an agent adding inside the deleted frame: leftovers are removed.
 import * as Y from "yjs";
 import { generateKeyBetween } from "fractional-indexing";
-import { ROOT_ID } from "./schema.js";
-import { childIds, childIndex, exists, nodesOf } from "./store.js";
+import { ROOT_ID, canHaveChildren, type NodeType } from "./schema.js";
+import { childIds, childIndex, isPart, nodesOf, recordIdOf, type ChildIndex } from "./store.js";
 
 const HALF = 2 ** 31;
 /** A client id for a person's copy of the document (wins ties). */
@@ -24,6 +24,9 @@ export const agentClientId = () => 1 + Math.floor(Math.random() * (HALF - 1));
 
 /** The origin of changes a person makes in a window (in that window's copy). */
 export const PERSON_EDIT = "person-edit";
+
+/** The origin of the initial document load into a window copy (skips per-record incremental scans). */
+export const LOAD_ORIGIN = "doc-load";
 
 /** The origin of a person's changes when the main process applies them (one per window). */
 export class PersonChange {
@@ -176,7 +179,159 @@ export function touchesTree(doc: Y.Doc, tr: Y.Transaction): boolean {
   return false;
 }
 
+interface CachedStructure {
+  dirty: boolean;
+  index: ChildIndex;
+}
+const structureCache = new WeakMap<Y.Doc, CachedStructure>();
+
+function getStructure(doc: Y.Doc): ChildIndex {
+  let entry = structureCache.get(doc);
+  if (!entry) {
+    entry = { dirty: true, index: childIndex(doc) };
+    entry.dirty = false;
+    structureCache.set(doc, entry);
+    const nodes = nodesOf(doc);
+    doc.on("afterTransaction", (tr: Y.Transaction) => {
+      if (entry!.dirty) return;
+      if (tr.origin === LOAD_ORIGIN) {
+        entry!.dirty = true;
+        return;
+      }
+      const rootKeys = tr.changed.get(nodes as unknown as Y.AbstractType<Y.YEvent<any>>);
+      if (rootKeys && rootKeys.size > 0) {
+        entry!.dirty = true;
+        return;
+      }
+      for (const [type, keys] of tr.changed) {
+        if (type.parent === nodes && (keys.has("parent") || keys.has("within") || keys.has("replaces") || keys.has("ref"))) {
+          entry!.dirty = true;
+          return;
+        }
+      }
+    });
+    return entry.index;
+  }
+  if (entry.dirty) {
+    entry.index = childIndex(doc);
+    entry.dirty = false;
+  }
+  return entry.index;
+}
+
+type PlacedLayer = { prefix: string; placed: ReturnType<ChildIndex["placed"]> };
+
+function layerMatch(
+  layers: PlacedLayer[],
+  fullPath: string,
+  kind: "fills" | "replacements",
+): { layerIdx: number; value: string[] | string } | undefined {
+  for (let i = 0; i < layers.length; i++) {
+    const l = layers[i]!;
+    let rel: string | undefined;
+    if (l.prefix === "") rel = fullPath;
+    else if (fullPath.startsWith(l.prefix + "/")) rel = fullPath.slice(l.prefix.length + 1);
+    if (rel !== undefined) {
+      const value = kind === "replacements" ? l.placed.replacements.get(rel) : l.placed.fills.get(rel);
+      if (value !== undefined) return { layerIdx: i, value };
+    }
+  }
+  return undefined;
+}
+
+function walkRecordIds(
+  nodes: Y.Map<Y.Map<unknown>>,
+  index: ChildIndex,
+  kids: readonly string[],
+  targetPath: string,
+  prefix: string,
+  layers: PlacedLayer[],
+  seen: Set<string>,
+): boolean {
+  for (let i = 0; i < kids.length; i++) {
+    const cid = kids[i]!;
+    const fullPath = prefix ? `${prefix}/${cid}` : cid;
+    const rep = layerMatch(layers, fullPath, "replacements");
+    if (rep) {
+      if (rep.layerIdx > 0 && walkRecordIds(nodes, index, [rep.value as string], targetPath, "", layers.slice(0, rep.layerIdx), seen)) {
+        return true;
+      }
+      continue;
+    }
+    if (fullPath === targetPath) return true;
+    const fill = layerMatch(layers, fullPath, "fills");
+    if (fill) {
+      if (fill.layerIdx > 0 && walkRecordIds(nodes, index, fill.value as string[], targetPath, "", layers.slice(0, fill.layerIdx), seen)) {
+        return true;
+      }
+      continue;
+    }
+    const crec = nodes.get(cid);
+    if (!crec) continue;
+    const ctype = crec.get("type") as NodeType;
+    if (ctype === "ref") {
+      if (
+        (targetPath.startsWith(fullPath + "/") || layers.length > 0) &&
+        partExistsInRef(nodes, index, cid, targetPath, fullPath, layers, seen)
+      ) {
+        return true;
+      }
+    } else if (canHaveChildren(ctype)) {
+      if (walkRecordIds(nodes, index, index.children(cid), targetPath, prefix, layers, seen)) return true;
+    }
+  }
+  return false;
+}
+
+function partExistsInRef(
+  nodes: Y.Map<Y.Map<unknown>>,
+  index: ChildIndex,
+  refId: string,
+  targetPath: string,
+  prefix: string,
+  layers: PlacedLayer[],
+  seen: Set<string>,
+): boolean {
+  const rec = nodes.get(refId);
+  if (!rec || rec.get("type") !== "ref") return false;
+  const mainId = rec.get("ref");
+  if (typeof mainId !== "string" || seen.has(mainId) || !nodes.has(mainId)) return false;
+
+  const placed = index.placed(refId);
+  const rootFill = placed.fills.get("");
+  if (rootFill) {
+    if (layers.length === 0) return false;
+    return walkRecordIds(nodes, index, rootFill, targetPath, "", layers, seen);
+  }
+  const nextLayers: PlacedLayer[] = [...layers, { prefix, placed }];
+
+  const mainRec = nodes.get(mainId)!;
+  seen.add(mainId);
+  try {
+    if (mainRec.get("type") === "ref") {
+      return partExistsInRef(nodes, index, mainId, targetPath, prefix, nextLayers, seen);
+    }
+    return walkRecordIds(nodes, index, index.children(mainId), targetPath, prefix, nextLayers, seen);
+  } finally {
+    seen.delete(mainId);
+  }
+}
+
+function partExists(doc: Y.Doc, id: string): boolean {
+  const slash = id.indexOf("/");
+  const refId = id.slice(0, slash);
+  const targetPath = id.slice(slash + 1);
+  const nodes = nodesOf(doc);
+  const rec = nodes.get(refId);
+  if (!rec || rec.get("type") !== "ref") return false;
+  return partExistsInRef(nodes, getStructure(doc), refId, targetPath, "", [], new Set());
+}
+
 /** The selection after a change: kept if the node still exists, cleared if someone deleted it. */
 export function reconcileSelection(doc: Y.Doc, id: string | null): string | null {
-  return id && id !== ROOT_ID && exists(doc, id) ? id : null;
+  if (!id || id === ROOT_ID) return null;
+  if (!isPart(id)) return nodesOf(doc).has(id) ? id : null;
+  // Touch recordIdOf only to keep import cleanly used; partExists slices directly.
+  void recordIdOf;
+  return partExists(doc, id) ? id : null;
 }

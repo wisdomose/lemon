@@ -4,6 +4,7 @@ import { ROOT_ID, type TreeNode } from "../../doc/schema.js";
 import { kindOf, type Box } from "../../layout/layout.js";
 import type { Laid } from "./pick.js";
 import type { Line } from "./overlay.js";
+import { LARGE_FRAME_CHILDREN, childSpatialIndex, sceneSpatialIndex, type SpatialIndex } from "./spatial.js";
 
 /** A frame lays its children out in a row or column (Pen's flex layout). */
 export const flows = (n: TreeNode) => n.type === "frame" && n.id !== ROOT_ID && kindOf(n) !== "free";
@@ -18,17 +19,47 @@ const contains = (b: Box | undefined, x: number, y: number) => !!b && x >= b.x &
  * Pen, groups take nothing dropped or drawn on them (the frame they are in does), but frames inside
  * them count. A copy of a component takes nothing new, so its frames don't count.
  */
-export function frameAt(s: Laid, x: number, y: number, moving: Set<string> = new Set()): TreeNode {
+export function frameAt(
+  s: Laid,
+  x: number,
+  y: number,
+  moving: Set<string> = new Set(),
+  spatial?: SpatialIndex<TreeNode>,
+): TreeNode {
   // Children with groups opened up in their place (front to back stays the same).
-  const open = (list: TreeNode[]): TreeNode[] =>
-    list.flatMap((n) => (n.type === "group" && !moving.has(n.id) && n.props.enabled !== false ? open(n.children) : [n]));
+  const open = (list: readonly TreeNode[]): TreeNode[] => {
+    const out: TreeNode[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const n = list[i]!;
+      if (n.type === "group" && !moving.has(n.id) && n.props.enabled !== false) {
+        const sub = n.children.length > LARGE_FRAME_CHILDREN
+          ? (childSpatialIndex(s.boxes, n, s.boxes)?.queryPoint(x, y) ?? n.children)
+          : n.children;
+        for (const c of open(sub)) out.push(c);
+      } else {
+        out.push(n);
+      }
+    }
+    return out;
+  };
+  const topSp = spatial ?? s.spatial ?? sceneSpatialIndex(s.tree, s.tree.children, s.boxes);
   let found = s.tree;
-  let level = open(s.tree.children);
+  let level = open(topSp.queryPoint(x, y));
   for (;;) {
-    const hit = [...level].reverse().find((n) => n.type === "frame" && !n.instance && !moving.has(n.id) && n.props.enabled !== false && contains(s.boxes.get(n.id), x, y));
+    let hit: TreeNode | undefined;
+    for (let i = level.length - 1; i >= 0; i--) {
+      const n = level[i]!;
+      if (n.type === "frame" && !n.instance && !moving.has(n.id) && n.props.enabled !== false && contains(s.boxes.get(n.id), x, y)) {
+        hit = n;
+        break;
+      }
+    }
     if (!hit) return found;
     found = hit;
-    level = open(hit.children);
+    const kids = hit.children.length > LARGE_FRAME_CHILDREN
+      ? (childSpatialIndex(s.boxes, hit, s.boxes)?.queryPoint(x, y) ?? hit.children)
+      : hit.children;
+    level = open(kids);
   }
 }
 
@@ -49,7 +80,7 @@ export function originIn(s: Laid, parent: TreeNode): { x: number; y: number } {
 }
 
 /** The frame (or page) a node's group is in: up through its groups. */
-export function frameAround(up: Map<string, TreeNode>, node: TreeNode): TreeNode {
+export function frameAround(up: ReadonlyMap<string, TreeNode>, node: TreeNode): TreeNode {
   let n = node;
   while (n.type === "group" && up.get(n.id)) n = up.get(n.id)!;
   return n;

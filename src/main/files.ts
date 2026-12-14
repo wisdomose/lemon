@@ -4,18 +4,23 @@
 import { app } from "electron";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdir, rm } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 
-export { EXT, readPen, writePen, writeWhole } from "./pen-files.js";
-import { EXT, writeWhole } from "./pen-files.js";
+export { EXT, readPen, readPenAsync, writePen, writePenAsync, writeWhole, writeWholeAsync } from "./pen-files.js";
+import { EXT, writeWhole, writeWholeAsync } from "./pen-files.js";
 
 /** How many files Open Recent remembers. */
 const MAX_RECENTS = 20;
 
+let _draftsDir: string | undefined;
 /** New files are auto-saved here until Save As puts them somewhere else (as in Pen). */
 export function draftsFolder(): string {
   const dir = join(app.getPath("userData"), "Drafts");
-  mkdirSync(dir, { recursive: true });
+  if (dir !== _draftsDir) {
+    mkdirSync(dir, { recursive: true });
+    _draftsDir = dir;
+  }
   return dir;
 }
 
@@ -77,6 +82,14 @@ export function thumbPath(path: string): string {
 export function writeThumb(path: string, png: Uint8Array | undefined): void {
   if (png) writeWhole(thumbPath(path), png);
   else rmSync(thumbPath(path), { force: true });
+}
+
+export async function writeThumbAsync(path: string, png: Uint8Array | undefined): Promise<void> {
+  const dir = join(app.getPath("userData"), "Thumbnails");
+  await mkdir(dir, { recursive: true });
+  const target = join(dir, `${createHash("sha1").update(path).digest("hex").slice(0, 20)}.png`);
+  if (png) await writeWholeAsync(target, png);
+  else await rm(target, { force: true });
 }
 
 // ---- The Dashboard's lists ---------------------------------------------------------------------------

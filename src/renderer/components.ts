@@ -55,15 +55,23 @@ export function reveal(id: string): void {
 /** The drag data for placing a copy of a main component on the canvas (from the Components panel). */
 export const COMPONENT_DRAG = "application/x-lemon-component";
 
+const mainCache = new WeakMap<TreeNode, TreeNode[]>();
+
 /** Every main component on the page, in layer order. */
 export function mainComponents(tree: TreeNode): TreeNode[] {
-  const out: TreeNode[] = [];
+  let out = mainCache.get(tree);
+  if (out) return out;
+  out = [];
   const walk = (n: TreeNode) => {
-    if (n.props.reusable && !docStore.isPart(n.id)) out.push(n);
+    if (n.props.reusable && !docStore.isPart(n.id)) out!.push(n);
     // Copies' parts are the main's own nodes again: not listed twice.
-    if (!n.instance) n.children.forEach(walk);
+    if (!n.instance) {
+      const ch = n.children;
+      for (let i = 0; i < ch.length; i++) walk(ch[i]!);
+    }
   };
   walk(tree);
+  mainCache.set(tree, out);
   return out;
 }
 

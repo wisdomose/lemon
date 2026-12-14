@@ -8,12 +8,14 @@
 import type { Interaction, OverlayPosition, Transition, TreeNode, VariableValue } from "../doc/schema.js";
 import type { Box } from "../layout/layout.js";
 import { zoomToFit } from "./canvas/canvas.js";
+import { sceneSpatialIndex } from "./canvas/spatial.js";
 import { bridge, currentScene, doc, engine, type Scene } from "./scene.js";
 import { store } from "./store.js";
 import { overlayFrames, holds as allowed, setTo } from "../doc/prototype.js";
 import * as docStore from "../doc/store.js";
 import { varsFor } from "../doc/values.js";
 import { layout } from "../layout/layout.js";
+import { paintedBounds, type Bounds } from "../render/damage.js";
 import { findNode } from "../render/screenshot.js";
 
 export interface Presenting {
@@ -173,8 +175,20 @@ export function presentScene(): Scene | undefined {
   const variables = { ...docStore.getVariables(doc) };
   for (const [name, value] of Object.entries(changed)) variables[name] = { type: variables[name]?.type ?? (typeof value === "boolean" ? "boolean" : typeof value === "number" ? "number" : "string"), value };
   const vars = varsFor(variables, docStore.getThemes(doc));
-  presented = { from: s, key, scene: { tree: s.tree, vars, boxes: layout(s.tree, vars, engine.text) } };
-  return presented.scene;
+  const boxes = layout(s.tree, vars, engine.text);
+  let cachedBounds: Bounds | undefined;
+  const scene: Scene = {
+    tree: s.tree,
+    vars,
+    boxes,
+    get bounds() {
+      return (cachedBounds ??= paintedBounds(s.tree, boxes, vars, engine.text));
+    },
+    index: s.index,
+    spatial: sceneSpatialIndex(boxes, s.tree.children, boxes),
+  };
+  presented = { from: s, key, scene };
+  return scene;
 }
 
 /** A key for the variables as presented (pictures drawn with others are drawn again). */
