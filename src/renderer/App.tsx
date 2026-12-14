@@ -22,11 +22,15 @@ import { CanvasMenu, deleteSelection, reorder, setLayout } from "./chrome/Canvas
 import { BrowserLiveBar, BrowserUrlField, CardKindMenu } from "./chrome/CanvasFields.js";
 import { pageKey } from "./canvas/live-pages.js";
 import { exportSelection, type ExportFormat } from "./export.js";
+import { exportSelectionPdf } from "./pdf.js";
 import { sharedCommand } from "./settings.js";
 import { CommentLayer, CommentsPanel } from "./chrome/Comments.js";
 import { ShortcutsDialog } from "./chrome/ShortcutsDialog.js";
 import { CommandPalette } from "./chrome/CommandPalette.js";
 import { BrowserSidebar, startSidebar } from "./chrome/BrowserSidebar.js";
+import { Presentation } from "./chrome/Presentation.js";
+import { BrowserPresentation } from "./chrome/BrowserPresentation.js";
+import { startPresenting } from "./present.js";
 import { duplicateSelection, frameSelection, groupSelection, onCopy, onPaste, pasteToReplace, ungroupSelection } from "./editing.js";
 
 export function App({ initial }: { initial: string }) {
@@ -75,6 +79,7 @@ export function App({ initial }: { initial: string }) {
       else if (mod && ((key === "z" && e.shiftKey) || key === "y")) (e.preventDefault(), history.redo());
       else if (e.key === "Escape") store.set({ selection: [] });
       else if (mod && key === "a") (e.preventDefault(), reselect(selectAll));
+      else if (mod && e.key === "Enter") (e.preventDefault(), startPresenting());
       else if (e.key === "Enter") (e.preventDefault(), reselect(e.shiftKey ? selectParents : selectChildren));
       else if (e.shiftKey && e.code === "Digit1") zoomToFit();
       else if (e.shiftKey && e.code === "Digit2") {
@@ -102,6 +107,7 @@ export function App({ initial }: { initial: string }) {
       if (command === "settings") store.set({ settingsOpen: true });
       else if (command === "toggle-ui") setPanelOpen((o) => !o);
       else if (sharedCommand(command)) return;
+      else if (command === "export-pdf") void exportSelectionPdf();
       else if (command.startsWith("export-")) void exportSelection(command.slice(7) as ExportFormat);
       else if (typing) document.execCommand(command === "select-all" ? "selectAll" : command);
       else if (command === "undo") history.undo();
@@ -144,7 +150,7 @@ export function App({ initial }: { initial: string }) {
         <div className="pointer-events-none absolute inset-0 [&>*]:pointer-events-auto">
           {/* First, so the panels cover the pins (a pin's card still goes over them). */}
           <CommentLayer />
-          <TopBar bridge={bridge} initial={initial} />
+          <TopBar bridge={bridge} initial={initial} onPresent={() => startPresenting()} />
           <ToolRail panelOpen={panelOpen} onTogglePanel={() => setPanelOpen((o) => !o)} />
           {panelOpen && (
             // The panel and the chat box share the left column: the chat box grows with its text up to
@@ -165,6 +171,8 @@ export function App({ initial }: { initial: string }) {
         <SettingsHost />
         <ShortcutsDialog />
         <CommandPalette />
+        <Presentation />
+        <BrowserPresentation />
       </div>
       <Toaster position="bottom-center" theme="dark" />
     </TipProvider>

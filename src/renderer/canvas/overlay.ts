@@ -29,6 +29,8 @@ export const overlay = {
   resizing: false,
   /** The path being drawn with the pen: its points (with curve handles) and the pointer. */
   pen: null as { points: PenPoint[]; cursor: { x: number; y: number } | null } | null,
+  /** A prototype link being dragged from the link handle: from which node, to where (page), onto which frame. */
+  link: null as { from: string; to: { x: number; y: number }; target: string | null } | null,
   /** The text being typed into, with its caret and selected range (UTF-16 offsets). */
   editing: null as { id: string; start: number; end: number; since: number } | null,
 };

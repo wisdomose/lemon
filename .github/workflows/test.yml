@@ -27,4 +27,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      # The window tests (test/prototype-window.test.ts) drive the editor in headless Chromium:
+      # Playwright and its browser, pinned so the browser matches the package.
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --global playwright@1.63.0
+          npx --yes playwright@1.63.0 install --with-deps chromium
       - run: pnpm test
+        env:
+          # Required here: a missing browser fails the tests instead of skipping them.
+          LEMON_WINDOW_TESTS: "1"

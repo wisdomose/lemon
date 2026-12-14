@@ -12,11 +12,11 @@ import { unionBox } from "./canvas/pick.js";
 import { toast } from "sonner";
 import { recordSvg } from "../render/vector.js";
 
-export type ExportFormat = "png" | "jpeg" | "webp" | "svg" | "pdf";
-type PictureFormat = Exclude<ExportFormat, "svg" | "pdf">;
-
-/** The pictures the selection shows, fetched whole (the canvas holds them only as big as they show). */
-async function selectionAssets(tree: TreeNode, ids: string[]) {
+/**
+ * The pictures nodes `ids` show, fetched whole (the canvas holds them only as big as they show), for
+ * drawing them at full size.
+ */
+export async function wholePictures(tree: TreeNode, ids: readonly string[]) {
   const urls: string[] = [];
   const walk = (n: TreeNode) => {
     for (const f of [...imageFills(n.props.fill), ...imageFills(n.props.stroke)]) if (isLocalUrl(f.url)) urls.push(f.url);
@@ -29,6 +29,9 @@ async function selectionAssets(tree: TreeNode, ids: string[]) {
   return pictureBytes.all(urls);
 }
 
+export type ExportFormat = "png" | "jpeg" | "webp" | "svg" | "pdf";
+type PictureFormat = Exclude<ExportFormat, "svg" | "pdf">;
+
 /**
  * The selection in vectors with real text: one SVG of everything it covers, or a PDF with a page for
  * each selected node. Null (after a toast) when it can't be.
@@ -38,7 +41,7 @@ async function vectorSelection(format: "svg" | "pdf"): Promise<{ bytes: Uint8Arr
   const ids = store.get().selection;
   const box = s && unionBox(s.boxes, ids);
   if (!s || !box) return (toast("Select something to export first."), null);
-  const assets = await selectionAssets(s.tree, ids);
+  const assets = await wholePictures(s.tree, ids);
   const svgOf = (drawn: string[], area: { x: number; y: number; w: number; h: number }) =>
     recordSvg(engine.ck, engine.text, { area, background: format === "pdf" }, (ck, canvas) => {
       for (const id of drawn) {
@@ -60,7 +63,6 @@ async function vectorSelection(format: "svg" | "pdf"): Promise<{ bytes: Uint8Arr
   const first = findNode(s.tree, ids[0]!);
   return { bytes, name: String(first?.props.name ?? first?.type ?? "Export").replace(/[\\/:*?"<>|]/g, "-") };
 }
-
 /**
  * The selection drawn at `scale` (1: its own size) in `format`, with a file name from the first selected
  * node; null (after a toast) when it can't be.
@@ -71,7 +73,7 @@ export async function renderSelection(format: PictureFormat, what = "export", sc
   const box = s && unionBox(s.boxes, ids);
   if (!s || !box) return (toast(`Select something to ${what} first.`), null);
   const { ck } = engine;
-  const assets = await selectionAssets(s.tree, ids);
+  const assets = await wholePictures(s.tree, ids);
   const width = Math.max(1, Math.round(box.w * scale));
   const height = Math.max(1, Math.round(box.h * scale));
   const surface = ck.MakeSurface(width, height);

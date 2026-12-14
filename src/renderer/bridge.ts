@@ -185,7 +185,15 @@ declare global {
 }
 
 /** Browser stand-in: `?doc=<url of a .yjs file>`; fonts from the dev server's /fonts routes. */
+export interface StandInPages {
+  frames: ((id: string, frame: PageFrame) => void)[];
+  input: ({ id: string } & PageInput)[];
+  commands: { id: string; what: string }[];
+}
+
 export function browserBridge(): Bridge {
+  const pages: StandInPages = { frames: [], input: [], commands: [] };
+  (window as unknown as { standInPages: StandInPages }).standInPages = pages;
   const docUrl = new URLSearchParams(location.search).get("doc");
   return {
     async docState() {
@@ -296,12 +304,20 @@ export function browserBridge(): Bridge {
       return undefined;
     },
     async showDashboard() {},
+    // No pages here: what would be sent and asked is kept on `window.standInPages`, where a check can
+    // send a page's picture and read what was sent to the page.
     browser: {
-      onFrame() {},
+      onFrame(fn) {
+        pages.frames.push(fn);
+      },
       onCursor() {},
       onClosed() {},
-      input() {},
-      async command() {},
+      input(id, ev) {
+        pages.input.push({ id, ...ev });
+      },
+      async command(id, what) {
+        pages.commands.push({ id, what });
+      },
       repaint() {},
       onSidebar() {},
       async sidebar() {
