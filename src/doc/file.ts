@@ -17,24 +17,36 @@
 // Only the document is saved; the undo history and the live-editing state start afresh when a file
 // is opened.
 import * as Y from "yjs";
-import { generateNKeysBetween } from "fractional-indexing";
 import { NODE_TYPES, PEN_VERSION, ROOT_ID, type PenDocument, type PenNode, type Themes, type Variables } from "./schema.js";
-import { childIndex, insertAsIs, type ChildIndex, metaOf, nodesOf, refAsPen, variablesOf } from "./store.js";
-import { assetsOf, imageUrls, setPictureReader, type PictureReader } from "./assets.js";
+import { childIndex, insertBatch, type ChildIndex, metaOf, nodesOf, refAsPen, variablesOf } from "./store.js";
+import { assetsOf, imageUrls, isLocalUrl, setPictureReader, type PictureReader } from "./assets.js";
 
 export class FileError extends Error {}
 
 const KNOWN_TOP = new Set(["version", "children", "themes", "imports", "variables"]);
+const SKIP_NODE_KEYS = new Set(["type", "parent", "order", "within", "replaces"]);
+const NODE_TYPE_SET = new Set<string>(NODE_TYPES);
 
 /** A node and its subtree as Pen writes it. */
-export function nodeAsPen(doc: Y.Doc, id: string, index: ChildIndex = childIndex(doc)): PenNode {
-  const rec = nodesOf(doc).get(id)!;
+export function nodeAsPen(
+  doc: Y.Doc,
+  id: string,
+  index: ChildIndex = childIndex(doc),
+  nodes: Y.Map<Y.Map<unknown>> = nodesOf(doc),
+): PenNode {
+  const rec = nodes.get(id)!;
   const type = rec.get("type") as PenNode["type"];
-  if (type === "ref") return refAsPen(doc, id, (c) => nodeAsPen(doc, c, index), index);
+  if (type === "ref") return refAsPen(doc, id, (c) => nodeAsPen(doc, c, index, nodes), index);
   const out: PenNode = { type, id };
-  for (const [k, v] of rec) if (k !== "type" && k !== "parent" && k !== "order" && k !== "within" && k !== "replaces" && !k.startsWith("/")) out[k] = v;
+  rec.forEach((v, k) => {
+    if (k.charCodeAt(0) !== 47 && !SKIP_NODE_KEYS.has(k)) out[k] = v;
+  });
   const kids = index.children(id);
-  if (kids.length) out.children = kids.map((c) => nodeAsPen(doc, c, index));
+  if (kids.length) {
+    const arr = new Array<PenNode>(kids.length);
+    for (let i = 0; i < kids.length; i++) arr[i] = nodeAsPen(doc, kids[i]!, index, nodes);
+    out.children = arr;
+  }
   return out;
 }
 
@@ -51,20 +63,102 @@ export function toPen(doc: Y.Doc): PenDocument {
   const meta = metaOf(doc);
   const read = meta.get("version");
   const index = childIndex(doc);
-  const out: PenDocument = { version: typeof read === "string" ? newer(read, PEN_VERSION) : PEN_VERSION, children: index.children(ROOT_ID).map((id) => nodeAsPen(doc, id, index)) };
+  const nodes = nodesOf(doc);
+  const rootKids = index.children(ROOT_ID);
+  const children = new Array<PenNode>(rootKids.length);
+  for (let i = 0; i < rootKids.length; i++) children[i] = nodeAsPen(doc, rootKids[i]!, index, nodes);
+  const out: PenDocument = { version: typeof read === "string" ? newer(read, PEN_VERSION) : PEN_VERSION, children };
   const themes = meta.get("themes") as Themes | undefined;
   if (themes && Object.keys(themes).length) out.themes = themes;
   const imports = meta.get("imports") as Record<string, string> | undefined;
   if (imports && Object.keys(imports).length) out.imports = imports;
   for (const [k, v] of meta) if (!KNOWN_TOP.has(k)) (out as unknown as Record<string, unknown>)[k] = v;
-  const variables = Object.fromEntries(variablesOf(doc).entries()) as Variables;
-  if (Object.keys(variables).length) out.variables = variables;
+  const varsMap = variablesOf(doc);
+  if (varsMap.size) out.variables = Object.fromEntries(varsMap.entries()) as Variables;
   return out;
 }
 
 /** The file's text: JSON, two-space indented, as Pen writes it. */
 export function fileText(doc: Y.Doc): string {
   return JSON.stringify(toPen(doc), null, 2) + "\n";
+}
+
+const yieldTick = () => new Promise<void>((r) => setImmediate(r));
+
+/**
+ * Non-blocking equivalent of `fileText(doc)` that yields between chunks of top-level children so
+ * background saves of huge boards don't stall main-process IPC. Byte-for-byte identical to `fileText(doc)`.
+ * Restarts if `doc` mutates across yields (bounded retries, then synchronous fallback).
+ */
+export async function fileTextAsync(doc: Y.Doc): Promise<string> {
+  let dirty = false;
+  const comments = doc.getMap("comments") as unknown;
+  const assets = doc.getMap("assets") as unknown;
+  const onTx = (tr: Y.Transaction) => {
+    if (dirty) return;
+    for (const [type] of tr.changed) {
+      if ((type as unknown) === comments || (type as unknown) === assets) continue;
+      let t: Y.AbstractType<unknown> | null = type as Y.AbstractType<unknown>;
+      while (t && t.parent) t = t.parent as Y.AbstractType<unknown>;
+      if ((t as unknown) === comments || (t as unknown) === assets) continue;
+      dirty = true;
+      return;
+    }
+  };
+  doc.on("afterTransaction", onTx);
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      dirty = false;
+      const meta = metaOf(doc);
+      const read = meta.get("version");
+      const version = typeof read === "string" ? newer(read, PEN_VERSION) : PEN_VERSION;
+      const index = childIndex(doc);
+      const rootKids = index.children(ROOT_ID);
+      if (rootKids.length <= 64) return fileText(doc);
+
+      await yieldTick();
+      if (dirty) continue;
+
+      const nodes = nodesOf(doc);
+      const chunks = new Array<string>(rootKids.length);
+      let sliceStart = performance.now();
+      let aborted = false;
+      for (let i = 0; i < rootKids.length; i++) {
+        const id = rootKids[i]!;
+        if (!nodes.has(id)) {
+          aborted = true;
+          break;
+        }
+        const pen = nodeAsPen(doc, id, index, nodes);
+        chunks[i] = "    " + JSON.stringify(pen, null, 2).replaceAll("\n", "\n    ");
+        if (performance.now() - sliceStart >= 2 && i + 1 < rootKids.length) {
+          await yieldTick();
+          if (dirty) {
+            aborted = true;
+            break;
+          }
+          sliceStart = performance.now();
+        }
+      }
+      if (aborted || dirty) continue;
+
+      const tail: Record<string, unknown> = {};
+      const themes = meta.get("themes") as Themes | undefined;
+      if (themes && Object.keys(themes).length) tail.themes = themes;
+      const imports = meta.get("imports") as Record<string, string> | undefined;
+      if (imports && Object.keys(imports).length) tail.imports = imports;
+      for (const [k, v] of meta) if (!KNOWN_TOP.has(k)) tail[k] = v;
+      const varsMap = variablesOf(doc);
+      if (varsMap.size) tail.variables = Object.fromEntries(varsMap.entries()) as Variables;
+
+      const tailJson = JSON.stringify(tail, null, 2);
+      const tailPart = tailJson.length > 2 ? `,\n${tailJson.slice(2, -2)}\n}\n` : "\n}\n";
+      return `{\n  "version": ${JSON.stringify(version)},\n  "children": [\n${chunks.join(",\n")}\n  ]${tailPart}`;
+    }
+    return fileText(doc);
+  } finally {
+    doc.off("afterTransaction", onTx);
+  }
 }
 
 /** The pictures to write beside the file: each one the document carries (added since the last save) and uses. */
@@ -106,36 +200,179 @@ function migrateProps(n: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-/** A node and its subtree in 2.21's terms. */
-function migrateNode(n: unknown): PenNode {
-  if (!isObject(n)) return n as PenNode;
-  const out = migrateProps(n);
-  if (out.type === "icon_font") out.type = "icon";
-  if (Array.isArray(out.children)) out.children = out.children.map(migrateNode);
-  if (isObject(out.descendants)) {
-    out.descendants = Object.fromEntries(Object.entries(out.descendants).map(([path, d]) => [path, typeof (d as { type?: unknown })?.type === "string" ? migrateNode(d) : migrateChange(d)]));
+/** Checks one fill or fill list for local image urls and old picture modes without cloning unless needed. */
+function scanFills(v: unknown, urls: Set<string>): boolean {
+  if (!v || typeof v !== "object") return false;
+  if (Array.isArray(v)) {
+    let needs = false;
+    for (let i = 0; i < v.length; i++) {
+      const f = v[i];
+      if (isObject(f) && f.type === "image") {
+        if (isLocalUrl(f.url)) urls.add(f.url);
+        if (typeof f.mode === "string" && IMAGE_MODE[f.mode]) needs = true;
+      }
+    }
+    return needs;
   }
+  const f = v as Record<string, unknown>;
+  if (f.type === "image") {
+    if (isLocalUrl(f.url)) urls.add(f.url);
+    if (typeof f.mode === "string" && IMAGE_MODE[f.mode]) return true;
+  }
+  return false;
+}
+
+/** Single-pass validation, lazy 2.21 migration (zero-clone when clean), and image URL collection. */
+function prepareNode(raw: unknown, where: string, urls: Set<string>): PenNode {
+  if (!isObject(raw)) throw new FileError(`Node ${where} isn't an object.`);
+  const rawType = raw.type;
+  const normType = rawType === "icon_font" ? "icon" : rawType;
+  if (!NODE_TYPE_SET.has(normType as string)) {
+    throw new FileError(`Node ${where}${typeof raw.id === "string" ? ` ("${raw.id}")` : ""} has an unknown type "${String(rawType)}".`);
+  }
+  if (normType === "ref" && typeof raw.ref !== "string") {
+    throw new FileError(`Node ${where} is a ref without \`ref\`.`);
+  }
+
+  let needsSelfMigrate = rawType === "icon_font";
+  if (raw.iconFontName !== undefined || raw.iconFontFamily !== undefined) needsSelfMigrate = true;
+  const fill = raw.fill;
+  if (typeof fill === "object" && fill !== null && scanFills(fill, urls)) needsSelfMigrate = true;
+  const stroke = raw.stroke;
+  if (typeof stroke === "object" && stroke !== null) {
+    if (!Array.isArray(stroke) && typeof (stroke as Record<string, unknown>).type !== "string") {
+      needsSelfMigrate = true;
+      const sf = (stroke as Record<string, unknown>).fill;
+      if (typeof sf === "object" && sf !== null) scanFills(sf, urls);
+    } else if (scanFills(stroke, urls)) {
+      needsSelfMigrate = true;
+    }
+  }
+
+  const rawChildren = raw.children;
+  let nextChildren: PenNode[] | undefined;
+  if (Array.isArray(rawChildren)) {
+    for (let i = 0; i < rawChildren.length; i++) {
+      const child = rawChildren[i];
+      const prep = prepareNode(child, `${where}.${i + 1}`, urls);
+      if (prep !== child && !nextChildren) nextChildren = rawChildren.slice(0, i) as PenNode[];
+      if (nextChildren) nextChildren.push(prep);
+    }
+  }
+
+  const rawDesc = raw.descendants;
+  let nextDesc: Record<string, unknown> | undefined;
+  if (isObject(rawDesc)) {
+    let idx = 0;
+    for (const path in rawDesc) {
+      const d = rawDesc[path];
+      const prepD = prepareDescendantEntry(d, urls);
+      if (prepD !== d && !nextDesc) {
+        nextDesc = {};
+        let j = 0;
+        for (const p2 in rawDesc) {
+          if (j++ >= idx) break;
+          nextDesc[p2] = rawDesc[p2];
+        }
+      }
+      if (nextDesc) nextDesc[path] = prepD;
+      idx++;
+    }
+  }
+
+  if (!needsSelfMigrate && !nextChildren && !nextDesc) return raw as PenNode;
+  const out = needsSelfMigrate ? migrateProps(raw) : { ...raw };
+  if (out.type === "icon_font") out.type = "icon";
+  if (nextChildren) out.children = nextChildren;
+  if (nextDesc) out.descendants = nextDesc;
   return out as PenNode;
 }
 
-/** A ref's change to one of its component's nodes (properties, and maybe the children it fills it with). */
-function migrateChange(d: unknown): unknown {
+function prepareDescendantEntry(d: unknown, urls: Set<string>): unknown {
   if (!isObject(d)) return d;
-  const out = migrateProps(d);
-  if (Array.isArray(out.children)) out.children = out.children.map(migrateNode);
+  const isNode = typeof d.type === "string";
+  let needsMigrate = isNode && d.type === "icon_font";
+  if (d.iconFontName !== undefined || d.iconFontFamily !== undefined) needsMigrate = true;
+  const fill = d.fill;
+  if (typeof fill === "object" && fill !== null && scanFills(fill, urls)) needsMigrate = true;
+  const stroke = d.stroke;
+  if (typeof stroke === "object" && stroke !== null) {
+    if (!Array.isArray(stroke) && typeof (stroke as Record<string, unknown>).type !== "string") {
+      needsMigrate = true;
+      const sf = (stroke as Record<string, unknown>).fill;
+      if (typeof sf === "object" && sf !== null) scanFills(sf, urls);
+    } else if (scanFills(stroke, urls)) {
+      needsMigrate = true;
+    }
+  }
+  const rawChildren = d.children;
+  let nextChildren: PenNode[] | undefined;
+  if (Array.isArray(rawChildren)) {
+    for (let i = 0; i < rawChildren.length; i++) {
+      const child = rawChildren[i];
+      const prep = prepareDescendantNode(child, urls);
+      if (prep !== child && !nextChildren) nextChildren = rawChildren.slice(0, i) as PenNode[];
+      if (nextChildren) nextChildren.push(prep);
+    }
+  }
+  if (!needsMigrate && !nextChildren) return d;
+  const out = needsMigrate ? migrateProps(d) : { ...d };
+  if (isNode && out.type === "icon_font") out.type = "icon";
+  if (nextChildren) out.children = nextChildren;
   return out;
 }
 
-// ---- Reading ------------------------------------------------------------------------------------------
-/** Checks the tree before anything is stored, so a broken file is refused whole. */
-function validate(nodes: unknown[], where: string): void {
-  nodes.forEach((n, i) => {
-    const at = `${where}${i + 1}`;
-    if (!isObject(n)) throw new FileError(`Node ${at} isn't an object.`);
-    if (!NODE_TYPES.includes(n.type as never)) throw new FileError(`Node ${at}${typeof n.id === "string" ? ` ("${n.id}")` : ""} has an unknown type "${String(n.type)}".`);
-    if (n.type === "ref" && typeof n.ref !== "string") throw new FileError(`Node ${at} is a ref without \`ref\`.`);
-    if (Array.isArray(n.children)) validate(n.children, `${at}.`);
-  });
+function prepareDescendantNode(raw: unknown, urls: Set<string>): PenNode {
+  if (!isObject(raw)) return raw as PenNode;
+  let needsMigrate = raw.type === "icon_font";
+  if (raw.iconFontName !== undefined || raw.iconFontFamily !== undefined) needsMigrate = true;
+  const fill = raw.fill;
+  if (typeof fill === "object" && fill !== null && scanFills(fill, urls)) needsMigrate = true;
+  const stroke = raw.stroke;
+  if (typeof stroke === "object" && stroke !== null) {
+    if (!Array.isArray(stroke) && typeof (stroke as Record<string, unknown>).type !== "string") {
+      needsMigrate = true;
+      const sf = (stroke as Record<string, unknown>).fill;
+      if (typeof sf === "object" && sf !== null) scanFills(sf, urls);
+    } else if (scanFills(stroke, urls)) {
+      needsMigrate = true;
+    }
+  }
+  const rawChildren = raw.children;
+  let nextChildren: PenNode[] | undefined;
+  if (Array.isArray(rawChildren)) {
+    for (let i = 0; i < rawChildren.length; i++) {
+      const child = rawChildren[i];
+      const prep = prepareDescendantNode(child, urls);
+      if (prep !== child && !nextChildren) nextChildren = rawChildren.slice(0, i) as PenNode[];
+      if (nextChildren) nextChildren.push(prep);
+    }
+  }
+  const rawDesc = raw.descendants;
+  let nextDesc: Record<string, unknown> | undefined;
+  if (isObject(rawDesc)) {
+    let idx = 0;
+    for (const path in rawDesc) {
+      const d = rawDesc[path];
+      const prepD = prepareDescendantEntry(d, urls);
+      if (prepD !== d && !nextDesc) {
+        nextDesc = {};
+        let j = 0;
+        for (const p2 in rawDesc) {
+          if (j++ >= idx) break;
+          nextDesc[p2] = rawDesc[p2];
+        }
+      }
+      if (nextDesc) nextDesc[path] = prepD;
+      idx++;
+    }
+  }
+  if (!needsMigrate && !nextChildren && !nextDesc) return raw as PenNode;
+  const out = needsMigrate ? migrateProps(raw) : { ...raw };
+  if (out.type === "icon_font") out.type = "icon";
+  if (nextChildren) out.children = nextChildren;
+  if (nextDesc) out.descendants = nextDesc;
+  return out as PenNode;
 }
 
 export interface ReadReport {
@@ -160,12 +397,17 @@ export function readFile(text: string, into: Y.Doc, pictures?: PictureReader | P
   if (!isObject(data) || !Array.isArray(data.children)) throw new FileError("This isn't a .pen file.");
   const version = typeof data.version === "string" ? data.version : PEN_VERSION;
   if (!version.startsWith("2.")) throw new FileError(`This .pen file is version ${version}; only version 2 files can be opened.`);
-  const children = data.children.map(migrateNode);
-  validate(children, "");
+
+  const urls = new Set<string>();
+  const rawChildren = data.children;
+  const children = new Array<PenNode>(rawChildren.length);
+  for (let i = 0; i < rawChildren.length; i++) {
+    children[i] = prepareNode(rawChildren[i], String(i + 1), urls);
+  }
+
   const report: ReadReport = { missingPictures: [] };
   into.transact(() => {
-    const keys = generateNKeysBetween(null, null, children.length);
-    children.forEach((n, i) => insertAsIs(into, ROOT_ID, n, keys[i]!));
+    insertBatch(into, children);
     const meta = metaOf(into);
     meta.set("version", version);
     for (const [k, v] of Object.entries(data)) if (k !== "children" && k !== "variables" && k !== "version" && v !== undefined) meta.set(k, v);
@@ -174,7 +416,10 @@ export function readFile(text: string, into: Y.Doc, pictures?: PictureReader | P
   });
   if (reader) {
     setPictureReader(into, reader);
-    for (const url of imageUrls(into)) if (!(reader.has ? reader.has(url) : reader.read(url))) report.missingPictures.push(url);
+    if (urls.size > 0) {
+      if (reader.hasMany) report.missingPictures = reader.hasMany(urls);
+      else for (const url of urls) if (!(reader.has ? reader.has(url) : reader.read(url))) report.missingPictures.push(url);
+    }
   }
   return report;
 }

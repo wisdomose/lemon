@@ -6,27 +6,34 @@
 // when `clip` is set), then its strokes. `opacity`, `rotation` (counter-clockwise around the top-left
 // corner), `flipX`/`flipY` and a layer blur apply to all of it.
 //
-// Shader fills and effects are drawn where a ShaderHost runs them (the editor: CanvasKit RuntimeEffects);
-// elsewhere (the agent's screenshots) they aren't. Not drawn yet: mesh gradients. Underline,
+// Shader fills and effects are drawn where a ShaderHost runs them (the editor: CanvasKit RuntimeEffects on
+// its GPU; the CLI: the same on the CPU, render/headless-shaders.ts); elsewhere (the agent's screenshots)
+// they aren't. Not drawn yet: mesh gradients. Underline,
 // strikethrough and a shadow's spread aren't drawn, as in Pen.
-import type { Canvas, CanvasKit, Image, Paint as CKPaint, Path, Shader, Surface } from "canvaskit-wasm";
+import type { Canvas, CanvasKit, Image, ImageFilter, MaskFilter, Paint as CKPaint, Paragraph, Path, Shader, Surface, TileMode } from "canvaskit-wasm";
 import type { BlendMode, Effect, Fill, Fills, ImageFill, NodeProps, ShaderFill, TreeNode, Vars } from "../doc/schema.js";
 import { isLocalUrl, type Assets } from "../doc/assets.js";
 import { ICON_GRID, ICON_LINE, iconPath } from "./icons.js";
-import { colorOf, resolveOr, withTheme } from "../doc/values.js";
-import { isOff, num, type Box, type Boxes } from "../layout/layout.js";
+import { colorOf, resolveOr, withTheme, type RGBA } from "../doc/values.js";
+import { isOff, num, type Box } from "../layout/layout.js";
 import { isEnabled, textColor, type TextEngine } from "../text/paragraph.js";
 import { iconFace, iconLigature } from "../text/icon-fonts.js";
 import type { ScriptOutput } from "../main/scripts.js";
 
 const PLACEHOLDER = "#d8d4cc";
 const PLACEHOLDER_INK = "#8a857b";
+const MAX_OFFSCREEN = 4096;
+const SVG_PATH_CAP = 16384;
+const TRANSFORMED_PATH_CAP = 32768;
+const FILTER_CACHE_CAP = 512;
+const PAINT_POOL_CAP = 64;
+const BLUR_CUTOFF_PX = 0.35;
 
 export interface DrawContext {
   ck: CanvasKit;
   text: TextEngine;
   vars: Vars;
-  boxes: Boxes;
+  boxes: { get(id: string): Box | undefined; has?(id: string): boolean };
   /** The document's pictures, by url. */
   assets: Assets;
   /**
@@ -54,6 +61,10 @@ export interface DrawContext {
   stop?: { id: string; hit: boolean };
   /** Nodes drawn without their shader effects (an effect's own input). */
   plain?: Set<string>;
+  /** Optional node IDs to skip during drawing (used when baking static parent backdrops during drag/resize). */
+  exclude?: ReadonlySet<string>;
+  /** Interactive drag/resize hint: skip > 16 px Gaussian blur FBOs mid-gesture; exact blur restores on settle. */
+  fastDrag?: boolean;
   /** Makes offscreen surfaces (the editor's are on its GPU); CanvasKit's CPU surfaces otherwise. */
   surface?: (width: number, height: number) => Surface | null;
   /**
@@ -61,6 +72,13 @@ export interface DrawContext {
    * `reach` (what it and its children paint, see render/damage.ts) is outside it.
    */
   cull?: { rect: Box; reach: (id: string) => Box | undefined };
+  /** Optional intra-frame spatial query for containers with many children. */
+  spatial?: (parent: TreeNode) => { queryRect(rect: Box): TreeNode[] } | undefined;
+  /**
+   * A node drawn as one picture of its box (a vector export draws a node with shaders so): the picture,
+   * or null to draw the node as usual. Asked only of nodes `flatten.wants`.
+   */
+  flatten?: { wants: (node: TreeNode) => boolean; picture: (node: TreeNode, box: Box, vars: Vars) => Image | null };
 }
 
 /**
@@ -91,10 +109,60 @@ export interface ShaderInputs {
   shapeKey: string;
 }
 
+// ---- Reusable ck.Paint scratch pool ---------------------------------------------------------------
+const paintPools = new WeakMap<CanvasKit, CKPaint[]>();
+
+/** Acquires a reset `ck.Paint` (anti-alias on) from the per-CanvasKit pool. */
+export function acquirePaint(ck: CanvasKit): CKPaint {
+  const pool = paintPools.get(ck);
+  if (pool && pool.length > 0) {
+    const p = pool.pop()!;
+    p.setAntiAlias(true);
+    return p;
+  }
+  const p = new ck.Paint();
+  p.setAntiAlias(true);
+  return p;
+}
+
+/** Resets and returns a `ck.Paint` to the per-CanvasKit pool (deletes if over cap). */
+export function releasePaint(ck: CanvasKit, paint: CKPaint): void {
+  let pool = paintPools.get(ck);
+  if (!pool) {
+    pool = [];
+    paintPools.set(ck, pool);
+  }
+  if (pool.length >= PAINT_POOL_CAP) {
+    paint.delete();
+    return;
+  }
+  paint.setShader(null);
+  paint.setMaskFilter(null);
+  paint.setImageFilter(null);
+  paint.setPathEffect(null);
+  paint.setBlendMode(ck.BlendMode.SrcOver);
+  paint.setStyle(ck.PaintStyle.Fill);
+  paint.setAlphaf(1);
+  pool.push(paint);
+}
+
+// ---- Paragraph layout memoization -----------------------------------------------------------------
+const autoWidths = new WeakMap<Paragraph, number>();
+
+function layoutPara(text: TextEngine, para: Paragraph, width: number): void {
+  const fn = (text as { layoutParagraph?: (p: Paragraph, w: number) => void }).layoutParagraph;
+  if (fn) fn.call(text, para, width);
+  else para.layout(width);
+}
+
 /** Draws into a picture of `box` at `scale` pixels per unit (page coordinates in, as on the canvas). */
 export function offscreen(ck: CanvasKit, box: Box, scale: number, draw: (canvas: Canvas) => void, make?: DrawContext["surface"]): Image | null {
-  const w = Math.max(1, Math.round(box.w * scale));
-  const h = Math.max(1, Math.round(box.h * scale));
+  if (box.w <= 0 || box.h <= 0) return null;
+  const rawW = Math.max(1, Math.round(box.w * scale));
+  const rawH = Math.max(1, Math.round(box.h * scale));
+  const clamp = Math.min(1, MAX_OFFSCREEN / Math.max(rawW, rawH));
+  const w = Math.max(1, Math.round(rawW * clamp));
+  const h = Math.max(1, Math.round(rawH * clamp));
   const surface = make?.(w, h) ?? ck.MakeSurface(w, h);
   if (!surface) return null;
   const canvas = surface.getCanvas();
@@ -120,27 +188,47 @@ function radii(p: NodeProps, vars: Vars, box: Box): [number, number, number, num
   return [n, n, n, n];
 }
 
-function rrect(ck: CanvasKit, box: Box, r: [number, number, number, number]) {
+function rrect(box: Box, r: [number, number, number, number]): Float32Array {
   // CanvasKit's rounded rect: rect followed by x/y radii for each corner (TL, TR, BR, BL).
   return Float32Array.of(box.x, box.y, box.x + box.w, box.y + box.h, r[0], r[0], r[1], r[1], r[2], r[2], r[3], r[3]);
 }
 
 const deg = (d: number) => (d * Math.PI) / 180;
 
-/** Paths parsed from SVG, by geometry (paths never change once made). */
-const svgPaths = new WeakMap<CanvasKit, Map<string, Path | null>>();
-function svgPath(ck: CanvasKit, d: string): Path | null {
+// ---- SVG & Transformed Path Caches ----------------------------------------------------------------
+interface SvgEntry {
+  id: number;
+  path: Path | null;
+  bounds: Float32Array | null;
+  cmds: Float32Array | null;
+}
+
+let nextSvgId = 1;
+const svgPaths = new WeakMap<CanvasKit, Map<string, SvgEntry>>();
+
+function svgPathEntry(ck: CanvasKit, d: string): SvgEntry {
   let byD = svgPaths.get(ck);
   if (!byD) svgPaths.set(ck, (byD = new Map()));
-  if (byD.has(d)) return byD.get(d)!;
+  const hit = byD.get(d);
+  if (hit) {
+    byD.delete(d);
+    byD.set(d, hit);
+    return hit;
+  }
   const path = ck.Path.MakeFromSVGString(d);
-  byD.set(d, path);
-  if (byD.size > 2000) {
+  const entry: SvgEntry = {
+    id: nextSvgId++,
+    path,
+    bounds: path ? path.getBounds() : null,
+    cmds: null,
+  };
+  byD.set(d, entry);
+  if (byD.size > SVG_PATH_CAP) {
     const [k, old] = byD.entries().next().value!;
     byD.delete(k);
-    old?.delete();
+    old.path?.delete();
   }
-  return path;
+  return entry;
 }
 
 /** A path's commands moved by an affine matrix [a, c, tx, b, d, ty] (x' = a·x + c·y + tx). */
@@ -160,20 +248,185 @@ function transformCmds(ck: CanvasKit, cmds: Float32Array, m: [number, number, nu
   return out;
 }
 
+const transformedPaths = new WeakMap<CanvasKit, Map<string, Path>>();
+const activeDrawPaths = new WeakMap<CanvasKit, Map<Path, number>>();
+const pendingPathDeletes = new WeakMap<CanvasKit, Path[]>();
+let drawNodeDepth = 0;
+
+function pinPath(ck: CanvasKit, path: Path): void {
+  let pins = activeDrawPaths.get(ck);
+  if (!pins) activeDrawPaths.set(ck, (pins = new Map()));
+  pins.set(path, (pins.get(path) ?? 0) + 1);
+}
+
+function unpinPath(ck: CanvasKit, path: Path): void {
+  const pins = activeDrawPaths.get(ck);
+  const count = pins?.get(path);
+  if (!pins || !count) return;
+  if (count <= 1) pins.delete(path);
+  else pins.set(path, count - 1);
+}
+
+function deferPathDelete(ck: CanvasKit, path: Path): void {
+  if (drawNodeDepth === 0 && !(activeDrawPaths.get(ck)?.get(path))) {
+    if (!path.isDeleted()) path.delete();
+    return;
+  }
+  let q = pendingPathDeletes.get(ck);
+  if (!q) pendingPathDeletes.set(ck, (q = []));
+  q.push(path);
+}
+
+function drainPendingPathDeletes(ck: CanvasKit): void {
+  const q = pendingPathDeletes.get(ck);
+  if (!q?.length) return;
+  const pins = activeDrawPaths.get(ck);
+  const kept: Path[] = [];
+  for (let i = 0; i < q.length; i++) {
+    const p = q[i]!;
+    if (pins?.get(p)) kept.push(p);
+    else if (!p.isDeleted()) p.delete();
+  }
+  q.length = 0;
+  if (kept.length) q.push(...kept);
+}
+
+function getCachedPath(ck: CanvasKit, key: string): Path | undefined {
+  const map = transformedPaths.get(ck);
+  if (!map) return undefined;
+  const hit = map.get(key);
+  if (hit) {
+    map.delete(key);
+    map.set(key, hit);
+  }
+  return hit;
+}
+
+function putCachedPath(ck: CanvasKit, key: string, path: Path): Path {
+  let map = transformedPaths.get(ck);
+  if (!map) transformedPaths.set(ck, (map = new Map()));
+  const prev = map.get(key);
+  if (prev && prev !== path) deferPathDelete(ck, prev);
+  map.set(key, path);
+  if (map.size > TRANSFORMED_PATH_CAP) {
+    const [k, old] = map.entries().next().value!;
+    map.delete(k);
+    if (old !== path) deferPathDelete(ck, old);
+  }
+  return path;
+}
+
+/** Shape abstraction: either a fast rect/rrect primitive or a cached/owned SkPath. */
+type ShapeGeom =
+  | { kind: "rect"; rect: Float32Array }
+  | { kind: "rrect"; rect: Float32Array; rr: Float32Array }
+  | { kind: "path"; path: Path; owned: boolean };
+
+function drawShape(canvas: Canvas, s: ShapeGeom, paint: CKPaint): void {
+  if (s.kind === "rect") canvas.drawRect(s.rect, paint);
+  else if (s.kind === "rrect") canvas.drawRRect(s.rr, paint);
+  else canvas.drawPath(s.path, paint);
+}
+
+function clipShape(ck: CanvasKit, canvas: Canvas, s: ShapeGeom, op: ReturnType<CanvasKit["ClipOp"]["Intersect"]["valueOf"]> extends never ? typeof ck.ClipOp.Intersect : typeof ck.ClipOp.Intersect): void {
+  if (s.kind === "rect") canvas.clipRect(s.rect, op, true);
+  else if (s.kind === "rrect") canvas.clipRRect(s.rr, op, true);
+  else canvas.clipPath(s.path, op, true);
+}
+
+// ---- Blur Filter Caches -------------------------------------------------------------------------
+const imageBlurFilters = new WeakMap<CanvasKit, Map<string, ImageFilter>>();
+const maskBlurFilters = new WeakMap<CanvasKit, Map<number, MaskFilter>>();
+
+function getImageBlurFilter(ck: CanvasKit, radius: number, clamp: boolean): ImageFilter | null {
+  if (radius <= 0) return null;
+  let map = imageBlurFilters.get(ck);
+  if (!map) imageBlurFilters.set(ck, (map = new Map()));
+  const key = `${radius}|${clamp ? 1 : 0}`;
+  const hit = map.get(key);
+  if (hit) {
+    map.delete(key);
+    map.set(key, hit);
+    return hit;
+  }
+  const sigma = radius / 2;
+  const tileMode: TileMode = clamp ? ck.TileMode.Clamp : ck.TileMode.Decal;
+  const filter = ck.ImageFilter.MakeBlur(sigma, sigma, tileMode, null);
+  if (filter) {
+    map.set(key, filter);
+    if (map.size > FILTER_CACHE_CAP) {
+      const [k, old] = map.entries().next().value!;
+      map.delete(k);
+      old.delete();
+    }
+  }
+  return filter;
+}
+
+function getMaskBlurFilter(ck: CanvasKit, blur: number): MaskFilter | null {
+  if (blur <= 0) return null;
+  let map = maskBlurFilters.get(ck);
+  if (!map) maskBlurFilters.set(ck, (map = new Map()));
+  const hit = map.get(blur);
+  if (hit) {
+    map.delete(blur);
+    map.set(blur, hit);
+    return hit;
+  }
+  const mask = ck.MaskFilter.MakeBlur(ck.BlurStyle.Normal, blur / 2, true);
+  if (mask) {
+    map.set(blur, mask);
+    if (map.size > FILTER_CACHE_CAP) {
+      const [k, old] = map.entries().next().value!;
+      map.delete(k);
+      old.delete();
+    }
+  }
+  return mask;
+}
+
 /**
- * A node's outline in page coordinates (a new Path the caller deletes). Null for a path without
- * geometry.
+ * Builds a node's outline in page coordinates. Uses direct Rect/RRect primitives when `usePath` is
+ * false (fast LOD path) and bounded LRU cached Paths when `usePath` is true (crisp export AA parity).
  */
-function outline(ck: CanvasKit, node: TreeNode, vars: Vars, box: Box): { path: Path } | null {
+function shapeOf(ck: CanvasKit, node: TreeNode, vars: Vars, box: Box, usePath = false): ShapeGeom | null {
   const p = node.props;
-  const b = new ck.PathBuilder();
-  try {
-    let fillType = ck.FillType.Winding;
-    switch (node.type) {
-      case "ellipse": {
-        const inner = Math.max(0, Math.min(1, num(p.innerRadius, vars, 0)));
-        const start = num(p.startAngle, vars, 0);
-        const sweep = Math.max(-360, Math.min(360, num(p.sweepAngle, vars, 360)));
+  switch (node.type) {
+    case "rectangle":
+    case "frame":
+    case "group": {
+      const r = radii(p, vars, box);
+      const isRect = r[0] === 0 && r[1] === 0 && r[2] === 0 && r[3] === 0;
+      if (!usePath) {
+        const rect = ck.XYWHRect(box.x, box.y, box.w, box.h);
+        if (isRect) return { kind: "rect", rect };
+        return { kind: "rrect", rect, rr: rrect(box, r) };
+      }
+      const key = isRect
+        ? `R|${box.x},${box.y},${box.w},${box.h}`
+        : `RR|${box.x},${box.y},${box.w},${box.h}|${r[0]},${r[1]},${r[2]},${r[3]}`;
+      const hit = getCachedPath(ck, key);
+      if (hit) return { kind: "path", path: hit, owned: false };
+      const b = new ck.PathBuilder();
+      try {
+        b.addRRect(rrect(box, r));
+        const path = b.detach();
+        path.setFillType(ck.FillType.Winding);
+        return { kind: "path", path: putCachedPath(ck, key, path), owned: false };
+      } finally {
+        b.delete();
+      }
+    }
+    case "ellipse": {
+      const inner = Math.max(0, Math.min(1, num(p.innerRadius, vars, 0)));
+      const start = num(p.startAngle, vars, 0);
+      const sweep = Math.max(-360, Math.min(360, num(p.sweepAngle, vars, 360)));
+      const key = `E|${box.x},${box.y},${box.w},${box.h}|${inner}|${start}|${sweep}`;
+      const hit = getCachedPath(ck, key);
+      if (hit) return { kind: "path", path: hit, owned: false };
+      const b = new ck.PathBuilder();
+      try {
+        let fillType = ck.FillType.Winding;
         const oval = ck.XYWHRect(box.x, box.y, box.w, box.h);
         const iw = box.w * inner;
         const ih = box.h * inner;
@@ -191,12 +444,23 @@ function outline(ck: CanvasKit, node: TreeNode, vars: Vars, box: Box): { path: P
           else b.lineTo(box.x + box.w / 2, box.y + box.h / 2);
           b.close();
         }
-        break;
+        const path = b.detach();
+        path.setFillType(fillType);
+        return { kind: "path", path: putCachedPath(ck, key, path), owned: false };
+      } finally {
+        b.delete();
       }
-      case "polygon": {
-        // Without a count Pen draws nothing.
-        const count = Math.round(num(p.polygonCount, vars, 0));
-        if (count < 3) return null;
+    }
+    case "polygon": {
+      // Without a count Pen draws nothing.
+      const count = Math.round(num(p.polygonCount, vars, 0));
+      if (count < 3) return null;
+      const r = Math.max(0, num(p.cornerRadius, vars, 0));
+      const key = `G|${box.x},${box.y},${box.w},${box.h}|${count}|${r}`;
+      const hit = getCachedPath(ck, key);
+      if (hit) return { kind: "path", path: hit, owned: false };
+      const b = new ck.PathBuilder();
+      try {
         const cx = box.x + box.w / 2;
         const cy = box.y + box.h / 2;
         const pts: [number, number][] = [];
@@ -204,7 +468,6 @@ function outline(ck: CanvasKit, node: TreeNode, vars: Vars, box: Box): { path: P
           const a = -Math.PI / 2 + (i * 2 * Math.PI) / count;
           pts.push([cx + (Math.cos(a) * box.w) / 2, cy + (Math.sin(a) * box.h) / 2]);
         }
-        const r = Math.max(0, num(p.cornerRadius, vars, 0));
         if (!r) b.addPolygon(pts.flat(), true);
         else {
           // Rounded corners: start halfway along the last side, then round each corner towards the next.
@@ -218,33 +481,52 @@ function outline(ck: CanvasKit, node: TreeNode, vars: Vars, box: Box): { path: P
           }
           b.close();
         }
-        break;
+        const path = b.detach();
+        path.setFillType(ck.FillType.Winding);
+        return { kind: "path", path: putCachedPath(ck, key, path), owned: false };
+      } finally {
+        b.delete();
       }
-      case "line":
-        // A line runs from its box's top-left corner to its bottom-right.
+    }
+    case "line": {
+      const key = `L|${box.x},${box.y},${box.w},${box.h}`;
+      const hit = getCachedPath(ck, key);
+      if (hit) return { kind: "path", path: hit, owned: false };
+      const b = new ck.PathBuilder();
+      try {
         b.moveTo(box.x, box.y);
         b.lineTo(box.x + box.w, box.y + box.h);
-        break;
-      case "path": {
-        const src = typeof p.geometry === "string" ? svgPath(ck, p.geometry) : null;
-        if (!src) return null;
-        const bounds = src.getBounds();
-        const vb = Array.isArray(p.viewBox) && p.viewBox.length === 4 ? p.viewBox : [bounds[0]!, bounds[1]!, bounds[2]! - bounds[0]!, bounds[3]! - bounds[1]!];
-        const sx = vb[2] ? box.w / vb[2] : 1;
-        const sy = vb[3] ? box.h / vb[3] : 1;
-        const moved = ck.Path.MakeFromCmds(transformCmds(ck, src.toCmds(), [sx, 0, box.x - vb[0]! * sx, 0, sy, box.y - vb[1]! * sy]));
-        if (!moved) return null;
-        if (p.fillRule === "evenodd") moved.setFillType(ck.FillType.EvenOdd);
-        return { path: moved };
+        const path = b.detach();
+        path.setFillType(ck.FillType.Winding);
+        return { kind: "path", path: putCachedPath(ck, key, path), owned: false };
+      } finally {
+        b.delete();
       }
-      default:
-        b.addRRect(rrect(ck, box, radii(p, vars, box)));
     }
-    const path = b.detach();
-    path.setFillType(fillType);
-    return { path };
-  } finally {
-    b.delete();
+    case "path": {
+      if (typeof p.geometry !== "string") return null;
+      const entry = svgPathEntry(ck, p.geometry);
+      if (!entry.path || !entry.bounds) return null;
+      const bounds = entry.bounds;
+      const vb = Array.isArray(p.viewBox) && p.viewBox.length === 4 ? p.viewBox : [bounds[0]!, bounds[1]!, bounds[2]! - bounds[0]!, bounds[3]! - bounds[1]!];
+      const evenOdd = p.fillRule === "evenodd";
+      const key = `P|${entry.id}|${vb[0]},${vb[1]},${vb[2]},${vb[3]}|${box.x},${box.y},${box.w},${box.h}|${evenOdd ? 1 : 0}`;
+      const hit = getCachedPath(ck, key);
+      if (hit) return { kind: "path", path: hit, owned: false };
+      entry.cmds ??= entry.path.toCmds();
+      const sx = vb[2] ? box.w / vb[2] : 1;
+      const sy = vb[3] ? box.h / vb[3] : 1;
+      const moved = ck.Path.MakeFromCmds(transformCmds(ck, entry.cmds, [sx, 0, box.x - vb[0]! * sx, 0, sy, box.y - vb[1]! * sy]));
+      if (!moved) return null;
+      if (evenOdd) moved.setFillType(ck.FillType.EvenOdd);
+      return { kind: "path", path: putCachedPath(ck, key, moved), owned: false };
+    }
+    default: {
+      const r = radii(p, vars, box);
+      const rect = ck.XYWHRect(box.x, box.y, box.w, box.h);
+      if (r[0] === 0 && r[1] === 0 && r[2] === 0 && r[3] === 0) return { kind: "rect", rect };
+      return { kind: "rrect", rect, rr: rrect(box, r) };
+    }
   }
 }
 
@@ -428,7 +710,7 @@ const BLEND: Partial<Record<BlendMode, keyof CanvasKit["BlendMode"]>> = {
  * placeholder), "loading" for one on its way (a plain stand-in); false for a fill that draws nothing
  * (switched off, not drawable yet, or unresolvable).
  */
-function setFill(c: DrawContext, paint: CKPaint, f: Fill, vars: Vars, box: Box): boolean | "missing" | "loading" {
+function setFill(c: DrawContext, paint: CKPaint, f: Fill, vars: Vars, box: Box, alphaMul = 1): boolean | "missing" | "loading" {
   const { ck } = c;
   if (!isEnabled(f, vars)) return false;
   paint.setShader(null);
@@ -437,7 +719,8 @@ function setFill(c: DrawContext, paint: CKPaint, f: Fill, vars: Vars, box: Box):
   paint.setBlendMode(blend ? (ck.BlendMode[blend] as typeof ck.BlendMode.SrcOver) : ck.BlendMode.SrcOver);
   try {
     if (typeof f === "string" || f.type === "color") {
-      paint.setColor(ck.Color4f(...colorOf(typeof f === "string" ? f : f.color, vars)));
+      const [r, g, b, a] = colorOf(typeof f === "string" ? f : f.color, vars);
+      paint.setColor(ck.Color4f(r, g, b, a * alphaMul));
       return true;
     }
     const opacity = Math.max(0, Math.min(1, num((f as { opacity?: unknown }).opacity, vars, 1)));
@@ -450,7 +733,7 @@ function setFill(c: DrawContext, paint: CKPaint, f: Fill, vars: Vars, box: Box):
       shader = made;
     }
     if (!shader) return false;
-    paint.setColor(ck.Color4f(1, 1, 1, opacity));
+    paint.setColor(ck.Color4f(1, 1, 1, opacity * alphaMul));
     paint.setShader(shader);
     shader.delete();
     return true;
@@ -460,30 +743,28 @@ function setFill(c: DrawContext, paint: CKPaint, f: Fill, vars: Vars, box: Box):
 }
 
 /** A picture on its way: its shape in a quiet grey until it comes. */
-function drawLoading(c: DrawContext, canvas: Canvas, shape: Path): void {
-  const paint = new c.ck.Paint();
-  paint.setAntiAlias(true);
+function drawLoading(c: DrawContext, canvas: Canvas, shape: ShapeGeom): void {
+  const paint = acquirePaint(c.ck);
   paint.setColor(c.ck.Color4f(0.5, 0.5, 0.5, 0.18));
-  canvas.drawPath(shape, paint);
-  paint.delete();
+  drawShape(canvas, shape, paint);
+  releasePaint(c.ck, paint);
 }
 
 /** A picture this document doesn't have: a hatched placeholder in the shape. */
-function drawPlaceholder(c: DrawContext, canvas: Canvas, shape: Path, box: Box): void {
+function drawPlaceholder(c: DrawContext, canvas: Canvas, shape: ShapeGeom, box: Box): void {
   const { ck } = c;
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   paint.setColor(ck.Color4f(...colorOf(PLACEHOLDER, {})));
-  canvas.drawPath(shape, paint);
+  drawShape(canvas, shape, paint);
   canvas.save();
-  canvas.clipPath(shape, ck.ClipOp.Intersect, true);
+  clipShape(ck, canvas, shape, ck.ClipOp.Intersect);
   paint.setColor(ck.Color4f(...colorOf(PLACEHOLDER_INK, {})));
   paint.setAlphaf(0.18);
   paint.setStrokeWidth(1);
   paint.setStyle(ck.PaintStyle.Stroke);
   for (let d = -box.h; d < box.w; d += 16) canvas.drawLine(box.x + d, box.y + box.h, box.x + d + box.h, box.y, paint);
   canvas.restore();
-  paint.delete();
+  releasePaint(ck, paint);
 }
 
 /** A stroke's width on each side: [top, right, bottom, left]. */
@@ -517,11 +798,10 @@ export function varsAt(page: TreeNode, id: string, vars: Vars): Vars {
 }
 
 /** The node's fills `below` drawn into its shape (a shader fill's "pencil:object"). */
-function drawFills(c: DrawContext, canvas: Canvas, shape: Path, box: Box, below: Fill[]): void {
-  const paint = new c.ck.Paint();
-  paint.setAntiAlias(true);
-  for (const f of below) if (setFill(c, paint, f, c.vars, box) === true) canvas.drawPath(shape, paint);
-  paint.delete();
+function drawFills(c: DrawContext, canvas: Canvas, shape: ShapeGeom, box: Box, below: Fill[]): void {
+  const paint = acquirePaint(c.ck);
+  for (const f of below) if (setFill(c, paint, f, c.vars, box) === true) drawShape(canvas, shape, paint);
+  releasePaint(c.ck, paint);
 }
 
 /** What a shader sees, made when it asks; `done` deletes what was made. */
@@ -563,16 +843,10 @@ function drawResult(c: DrawContext, canvas: Canvas, r: ShaderResult, box: Box, p
 }
 
 /** A shader fill: the shader drawn in the node's shape, with the fill's opacity and blend mode. */
-function drawShaderFill(c: DrawContext, canvas: Canvas, node: TreeNode, shape: Path, box: Box, f: ShaderFill, below: Fill[]): void {
+function drawShaderFill(c: DrawContext, canvas: Canvas, node: TreeNode, shape: ShapeGeom, box: Box, f: ShaderFill, below: Fill[]): void {
   const { ck, vars } = c;
   if (!c.shaders || !isEnabled(f, vars) || !f.url) return;
   const scale = c.shaders.scale;
-  const white = () => {
-    const p = new ck.Paint();
-    p.setAntiAlias(true);
-    p.setColor(ck.WHITE);
-    return p;
-  };
   const inputs = shaderInputs(
     c,
     node,
@@ -581,25 +855,25 @@ function drawShaderFill(c: DrawContext, canvas: Canvas, node: TreeNode, shape: P
     // The shape is only read for its distance field: in memory, so reading it back is quick.
     () =>
       offscreen(ck, box, scale, (o) => {
-        const p = white();
-        o.drawPath(shape, p);
-        p.delete();
+        const p = acquirePaint(ck);
+        p.setColor(ck.WHITE);
+        drawShape(o, shape, p);
+        releasePaint(ck, p);
       }),
     shapeKeyOf(node, false),
   );
   try {
     const result = c.shaders.draw(node, f.url, f.uniforms, box, inputs);
     if (!result) return;
-    const paint = new ck.Paint();
-    paint.setAntiAlias(true);
+    const paint = acquirePaint(ck);
     paint.setAlphaf(Math.max(0, Math.min(1, num(f.opacity, vars, 1))));
     const blend = f.blendMode ? BLEND[f.blendMode] : undefined;
     if (blend) paint.setBlendMode(ck.BlendMode[blend] as typeof ck.BlendMode.SrcOver);
     canvas.save();
-    canvas.clipPath(shape, ck.ClipOp.Intersect, true);
+    clipShape(ck, canvas, shape, ck.ClipOp.Intersect);
     drawResult(c, canvas, result, box, paint);
     canvas.restore();
-    paint.delete();
+    releasePaint(ck, paint);
   } finally {
     inputs.done();
   }
@@ -636,9 +910,9 @@ function drawWithShaderEffects(c: DrawContext, canvas: Canvas, node: TreeNode, b
         box,
         scale,
         (o) => {
-          const paint = new ck.Paint();
+          const paint = acquirePaint(ck);
           drawResult(c, o, r, box, paint);
-          paint.delete();
+          releasePaint(ck, paint);
         },
         c.surface,
       );
@@ -662,10 +936,10 @@ function drawWithShaderEffects(c: DrawContext, canvas: Canvas, node: TreeNode, b
     canvas.translate(-box.x, -box.y);
   }
   if (result) {
-    const paint = new ck.Paint();
+    const paint = acquirePaint(ck);
     paint.setAlphaf(opacity);
     drawResult(c, canvas, result, box, paint);
-    paint.delete();
+    releasePaint(ck, paint);
   }
   canvas.restoreToCount(saved);
   made.forEach((i) => i.delete());
@@ -674,7 +948,18 @@ function drawWithShaderEffects(c: DrawContext, canvas: Canvas, node: TreeNode, b
 
 /** Draws `node` and its children at their page coordinates on `canvas`. */
 export function drawNode(c: DrawContext, canvas: Canvas, node: TreeNode): void {
+  drawNodeDepth++;
+  try {
+    drawNodeImpl(c, canvas, node);
+  } finally {
+    drawNodeDepth--;
+    if (drawNodeDepth === 0) drainPendingPathDeletes(c.ck);
+  }
+}
+
+function drawNodeImpl(c: DrawContext, canvas: Canvas, node: TreeNode): void {
   const { ck, boxes } = c;
+  if (c.exclude?.has(node.id)) return;
   if (c.stop?.hit) return;
   if (c.stop?.id === node.id) {
     c.stop.hit = true;
@@ -687,6 +972,7 @@ export function drawNode(c: DrawContext, canvas: Canvas, node: TreeNode): void {
     if (reach.x >= r.x + r.w || reach.x + reach.w <= r.x || reach.y >= r.y + r.h || reach.y + reach.h <= r.y) return;
   }
   const box = boxes.get(node.id);
+  const lowScale = !!c.lod && c.scale !== undefined && c.scale <= 0.05;
   if (c.lod && c.scale) {
     // Under half a pixel on screen, with everything in it: not drawn (as in Pen).
     const extent = reach ?? (node.children.length ? undefined : box);
@@ -696,30 +982,97 @@ export function drawNode(c: DrawContext, canvas: Canvas, node: TreeNode): void {
   const here = vars === c.vars ? c : { ...c, vars };
   const p = node.props;
   if (isOff(p, vars)) return;
+  if (box && c.flatten?.wants(node)) {
+    const pic = c.flatten.picture(node, box, c.vars);
+    if (pic) {
+      const paint = new ck.Paint();
+      canvas.drawImageRect(pic, ck.XYWHRect(0, 0, pic.width(), pic.height()), ck.XYWHRect(box.x, box.y, box.w, box.h), paint);
+      paint.delete();
+      pic.delete();
+      return;
+    }
+  }
   if (box && c.shaders && !c.plain?.has(node.id) && drawWithShaderEffects(here, canvas, node, box)) return;
   if (!box) {
-    for (const child of node.children) drawNode(here, canvas, child);
+    let kids: readonly TreeNode[] = node.children;
+    if (c.cull && kids.length > 64 && !c.stop) {
+      const idx = c.spatial?.(node);
+      if (idx) kids = idx.queryRect(c.cull.rect);
+    }
+    for (const child of kids) drawNode(here, canvas, child);
     return;
   }
   const saved = canvas.getSaveCount();
   // Everything this node changes (rotation, flips, clips) is undone when it is drawn.
   canvas.save();
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
-  const geo = outline(ck, node, vars, box);
+  const paint = acquirePaint(ck);
+  const graphic = node.type !== "text" && node.type !== "icon" && node.type !== "group";
+  const backdrop = lowScale
+    ? undefined
+    : (list(p.effect).find((e) => e?.type === "background_blur" && isEnabled(e, vars)) as { radius?: unknown } | undefined);
+  const needShape = graphic || !!backdrop || (node.children.length > 0 && resolveOr(p.clip, vars, false) === true);
+  const shape = needShape ? shapeOf(ck, node, vars, box, !c.lod) : null;
+  if (shape?.kind === "path" && !shape.owned) pinPath(ck, shape.path);
   try {
     // The whole node: opacity, layer blur, rotation and flips.
     const opacity = Math.max(0, Math.min(1, num(p.opacity, vars, 1)));
-    const layerBlur = list(p.effect).find((e) => e?.type === "blur" && isEnabled(e, vars)) as { radius?: unknown } | undefined;
-    const blurRadius = layerBlur ? num(layerBlur.radius, vars, 0) : 0;
+    const layerBlur = lowScale
+      ? undefined
+      : (list(p.effect).find((e) => e?.type === "blur" && isEnabled(e, vars)) as { radius?: unknown } | undefined);
+    const rawBlur = layerBlur ? num(layerBlur.radius, vars, 0) : 0;
+    const blurRadius =
+      lowScale || (c.fastDrag && rawBlur > 16) || (c.lod && c.scale !== undefined && rawBlur * c.scale < BLUR_CUTOFF_PX)
+        ? 0
+        : rawBlur;
+    const open = isOpenPath(node);
+    const outerShadows = !lowScale && shape && graphic && !open ? shadows(p, vars, "outer") : [];
+    const innerShadows = !lowScale && shape && graphic && !open ? shadows(p, vars, "inner") : [];
+
+    // Skip expensive saveLayer for simple leaf nodes with opacity < 1 and no blur/backdrop/multi-layering.
+    let directOpacity = 1;
     if (opacity < 1 || blurRadius > 0) {
-      const layer = new ck.Paint();
-      layer.setAlphaf(opacity);
-      const filter = blurRadius > 0 ? ck.ImageFilter.MakeBlur(blurRadius / 2, blurRadius / 2, ck.TileMode.Decal, null) : null;
-      if (filter) layer.setImageFilter(filter);
-      canvas.saveLayer(layer);
-      filter?.delete();
-      layer.delete();
+      let canSkipLayer = false;
+      if (
+        blurRadius === 0 &&
+        node.children.length === 0 &&
+        !backdrop &&
+        node.type !== "note" &&
+        node.type !== "prompt" &&
+        node.type !== "context" &&
+        node.type !== "script" &&
+        node.type !== "browser"
+      ) {
+        if (node.type === "text" || node.type === "icon") {
+          canSkipLayer = true;
+        } else if (shape && graphic && outerShadows.length === 0 && innerShadows.length === 0) {
+          const fills = open ? [] : list(p.fill);
+          const activeFills = fills.filter((f) => isEnabled(f, vars));
+          const strokeFills = list(p.stroke);
+          const hasStroke =
+            strokeFills.some((f) => isEnabled(f, vars)) && strokeSides(p.strokeWidth, vars).some((v) => v > 0);
+          if (
+            !hasStroke &&
+            activeFills.length <= 1 &&
+            activeFills.every((f) => typeof f === "string" || (f.type !== "shader" && f.type !== "image"))
+          ) {
+            canSkipLayer = true;
+          } else if (activeFills.length === 0 && strokeFills.filter((f) => isEnabled(f, vars)).length <= 1) {
+            canSkipLayer = true;
+          }
+        }
+      }
+
+      if (canSkipLayer) {
+        directOpacity = opacity;
+      } else {
+        const layer = acquirePaint(ck);
+        layer.setAlphaf(opacity);
+        const filter = getImageBlurFilter(ck, blurRadius, false);
+        if (filter) layer.setImageFilter(filter);
+        const layerBounds = reach ? ck.XYWHRect(reach.x, reach.y, reach.w, reach.h) : null;
+        canvas.saveLayer(layer, layerBounds);
+        releasePaint(ck, layer);
+      }
     }
     const turn = num(p.rotation, vars, 0);
     if (turn) canvas.rotate(-turn, box.x, box.y);
@@ -732,145 +1085,156 @@ export function drawNode(c: DrawContext, canvas: Canvas, node: TreeNode): void {
       canvas.translate(-box.x, -box.y);
     }
 
-    const graphic = node.type !== "text" && node.type !== "icon" && node.type !== "group";
-    const shape = geo?.path;
-    const open = isOpenPath(node);
-
     // Outer shadows: the shape, moved and blurred (Pen ignores a shadow's `spread`).
-    if (shape && graphic && !open) {
-      for (const s of shadows(p, vars, "outer")) {
+    if (shape && outerShadows.length) {
+      for (const s of outerShadows) {
         try {
           paint.setColor(ck.Color4f(...colorOf(s.color ?? "#00000040", vars)));
         } catch {
           continue;
         }
-        const blur = num(s.blur, vars, 0);
-        const mask = blur > 0 ? ck.MaskFilter.MakeBlur(ck.BlurStyle.Normal, blur / 2, true) : null;
-        paint.setMaskFilter(mask);
+        const rawB = num(s.blur, vars, 0);
+        const blur =
+          (c.fastDrag && rawB > 16) || (c.lod && c.scale !== undefined && rawB * c.scale < BLUR_CUTOFF_PX) ? 0 : rawB;
+        paint.setMaskFilter(getMaskBlurFilter(ck, blur));
         canvas.save();
         canvas.translate(num(s.offset?.x, vars), num(s.offset?.y, vars));
-        canvas.drawPath(shape, paint);
+        drawShape(canvas, shape, paint);
         canvas.restore();
         paint.setMaskFilter(null);
-        mask?.delete();
       }
     }
 
     // Background blur: what's behind, blurred inside the shape.
-    const backdrop = list(p.effect).find((e) => e?.type === "background_blur" && isEnabled(e, vars)) as { radius?: unknown } | undefined;
     if (shape && backdrop && !open) {
       const r = num(backdrop.radius, vars, 0);
-      if (r > 0) {
-        const filter = ck.ImageFilter.MakeBlur(r / 2, r / 2, ck.TileMode.Clamp, null);
-        canvas.save();
-        canvas.clipPath(shape, ck.ClipOp.Intersect, true);
-        canvas.saveLayer(undefined, null, filter);
-        canvas.restore();
-        canvas.restore();
-        filter.delete();
+      if (r > 0 && (!c.fastDrag || r <= 16) && (!c.lod || c.scale === undefined || r * c.scale >= BLUR_CUTOFF_PX)) {
+        const filter = getImageBlurFilter(ck, r, true);
+        if (filter) {
+          canvas.save();
+          clipShape(ck, canvas, shape, ck.ClipOp.Intersect);
+          canvas.saveLayer(undefined, null, filter);
+          canvas.restore();
+          canvas.restore();
+        }
       }
     }
 
     // Fills, bottom to top.
     if (shape && graphic && !open) {
       const fills = list(p.fill);
-      fills.forEach((f, i) => {
-        if (typeof f === "object" && f.type === "shader") return drawShaderFill(here, canvas, node, shape, box, f, fills.slice(0, i));
-        const set = setFill(here, paint, f, vars, box);
+      for (let i = 0; i < fills.length; i++) {
+        const f = fills[i]!;
+        if (typeof f === "object" && f.type === "shader") {
+          drawShaderFill(here, canvas, node, shape, box, f, fills.slice(0, i));
+          continue;
+        }
+        const set = setFill(here, paint, f, vars, box, directOpacity);
         if (set === "missing") drawPlaceholder(here, canvas, shape, box);
         else if (set === "loading") drawLoading(here, canvas, shape);
-        else if (set) canvas.drawPath(shape, paint);
-      });
+        else if (set) drawShape(canvas, shape, paint);
+      }
       paint.setShader(null);
       paint.setBlendMode(ck.BlendMode.SrcOver);
     }
 
     // Inner shadows: the outside of the shape, moved and blurred, seen through the shape.
-    if (shape && graphic && !open) {
-      const inner = shadows(p, vars, "inner");
-      if (inner.length) {
-        canvas.save();
-        canvas.clipPath(shape, ck.ClipOp.Intersect, true);
-        for (const s of inner) {
-          try {
-            paint.setColor(ck.Color4f(...colorOf(s.color ?? "#00000040", vars)));
-          } catch {
-            continue;
-          }
-          const blur = num(s.blur, vars, 0);
-          const mask = blur > 0 ? ck.MaskFilter.MakeBlur(ck.BlurStyle.Normal, blur / 2, true) : null;
-          paint.setMaskFilter(mask);
-          const rb = new ck.PathBuilder();
-          const m = blur * 2 + 100;
-          rb.addRect(ck.XYWHRect(box.x - m, box.y - m, box.w + 2 * m, box.h + 2 * m));
-          rb.addPath(shape);
-          const ring = rb.detach();
-          rb.delete();
-          ring.setFillType(ck.FillType.EvenOdd);
-          canvas.save();
-          canvas.translate(num(s.offset?.x, vars), num(s.offset?.y, vars));
-          canvas.drawPath(ring, paint);
-          canvas.restore();
-          ring.delete();
-          paint.setMaskFilter(null);
-          mask?.delete();
+    if (shape && innerShadows.length) {
+      canvas.save();
+      clipShape(ck, canvas, shape, ck.ClipOp.Intersect);
+      for (const s of innerShadows) {
+        try {
+          paint.setColor(ck.Color4f(...colorOf(s.color ?? "#00000040", vars)));
+        } catch {
+          continue;
         }
+        const rawB = num(s.blur, vars, 0);
+        const blur =
+          (c.fastDrag && rawB > 16) || (c.lod && c.scale !== undefined && rawB * c.scale < BLUR_CUTOFF_PX) ? 0 : rawB;
+        paint.setMaskFilter(getMaskBlurFilter(ck, blur));
+        const rb = new ck.PathBuilder();
+        const m = rawB * 2 + 100;
+        rb.addRect(ck.XYWHRect(box.x - m, box.y - m, box.w + 2 * m, box.h + 2 * m));
+        if (shape.kind === "rect") rb.addRect(shape.rect);
+        else if (shape.kind === "rrect") rb.addRRect(shape.rr);
+        else rb.addPath(shape.path);
+        const ring = rb.detach();
+        rb.delete();
+        ring.setFillType(ck.FillType.EvenOdd);
+        canvas.save();
+        canvas.translate(num(s.offset?.x, vars), num(s.offset?.y, vars));
+        canvas.drawPath(ring, paint);
         canvas.restore();
+        ring.delete();
+        paint.setMaskFilter(null);
       }
+      canvas.restore();
     }
 
-    if (node.type === "icon") drawIcon(here, canvas, p, box);
-    if (node.type === "text") drawText(here, canvas, p, box);
+    if (node.type === "icon") drawIcon(here, canvas, p, box, directOpacity);
+    if (node.type === "text") drawText(here, canvas, p, box, directOpacity);
     if (node.type === "note" || node.type === "prompt" || node.type === "context") drawCard(here, canvas, node, box);
     if (node.type === "script" || node.type === "browser") drawStandIn(here, canvas, node, box);
 
     if (node.children.length) {
       canvas.save();
-      if (shape && resolveOr(p.clip, vars, false) === true) canvas.clipPath(shape, ck.ClipOp.Intersect, true);
-      for (const child of node.children) drawNode(here, canvas, child);
+      if (shape && resolveOr(p.clip, vars, false) === true) clipShape(ck, canvas, shape, ck.ClipOp.Intersect);
+      let kids: readonly TreeNode[] = node.children;
+      if (c.cull && kids.length > 64 && !c.stop) {
+        const idx = c.spatial?.(node);
+        if (idx) kids = idx.queryRect(c.cull.rect);
+      }
+      for (const child of kids) drawNode(here, canvas, child);
       canvas.restore();
     }
 
-    if (shape && graphic) drawStrokes(here, canvas, node, shape, box, open);
+    if (shape && graphic) drawStrokes(here, canvas, node, shape, box, open, directOpacity);
   } finally {
-    geo?.path.delete();
-    paint.delete();
+    if (shape?.kind === "path") {
+      if (shape.owned) shape.path.delete();
+      else unpinPath(ck, shape.path);
+    }
+    releasePaint(ck, paint);
     canvas.restoreToCount(saved);
   }
 }
 
 /** A node's strokes: each stroke paint along its outline, inside, centred on or outside it. */
-function drawStrokes(c: DrawContext, canvas: Canvas, node: TreeNode, shape: Path, box: Box, open: boolean): void {
+function drawStrokes(c: DrawContext, canvas: Canvas, node: TreeNode, shape: ShapeGeom, box: Box, open: boolean, alphaMul = 1): void {
   const { ck, vars } = c;
   const p = node.props;
   const fills = list(p.stroke);
   if (!fills.length) return;
   const sides = strokeSides(p.strokeWidth, vars);
   if (sides.every((v) => v <= 0)) return;
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   // Centred on the outline unless the node says otherwise (Pen's default).
   const align = open ? "center" : (p.strokeAlignment ?? "center");
   try {
     for (const f of fills) {
-      if (setFill(c, paint, f, vars, box) !== true) continue;
+      if (setFill(c, paint, f, vars, box, alphaMul) !== true) continue;
       const w = sides[0];
       if (sides.every((v) => v === w)) {
         paint.setStyle(ck.PaintStyle.Stroke);
         paint.setStrokeWidth(align === "center" ? w : w * 2);
         paint.setStrokeCap(p.strokeLinecap === "round" ? ck.StrokeCap.Round : p.strokeLinecap === "square" ? ck.StrokeCap.Square : ck.StrokeCap.Butt);
         paint.setStrokeJoin(p.strokeLinejoin === "round" ? ck.StrokeJoin.Round : p.strokeLinejoin === "bevel" ? ck.StrokeJoin.Bevel : ck.StrokeJoin.Miter);
-        canvas.save();
-        if (align === "inner") canvas.clipPath(shape, ck.ClipOp.Intersect, true);
-        if (align === "outer") canvas.clipPath(shape, ck.ClipOp.Difference, true);
-        canvas.drawPath(shape, paint);
-        canvas.restore();
+        if (c.lod && node.type === "line") {
+          canvas.drawLine(box.x, box.y, box.x + box.w, box.y + box.h, paint);
+        } else if (align === "center") {
+          drawShape(canvas, shape, paint);
+        } else {
+          canvas.save();
+          clipShape(ck, canvas, shape, align === "inner" ? ck.ClipOp.Intersect : ck.ClipOp.Difference);
+          drawShape(canvas, shape, paint);
+          canvas.restore();
+        }
       } else {
         // Lines on some sides only (a divider, an underline): bands along those edges, inside the shape.
         const [t, r, b, l] = sides;
         paint.setStyle(ck.PaintStyle.Fill);
         canvas.save();
-        canvas.clipPath(shape, ck.ClipOp.Intersect, true);
+        clipShape(ck, canvas, shape, ck.ClipOp.Intersect);
         if (t) canvas.drawRect(ck.XYWHRect(box.x, box.y, box.w, t), paint);
         if (r) canvas.drawRect(ck.XYWHRect(box.x + box.w - r, box.y, r, box.h), paint);
         if (b) canvas.drawRect(ck.XYWHRect(box.x, box.y + box.h - b, box.w, b), paint);
@@ -879,26 +1243,42 @@ function drawStrokes(c: DrawContext, canvas: Canvas, node: TreeNode, shape: Path
       }
     }
   } finally {
-    paint.delete();
+    releasePaint(ck, paint);
   }
 }
 
 /** Text: its paragraph laid out to the box, placed by `textAlignVertical` when the box is fixed. */
-function drawText(c: DrawContext, canvas: Canvas, p: NodeProps, box: Box): void {
-  const { ck, vars } = c;
-  let para;
+function drawText(c: DrawContext, canvas: Canvas, p: NodeProps, box: Box, alphaMul = 1): void {
+  const { vars } = c;
+  let para: Paragraph;
   try {
-    para = c.text.paragraph(p, vars);
+    if (alphaMul < 1) {
+      const col = textColor(p.fill, vars);
+      const modulated: RGBA = [col[0], col[1], col[2], col[3] * alphaMul];
+      para = c.text.paragraph(p, vars, modulated);
+    } else {
+      para = c.text.paragraph(p, vars);
+    }
   } catch {
     return;
   }
   const auto = (p.textGrowth ?? "auto") === "auto";
-  para.layout(auto ? 1e7 : Math.max(1, box.w));
-  const h = para.getHeight();
+  if (auto) {
+    let w = autoWidths.get(para);
+    if (w === undefined) {
+      layoutPara(c.text, para, 1e7);
+      w = Math.max(1, Math.ceil(para.getMaxIntrinsicWidth()));
+      autoWidths.set(para, w);
+    }
+    layoutPara(c.text, para, w);
+    canvas.drawParagraph(para, box.x, box.y);
+    return;
+  }
+  layoutPara(c.text, para, Math.max(1, box.w));
   const v = p.textAlignVertical ?? "top";
-  const dy = p.textGrowth === "fixed-width-height" ? (v === "middle" ? (box.h - h) / 2 : v === "bottom" ? box.h - h : 0) : 0;
-  // Auto text is drawn at its own width, so alignment inside a wider paragraph doesn't move it.
-  if (auto) para.layout(Math.max(1, Math.ceil(para.getMaxIntrinsicWidth())));
+  const dy = p.textGrowth === "fixed-width-height" && v !== "top"
+    ? (v === "middle" ? (box.h - para.getHeight()) / 2 : box.h - para.getHeight())
+    : 0;
   canvas.drawParagraph(para, box.x, box.y + dy);
 }
 
@@ -906,21 +1286,21 @@ function drawText(c: DrawContext, canvas: Canvas, p: NodeProps, box: Box): void 
  * An icon in its fill colour, scaled to fit its box and centred: Lucide's and Feather's lines, or a
  * glyph of an icon font (Material Symbols, Phosphor); a dashed square when the library has no such icon.
  */
-function drawIcon(c: DrawContext, canvas: Canvas, p: NodeProps, box: Box): void {
+function drawIcon(c: DrawContext, canvas: Canvas, p: NodeProps, box: Box, alphaMul = 1): void {
   const { ck, vars } = c;
   const scale = Math.min(box.w, box.h) / ICON_GRID;
   if (scale <= 0) return;
   const library = String(resolveOr(p.library ?? "lucide", vars, "lucide")).toLowerCase();
   const name = String(resolveOr(p.icon ?? "", vars, ""));
   const face = iconFace(library, resolveOr(p.weight, vars, undefined));
-  if (face && name && drawGlyph(c, canvas, p, box, face.family, face.weight, iconLigature(face, name))) return;
+  if (face && name && drawGlyph(c, canvas, p, box, face.family, face.weight, iconLigature(face, name), alphaMul)) return;
   const path = library === "lucide" || library === "feather" ? iconPath(ck, name, library) : null;
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   paint.setStyle(ck.PaintStyle.Stroke);
   paint.setStrokeCap(ck.StrokeCap.Round);
   paint.setStrokeJoin(ck.StrokeJoin.Round);
-  paint.setColor(ck.Color4f(...textColor(p.fill, vars)));
+  const col = textColor(p.fill, vars);
+  paint.setColor(ck.Color4f(col[0], col[1], col[2], col[3] * alphaMul));
   canvas.save();
   canvas.translate(box.x + (box.w - ICON_GRID * scale) / 2, box.y + (box.h - ICON_GRID * scale) / 2);
   canvas.scale(scale, scale);
@@ -930,24 +1310,34 @@ function drawIcon(c: DrawContext, canvas: Canvas, p: NodeProps, box: Box): void 
     const dash = ck.PathEffect.MakeDash([3, 3], 0);
     paint.setPathEffect(dash);
     paint.setStrokeWidth(1.5);
-    if (textColor(p.fill, vars)[3] === 0) paint.setColor(ck.Color4f(...colorOf(PLACEHOLDER_INK, {})));
+    if (col[3] === 0) {
+      const ph = colorOf(PLACEHOLDER_INK, {});
+      paint.setColor(ck.Color4f(ph[0], ph[1], ph[2], ph[3] * alphaMul));
+    }
     canvas.drawRRect(ck.RRectXY(ck.XYWHRect(3, 3, 18, 18), 3, 3), paint);
+    paint.setPathEffect(null);
     dash.delete();
   }
   canvas.restore();
-  paint.delete();
+  releasePaint(ck, paint);
 }
 
 /** An icon font's glyph for `name` (by ligature), one em the size of the box's shorter side. False when it can't be drawn. */
-function drawGlyph(c: DrawContext, canvas: Canvas, p: NodeProps, box: Box, family: string, weight: number, name: string): boolean {
+function drawGlyph(c: DrawContext, canvas: Canvas, p: NodeProps, box: Box, family: string, weight: number, name: string, alphaMul = 1): boolean {
   const size = Math.min(box.w, box.h);
-  let para;
+  let para: Paragraph;
   try {
-    para = c.text.paragraph({ content: name, fontFamily: family, fontWeight: String(weight), fontSize: size, lineHeight: 1, fill: p.fill }, c.vars);
+    const color = alphaMul < 1
+      ? (() => {
+          const col = textColor(p.fill, c.vars);
+          return [col[0], col[1], col[2], col[3] * alphaMul] as RGBA;
+        })()
+      : undefined;
+    para = c.text.paragraph({ content: name, fontFamily: family, fontWeight: String(weight), fontSize: size, lineHeight: 1, fill: p.fill }, c.vars, color);
   } catch {
     return false; // its font is still loading
   }
-  para.layout(1e7);
+  layoutPara(c.text, para, 1e7);
   const w = para.getMaxIntrinsicWidth();
   // A name the font has no icon for comes out as letters, wider than the icon's square.
   if (w > size * 1.5) return false;
@@ -1003,8 +1393,7 @@ function drawCard(c: DrawContext, canvas: Canvas, node: TreeNode, box: Box): voi
   const { ck, vars } = c;
   const look = CARD[node.type as keyof typeof CARD];
   const card = ck.RRectXY(ck.XYWHRect(box.x + 0.5, box.y + 0.5, Math.max(0, box.w - 1), Math.max(0, box.h - 1)), CARD_RADIUS, CARD_RADIUS);
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   canvas.save();
   canvas.clipRRect(card, ck.ClipOp.Intersect, true);
   paint.setColor(ck.Color4f(...colorOf(look.body, {})));
@@ -1025,7 +1414,7 @@ function drawCard(c: DrawContext, canvas: Canvas, node: TreeNode, box: Box): voi
     const text = (content: string, weight: string) =>
       c.text.paragraph({ content, fontFamily: CARD_FONT, fontSize: 14, fontWeight: weight, lineHeight: 1.5, fill: look.ink }, {});
     const head = text(look.label, "500");
-    head.layout(1e7);
+    layoutPara(c.text, head, 1e7);
     const hy = box.y + (CARD_HEADER - head.getHeight()) / 2;
     canvas.drawParagraph(head, box.x + CARD_PAD, hy);
     // The chevron after the label.
@@ -1045,7 +1434,7 @@ function drawCard(c: DrawContext, canvas: Canvas, node: TreeNode, box: Box): voi
     }
     const inner = cardBody(node, box);
     const body = text(String(resolveOr(node.props.content ?? "", vars, node.props.content ?? "")), "400");
-    body.layout(inner.box.w);
+    layoutPara(c.text, body, inner.box.w);
     canvas.save();
     canvas.clipRect(ck.XYWHRect(box.x, box.y + CARD_HEADER, box.w, Math.max(0, box.h - CARD_HEADER)), ck.ClipOp.Intersect, true);
     canvas.drawParagraph(body, inner.box.x, inner.box.y);
@@ -1054,7 +1443,7 @@ function drawCard(c: DrawContext, canvas: Canvas, node: TreeNode, box: Box): voi
   } catch {
     /* its font isn't loaded yet */
   }
-  paint.delete();
+  releasePaint(ck, paint);
 }
 
 /** A prompt card's footer: the model ("Opus 5.5 ⌄") and a Run button, at the bottom right. */
@@ -1075,13 +1464,13 @@ function drawRunFooter(c: DrawContext, canvas: Canvas, node: TreeNode, box: Box,
   canvas.drawPath(tri, paint);
   tri.delete();
   const label = c.text.paragraph({ content: "Run", fontFamily: CARD_FONT, fontSize: 14, fontWeight: "500", lineHeight: 1.5, fill: RUN.ink }, {});
-  label.layout(1e7);
+  layoutPara(c.text, label, 1e7);
   canvas.drawParagraph(label, tx + 14, ty - label.getHeight() / 2);
   const model = c.text.paragraph(
     { content: shortModel(String(resolveOr(node.props.model ?? CARD_MODEL, c.vars, CARD_MODEL))), fontFamily: CARD_FONT, fontSize: 14, fontWeight: "500", lineHeight: 1.5, fill: ink },
     {},
   );
-  model.layout(1e7);
+  layoutPara(c.text, model, 1e7);
   const mw = model.getMaxIntrinsicWidth();
   const mx = run.x - 12 - 18 - mw;
   canvas.drawParagraph(model, mx, ty - model.getHeight() / 2);
@@ -1112,8 +1501,7 @@ function drawStandIn(c: DrawContext, canvas: Canvas, node: TreeNode, box: Box): 
   if (out?.ok) return;
   if (out) return drawScriptError(c, canvas, out, box);
   const { ck } = c;
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   paint.setColor(ck.Color4f(...colorOf(SCRIPT.fill, {})));
   canvas.drawRect(ck.XYWHRect(box.x, box.y, box.w, box.h), paint);
   paint.setStyle(ck.PaintStyle.Stroke);
@@ -1123,7 +1511,7 @@ function drawStandIn(c: DrawContext, canvas: Canvas, node: TreeNode, box: Box): 
   try {
     const uri = node.props.scriptUri;
     const para = c.text.paragraph({ content: uri ? String(uri) : "No script file selected", fontSize: 14, fill: SCRIPT.ink, textAlign: "center" }, {});
-    para.layout(Math.max(1, box.w - 16));
+    layoutPara(c.text, para, Math.max(1, box.w - 16));
     const cy = box.y + box.h / 2;
     canvas.drawParagraph(para, box.x + 8, cy - para.getHeight() / 2 + 6);
     const code = iconPath(ck, "code");
@@ -1140,7 +1528,7 @@ function drawStandIn(c: DrawContext, canvas: Canvas, node: TreeNode, box: Box): 
   } catch {
     /* its font isn't loaded yet */
   }
-  paint.delete();
+  releasePaint(ck, paint);
 }
 
 /** A script that didn't run, in Pen's red: what went wrong, where, and the lines around it. */
@@ -1148,8 +1536,7 @@ const SCRIPT_ERROR = { ink: "#DC1F3B", fill: "#DC1F3B1F", code: "#141414", codeI
 
 function drawScriptError(c: DrawContext, canvas: Canvas, out: Extract<ScriptOutput, { ok: false }>, box: Box): void {
   const { ck } = c;
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   paint.setColor(ck.Color4f(...colorOf(SCRIPT_ERROR.fill, {})));
   canvas.drawRect(ck.XYWHRect(box.x, box.y, box.w, box.h), paint);
   paint.setStyle(ck.PaintStyle.Stroke);
@@ -1163,7 +1550,7 @@ function drawScriptError(c: DrawContext, canvas: Canvas, out: Extract<ScriptOutp
     const width = Math.max(1, box.w - 2 * pad);
     const para = (content: string, size: number, weight = "400", fill = SCRIPT_ERROR.ink, family?: string, align: "center" | "left" = "center", w = width) => {
       const t = c.text.paragraph({ content, fontSize: size, fontWeight: weight, fill, textAlign: align, lineHeight: 1.35, ...(family ? { fontFamily: family } : {}) }, {});
-      t.layout(w);
+      layoutPara(c.text, t, w);
       return t;
     };
     const title = para(out.kind === "missing" ? "Script not found" : out.title, 12);
@@ -1209,7 +1596,7 @@ function drawScriptError(c: DrawContext, canvas: Canvas, out: Extract<ScriptOutp
     /* its font isn't loaded yet */
   }
   canvas.restore();
-  paint.delete();
+  releasePaint(ck, paint);
 }
 
 /** Where a browser node's address bar is (page coordinates): most of its width, in the middle. */
@@ -1221,8 +1608,7 @@ export function browserBar(box: Box): Box {
 
 function drawBrowser(c: DrawContext, canvas: Canvas, node: TreeNode, box: Box): void {
   const { ck, vars } = c;
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   paint.setStyle(ck.PaintStyle.Stroke);
   paint.setStrokeWidth(1);
   paint.setColor(ck.Color4f(...colorOf(BROWSER.outline, {})));
@@ -1232,12 +1618,11 @@ function drawBrowser(c: DrawContext, canvas: Canvas, node: TreeNode, box: Box): 
   if (live) {
     canvas.save();
     canvas.clipRRect(ck.RRectXY(ck.XYWHRect(box.x, box.y, box.w, box.h), r, r), ck.ClipOp.Intersect, true);
-    const look = new ck.Paint();
-    look.setAntiAlias(true);
+    const look = acquirePaint(ck);
     canvas.drawImageRectOptions(live, ck.XYWHRect(0, 0, live.width(), live.height()), ck.XYWHRect(box.x, box.y, box.w, box.h), ck.FilterMode.Linear, ck.MipmapMode.Linear, look);
-    look.delete();
+    releasePaint(ck, look);
     canvas.restore();
-    paint.delete();
+    releasePaint(ck, paint);
     return;
   }
   canvas.drawRRect(ck.RRectXY(ck.XYWHRect(box.x + 0.5, box.y + 0.5, Math.max(0, box.w - 1), Math.max(0, box.h - 1)), r, r), paint);
@@ -1270,12 +1655,12 @@ function drawBrowser(c: DrawContext, canvas: Canvas, node: TreeNode, box: Box): 
     // Shown without "https://" and a closing "/", as in Pen.
     const url = node.props.url ? String(node.props.url).replace(/^https?:\/\//i, "").replace(/\/$/, "") : "";
     const para = c.text.paragraph({ content: url || "Enter a URL", fontSize: 32 * unit, fill: url ? BROWSER.ink : BROWSER.hint }, {});
-    para.layout(Math.max(1, bar.w - 180 * unit));
+    layoutPara(c.text, para, Math.max(1, bar.w - 180 * unit));
     canvas.drawParagraph(para, bar.x + 88 * unit, bar.y + (bar.h - para.getHeight()) / 2);
   } catch {
     /* its font isn't loaded yet */
   }
-  paint.delete();
+  releasePaint(ck, paint);
 }
 
 /** The fills a node paints (a list either way). */

@@ -17,7 +17,7 @@ const TABS: { name: string; columns: [Group[], Group[]] }[] = [
     columns: [
       [
         { title: "File", rows: [k("Save", "Ctrl S"), k("New file", "Ctrl N"), k("Open file", "Ctrl O")] },
-        { title: "View", rows: [k("Pixel grid", "Ctrl '"), k("Snap to pixel grid", "Ctrl ⇧ '"), k("Comment markers", "⇧ C"), k("Keyboard shortcuts", "?")] },
+        { title: "View", rows: [k("Pixel grid", "Ctrl '"), k("Snap to pixel grid", "Ctrl ⇧ '"), k("Comment markers", "⇧ C"), k("Present", "Ctrl ↵"), k("Keyboard shortcuts", "?")] },
       ],
       [{ title: "AI Chat", rows: [k("Toggle chat", "Ctrl K"), k("New chat tab", "Ctrl T"), k("Next chat tab", "Ctrl ⇥"), k("Previous chat tab", "Ctrl ⇧ ⇥"), k("Prompt history", "↑ ↓")] }],
     ],

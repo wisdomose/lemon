@@ -22,8 +22,9 @@ import * as docStore from "../doc/store.js";
 import { nodeAsPen } from "../doc/file.js";
 import { ROOT_ID, type PenNode, type TreeNode } from "../doc/schema.js";
 import type { Box } from "../layout/layout.js";
-import { index, parents, type Laid } from "./canvas/pick.js";
+import { type Laid } from "./canvas/pick.js";
 import { flows, frameAt, originIn } from "./canvas/place.js";
+import { sceneIndex } from "./scene-index.js";
 
 /** The attribute of Pen's clipboard span. */
 export const CLIP_ATTR = "data-pen-node-clipboard";
@@ -47,11 +48,28 @@ function movable(doc: Y.Doc, id: string): boolean {
 /** The selection's movable nodes in the document's order (bottom to top), parents before children dropped. */
 function inOrder(doc: Y.Doc, s: Laid, ids: string[]): string[] {
   const wanted = new Set(ids.filter((id) => movable(doc, id)));
-  const up = parents(s.tree);
+  if (!wanted.size) return [];
+  const up = sceneIndex(s).parentOf;
   // A node inside another selected node goes along with it.
   for (const id of [...wanted]) for (let p = up.get(id); p; p = up.get(p.id)) if (wanted.has(p.id)) wanted.delete(id);
+  if (wanted.size === 1) return [...wanted];
+  const visit = new Set<string>(wanted);
+  for (const id of wanted) {
+    for (let p = up.get(id); p; p = up.get(p.id)) {
+      if (visit.has(p.id)) break;
+      visit.add(p.id);
+    }
+  }
   const out: string[] = [];
-  const walk = (n: TreeNode) => n.children.forEach((c) => (wanted.has(c.id) && out.push(c.id), walk(c)));
+  const walk = (n: TreeNode) => {
+    const ch = n.children;
+    for (let i = 0; i < ch.length; i++) {
+      const c = ch[i]!;
+      if (!visit.has(c.id)) continue;
+      if (wanted.has(c.id)) out.push(c.id);
+      else walk(c);
+    }
+  };
   walk(s.tree);
   return out;
 }
@@ -87,8 +105,7 @@ function numbered(doc: Y.Doc, base: string): string {
 export function groupNodes(doc: Y.Doc, s: Laid, ids: string[], kind: "group" | "frame"): string | null {
   const members = inOrder(doc, s, ids).filter((id) => s.boxes.has(id));
   if (!members.length) return null;
-  const byId = index(s.tree);
-  const up = parents(s.tree);
+  const { byId, parentOf: up } = sceneIndex(s);
   const parent = up.get(members[0]!)!;
   const siblings = parent.children.map((c) => c.id);
   const at = Math.max(...members.map((id) => siblings.indexOf(id)));
@@ -112,8 +129,7 @@ export function groupNodes(doc: Y.Doc, s: Laid, ids: string[], kind: "group" | "
 
 /** Ungroup: each selected group or frame gives way to its children. Returns the children. */
 export function ungroupNodes(doc: Y.Doc, s: Laid, ids: string[]): string[] {
-  const up = parents(s.tree);
-  const byId = index(s.tree);
+  const { byId, parentOf: up } = sceneIndex(s);
   const out: string[] = [];
   for (const id of inOrder(doc, s, ids)) {
     const node = byId.get(id);
@@ -157,11 +173,14 @@ export function copyInPlace(doc: Y.Doc, id: string, at?: { x: number; y: number 
 /** Duplicate: a copy right after each node. Returns the copies. */
 export function duplicateNodes(doc: Y.Doc, s: Laid, ids: string[]): string[] {
   const taken = s.tree.children.map((c) => s.boxes.get(c.id)).filter((b): b is Box => !!b);
+  const { byId, parentOf: up } = sceneIndex(s);
   const out: string[] = [];
   for (const id of inOrder(doc, s, ids)) {
     const box = s.boxes.get(id);
     let spot: { x: number; y: number } | undefined;
-    if (docStore.parentOf(doc, id) === ROOT_ID && docStore.typeOf(doc, id) === "frame" && box) {
+    const pid = up.get(id)?.id ?? docStore.parentOf(doc, id);
+    const type = byId.get(id)?.type ?? docStore.typeOf(doc, id);
+    if (pid === ROOT_ID && type === "frame" && box) {
       spot = besideFree(box, taken);
       taken.push({ ...box, ...spot });
     }
@@ -208,8 +227,7 @@ const num = (v: unknown) => (typeof v === "number" ? v : 0);
  * page in view; `here` says the copy came from this document, so its nodes' places on the page are known.
  */
 export function pasteNodes(doc: Y.Doc, s: Laid, clip: Clip, selection: string[], view: Box, here: boolean): string[] {
-  const byId = index(s.tree);
-  const up = parents(s.tree);
+  const { byId, parentOf: up } = sceneIndex(s);
   const { was, all } = measure(s, clip, here);
   const chosen = selection.filter((id) => byId.has(id) && movable(doc, id));
   const first = chosen[0];
@@ -283,7 +301,7 @@ export function pasteAt(doc: Y.Doc, s: Laid, clip: Clip, at: { x: number; y: num
 
 /** Paste to replace: the copy takes each selected node's place. Returns the copies. */
 export function pasteReplacing(doc: Y.Doc, s: Laid, clip: Clip, ids: string[], here: boolean): string[] {
-  const up = parents(s.tree);
+  const up = sceneIndex(s).parentOf;
   const out: string[] = [];
   for (const id of inOrder(doc, s, ids)) {
     const box = s.boxes.get(id);

@@ -11,9 +11,11 @@ import { join } from "node:path";
 import { app, BrowserWindow, nativeImage, shell, type WebContents } from "electron";
 import * as Y from "yjs";
 import * as docStore from "../doc/store.js";
+import { LOAD_ORIGIN } from "../doc/live.js";
 import { PICKED, SIDEBAR, type Importable, type PageShot, type PageDriver } from "../agent/browser-tool.js";
 import { imageUrls, relinkImages, snapshotInPage, toPen, type Snap } from "../agent/import-page.js";
 import { pictureUrl } from "../doc/assets.js";
+import { describeElement } from "../agent/describe-element.js";
 
 /** What the tab forwards to a page while it is being used. */
 export type PageInput =
@@ -131,6 +133,9 @@ export class BrowserPages implements PageDriver {
   private readonly pages = new Map<string, Live>();
   /** The sidebar: whether it is shown, its device, and the size of its page area (from the tab). */
   private readonly side = { device: "laptop" as Device, area: { width: 478, height: 858 }, pick: null as PickInfo | null, expanded: false };
+  private ids: Set<string> | null = null;
+  private dirty = true;
+  private readonly stopDoc: () => void;
 
   constructor(
     private readonly doc: Y.Doc,
@@ -138,13 +143,71 @@ export class BrowserPages implements PageDriver {
     private readonly tab: () => WebContents | undefined,
   ) {
     allPages.add(this);
+    const nodes = docStore.nodesOf(doc);
+    const onTx = (tr: Y.Transaction) => {
+      if (this.ids === null) return;
+      if (tr.origin === LOAD_ORIGIN) {
+        this.ids = null;
+        this.dirty = true;
+        return;
+      }
+      const rootKeys = tr.changed.get(nodes as unknown as Y.AbstractType<Y.YEvent<any>>);
+      if (rootKeys) {
+        for (const k of rootKeys) {
+          if (k === null) {
+            this.ids = null;
+            this.dirty = true;
+            return;
+          }
+          const rec = nodes.get(k);
+          if (rec && rec.get("type") === "browser") {
+            this.ids.add(k);
+            this.dirty = true;
+          } else if (this.ids.delete(k)) {
+            this.dirty = true;
+          }
+        }
+      }
+      for (const [type] of tr.changed) {
+        if ((type as unknown) === nodes) continue;
+        let t: Y.AbstractType<unknown> | null = type as Y.AbstractType<unknown>;
+        while (t && (t.parent as unknown) !== nodes && t.parent) t = t.parent as Y.AbstractType<unknown>;
+        if (t && (t.parent as unknown) === nodes) {
+          const id = t._item?.parentSub;
+          if (id && this.ids.has(id)) this.dirty = true;
+        }
+      }
+    };
+    doc.on("afterTransaction", onTx);
+    this.stopDoc = () => doc.off("afterTransaction", onTx);
+  }
+
+  private ensureIds(): Set<string> {
+    if (this.ids === null) {
+      const ids = new Set<string>();
+      docStore.nodesOf(this.doc).forEach((rec, id) => {
+        if (rec.get("type") === "browser") ids.add(id);
+      });
+      this.ids = ids;
+      this.dirty = true;
+    }
+    return this.ids;
   }
 
   /** Opens, moves, resizes or closes pages to match the document's browser nodes. */
   sync(): void {
+    if (this.ids !== null && !this.dirty) return;
+    const ids = this.ensureIds();
+    this.dirty = false;
+    const nodes = docStore.nodesOf(this.doc);
     const wanted = new Map<string, { url: string; width: number; height: number; zoom: number }>();
-    for (const [id, rec] of docStore.nodesOf(this.doc)) {
-      if (rec.get("type") !== "browser" || rec.get("enabled") === false) continue;
+    for (const id of ids) {
+      const rec = nodes.get(id);
+      if (!rec || rec.get("type") !== "browser") {
+        ids.delete(id);
+        continue;
+      }
+      if (rec.get("enabled") === false) continue;
       const url = rec.get("url");
       if (typeof url !== "string" || !url.trim()) continue;
       const size = (v: unknown, d: number) => (typeof v === "number" && v > 0 ? Math.round(v) : d);
@@ -397,7 +460,12 @@ export class BrowserPages implements PageDriver {
   summary(): string {
     const page = this.pages.get(SIDEBAR);
     const wc = page && !page.win.isDestroyed() ? page.win.webContents : undefined;
-    const nodes = [...docStore.nodesOf(this.doc)].filter(([, r]) => r.get("type") === "browser");
+    const allNodes = docStore.nodesOf(this.doc);
+    const nodes: [string, Y.Map<unknown>][] = [];
+    for (const id of this.ensureIds()) {
+      const r = allNodes.get(id);
+      if (r && r.get("type") === "browser") nodes.push([id, r]);
+    }
     return [
       wc && sidebarOpen
         ? `The integrated browser (a sidebar beside the canvas) shows ${wc.getURL()} ("${wc.getTitle()}"). Use the browser tool without a nodeId to work with it.`
@@ -635,6 +703,7 @@ export class BrowserPages implements PageDriver {
   }
 
   dispose(): void {
+    this.stopDoc();
     allPages.delete(this);
     for (const [id, page] of this.pages) this.close(id, page);
   }
@@ -652,143 +721,6 @@ function settled(wc: WebContents): Promise<void> {
 
 const scaled = (r: Electron.Rectangle, k: number): Electron.Rectangle =>
   k === 1 ? r : { x: Math.round(r.x * k), y: Math.round(r.y * k), width: Math.round(r.width * k), height: Math.round(r.height * k) };
-
-/**
- * Runs in the page (it is sent as source, so it uses nothing from outside): the element `selector`
- * matches, or the body, described as Pen's browser tool describes one (its rules worked out from its
- * replies, 2 Nov 2026). For an element: its path from the body, where it is, and its own tag; then, for
- * an element or the whole page, its tree with the computed styles that differ from a bare element of
- * the same tag put straight under <html> (so the page's own rules for that tag, such as a CSS reset,
- * count as the default). Width and height are compared with a bare element in an empty frame of no
- * size instead: that is what matches Pen (a body is listed with its width, an input without). Null
- * when nothing matches.
- */
-function describeElement(selector: string | null): string | null {
-  const el = selector === null ? document.body : document.querySelector(selector);
-  if (!el) return null;
-  const LIMIT = 40_000;
-  const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-  const label = (e: Element) => cut(e.tagName.toLowerCase() + (e.id ? `#${e.id}` : "") + [...e.classList].slice(0, 2).map((c) => `.${c}`).join(""), 50);
-  const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  // Only these attributes are kept (the rest, such as title, value or an SVG's geometry, are left out).
-  const KEEP = ["id", "class", "role", "name", "type", "placeholder", "href", "src", "alt"];
-  const attrs = (e: Element) =>
-    [...e.attributes]
-      .filter((a) => KEEP.includes(a.name) || a.name.startsWith("aria-"))
-      .map((a) => ` ${a.name}="${a.value.replace(/"/g, "&quot;")}"`)
-      .join("");
-  const VOID = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"];
-  const SKIP = ["script", "style", "noscript", "template", "link", "meta", "head", "title"];
-  const sides = (f: (side: string) => string) => ["top", "right", "bottom", "left"].map(f);
-  // The properties that can be listed, in the order they are written.
-  const PROPS = [
-    "display", "flex-direction", "flex-wrap", "gap", "justify-content", "align-items", "position", "z-index", "flex-grow", "align-self",
-    "grid-template-columns", "grid-template-rows", "translate", "rotate", "scale", "transform",
-    "background-color", "background-image", "background-size", "background-position", "background-repeat",
-    ...sides((s) => `border-${s}-width`), ...sides((s) => `border-${s}-color`), ...sides((s) => `border-${s}-style`),
-    "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
-    "box-shadow", "opacity", "filter", "backdrop-filter", "mix-blend-mode", "outline-width", "outline-style", "outline-color",
-    "color", "font-family", "font-size", "font-weight", "font-style", "letter-spacing", "line-height", "text-align", "text-indent",
-    "white-space", "text-decoration", "text-transform", "object-fit", "overflow-x", "overflow-y",
-    "width", "height", "min-width", "max-width", ...sides((s) => `padding-${s}`), ...sides((s) => `margin-${s}`),
-  ];
-  const value = (s: CSSStyleDeclaration, k: string) => s.getPropertyValue(k === "text-decoration" ? "text-decoration-line" : k);
-  const SIZES = ["width", "height"];
-  // An empty frame of no size, for the sizes.
-  const frame = document.createElement("iframe");
-  frame.setAttribute("aria-hidden", "true");
-  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:0;height:0;border:0;visibility:hidden";
-  document.documentElement.appendChild(frame);
-  const bare = frame.contentDocument!;
-  bare.open();
-  bare.write("<!doctype html><html><head></head><body></body></html>");
-  bare.close();
-  // A bare element's values, read and then taken out again at once (nothing is drawn in between).
-  const refs = new Map<string, Record<string, string>>();
-  const refOf = (e: Element) => {
-    const key = `${e.namespaceURI} ${e.localName}`;
-    let ref = refs.get(key);
-    if (!ref) {
-      const made = document.createElementNS(e.namespaceURI, e.localName);
-      document.documentElement.appendChild(made);
-      const s = getComputedStyle(made);
-      ref = Object.fromEntries(PROPS.map((k) => [k, value(s, k)]));
-      made.remove();
-      const sized = bare.createElementNS(e.namespaceURI, e.localName);
-      bare.body.appendChild(sized);
-      const t = frame.contentWindow!.getComputedStyle(sized);
-      for (const k of SIZES) ref[k] = value(t, k);
-      sized.remove();
-      refs.set(key, ref);
-    }
-    return ref;
-  };
-  const styleOf = (e: Element) => {
-    const s = getComputedStyle(e);
-    const ref = refOf(e);
-    const out: string[] = [];
-    for (const k of PROPS) {
-      const v = value(s, k);
-      const differs = v !== ref[k];
-      let shown = differs;
-      if (k === "display") shown = v !== "block" && (differs || v.startsWith("inline"));
-      else if (k === "position") shown = v !== "absolute";
-      // Overflow is listed when it is hidden or scrolls, even where that is the default (an SVG's), but
-      // not the "clip" pictures and form fields have by default.
-      else if (k === "overflow-x" || k === "overflow-y") shown = v === "hidden" || v === "scroll";
-      else if (k === "width" || k === "height" || k === "min-width") shown = differs && v !== "auto";
-      if (shown && v) out.push(`${k}: ${v}`);
-    }
-    return out.join("; ");
-  };
-  /** The element's own text: its text nodes, spaces run together. */
-  const textOf = (n: Node) =>
-    [...n.childNodes]
-      .filter((c) => c.nodeType === Node.TEXT_NODE && /\S/.test(c.textContent ?? ""))
-      .map((c) => escape(c.textContent!.replace(/\s+/g, " ")))
-      .join("");
-  let size = 0;
-  const tree = (e: Element): string => {
-    const tag = e.tagName.toLowerCase();
-    if (SKIP.includes(tag) || size > LIMIT) return "";
-    const style = styleOf(e);
-    const open = `<${tag}${attrs(e)}${style ? ` style="${style.replace(/"/g, "'")}"` : ""}`;
-    size += open.length;
-    if (VOID.includes(tag)) return `${open} />`;
-    let inner = "";
-    for (const child of e.childNodes) {
-      if (child.nodeType === Node.TEXT_NODE) {
-        if (!/\S/.test(child.textContent ?? "")) continue;
-        const t = escape(child.textContent!.replace(/\s+/g, " "));
-        inner += t;
-        size += t.length;
-      } else if (child.nodeType === Node.ELEMENT_NODE) inner += tree(child as Element);
-    }
-    return `${open}>${inner}</${tag}>`;
-  };
-  let styled: string;
-  try {
-    styled = tree(el);
-  } finally {
-    frame.remove();
-  }
-  if (size > LIMIT) styled = `${styled.slice(0, LIMIT)}\n…(cut: the element is too big to read whole; query a smaller part of it)`;
-  const lines = [`Styled tree for ${label(el)}:`, styled];
-  // The whole page is just its tree; an element comes with where it is.
-  if (selector === null) return lines.join("\n");
-  const path: string[] = [];
-  for (let e: Element | null = el; e && e !== document.documentElement; e = e.parentElement) path.unshift(label(e));
-  const r = el.getBoundingClientRect();
-  const px = (v: number) => `${Math.round(v)}px`;
-  const tag = el.tagName.toLowerCase();
-  return [
-    `DOM Path: ${path.join(" > ")}`,
-    `Position: top=${px(r.top)}, left=${px(r.left)}, width=${px(r.width)}, height=${px(r.height)}`,
-    `HTML Element: ${VOID.includes(tag) ? `<${tag}${attrs(el)} />` : `<${tag}${attrs(el)}>${textOf(el)}</${tag}>`}`,
-    "",
-    ...lines,
-  ].join("\n");
-}
 
 /**
  * Runs in the page (sent as source): Pen's element picker. Marks the picked element with an attribute

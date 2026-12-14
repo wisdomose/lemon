@@ -12,8 +12,7 @@ import { schedule, toScreen, view } from "./canvas.js";
 import { overlay } from "./overlay.js";
 import { colorOf, type RGBA } from "../../doc/values.js";
 import { textColor } from "../../text/paragraph.js";
-import { CARD, cardBody, isCard } from "../../render/draw.js";
-import type { TreeNode } from "../../doc/schema.js";
+import { CARD, acquirePaint, cardBody, isCard, releasePaint } from "../../render/draw.js";
 
 type Point = { x: number; y: number };
 
@@ -28,18 +27,19 @@ const editedText = () => (overlay.editing && docStore.exists(doc, overlay.editin
 /** The text's paragraph laid out as the canvas draws it, and its box (page coordinates); a card's is its body. */
 function laidOut(s: Scene, id: string): { para: Paragraph; box: Box } | undefined {
   const box = s.boxes.get(id);
-  if (!box || !docStore.exists(doc, id)) return undefined;
+  const node = s.index.byId.get(id);
+  if (!box || !node) return undefined;
   try {
-    const type = docStore.typeOf(doc, id) ?? "text";
+    const type = node.type;
     if (isCard(type)) {
-      const body = cardBody({ id, type, props: docStore.propsOf(doc, id), children: [] } as TreeNode, box);
+      const body = cardBody(node, box);
       const para = engine.text.paragraph(body.props, s.vars);
-      para.layout(body.box.w);
+      engine.text.layoutParagraph(para, body.box.w);
       return { para, box: body.box };
     }
-    const props = docStore.propsOf(doc, id);
+    const props = node.props;
     const para = engine.text.paragraph(props, s.vars);
-    para.layout((props.textGrowth ?? "auto") === "auto" ? 1e7 : Math.max(1, box.w));
+    engine.text.layoutParagraph(para, (props.textGrowth ?? "auto") === "auto" ? 1e7 : Math.max(1, box.w));
     return { para, box };
   } catch {
     return undefined; // its font is still loading
@@ -76,7 +76,8 @@ function caretAt(l: { para: Paragraph; box: Box }, text: string, offset: number)
 export function startTextEdit(id: string, at?: Point): void {
   stopTextEdit();
   const s = currentScene();
-  const text = docStore.propsOf(doc, id).content ?? "";
+  const node = s?.index.byId.get(id);
+  const text = String(node ? (node.props.content ?? "") : (docStore.propsOf(doc, id).content ?? ""));
   const area = document.createElement("textarea");
   area.setAttribute("aria-label", "Text");
   area.spellcheck = false;
@@ -210,8 +211,7 @@ export function drawTextEditing(canvas: Canvas, s: Scene): void {
   const l = laidOut(s, editing.id);
   if (!l) return;
   const { ck } = engine;
-  const paint = new ck.Paint();
-  paint.setAntiAlias(true);
+  const paint = acquirePaint(ck);
   if (editing.start !== editing.end) {
     paint.setColor(ck.Color4f(...SELECT_RGB, 0.3));
     for (const { rect } of l.para.getRectsForRange(editing.start, editing.end, ck.RectHeightStyle.Max, ck.RectWidthStyle.Tight)) {
@@ -220,13 +220,15 @@ export function drawTextEditing(canvas: Canvas, s: Scene): void {
       canvas.drawRect(ck.LTRBRect(x1, y1, x2, y2), paint);
     }
   } else if (Math.floor((performance.now() - editing.since) / BLINK_MS) % 2 === 0) {
-    const c = caretAt(l, editedText(), editing.start);
+    const c = caretAt(l, ta ? ta.value : editedText(), editing.start);
     const [x, y] = toScreen(c.x, c.y);
-    const type = docStore.typeOf(doc, editing.id) ?? "text";
-    const ink = isCard(type) ? colorOf(CARD[type as keyof typeof CARD].ink, s.vars) : textColor(docStore.propsOf(doc, editing.id).fill, s.vars);
+    const node = s.index.byId.get(editing.id);
+    const type = node?.type ?? docStore.typeOf(doc, editing.id) ?? "text";
+    const fill = node ? node.props.fill : docStore.propsOf(doc, editing.id).fill;
+    const ink = isCard(type) ? colorOf(CARD[type as keyof typeof CARD].ink, s.vars) : textColor(fill, s.vars);
     const caret: RGBA = ink[3] > 0 ? ink : colorOf("#000000", s.vars);
     paint.setColor(ck.Color4f(...caret));
     canvas.drawRect(ck.XYWHRect(Math.round(x), y, 1, c.h * view.zoom), paint);
   }
-  paint.delete();
+  releasePaint(ck, paint);
 }

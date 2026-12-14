@@ -177,6 +177,14 @@ export interface NodeProps {
   /** "absolute" takes the node out of its parent's layout, placed by x/y. Default "auto". */
   layoutPosition?: "auto" | "absolute";
   metadata?: { type: string; [key: string]: unknown };
+  /** Prototype links (Lemon's own; not in Pen's schema): what pressing the node, or time on a frame, does in Present. */
+  interactions?: Interaction[];
+  /** A top-level frame taller than this shows this much at a time in Present, and scrolls (Lemon's own). */
+  viewportHeight?: number;
+  /** A child of a scrolling top-level frame stays put while it scrolls: a header, a tab bar (Lemon's own). */
+  fixed?: boolean;
+  /** A frame inside a screen whose content reaches past it scrolls that way in Present: a list, a carousel (Lemon's own). */
+  scroll?: "vertical" | "horizontal" | "both";
   /** Degrees counter-clockwise around the top-left corner. */
   rotation?: NumberOrVariable;
   /** Relative to the parent's top-left; ignored inside a layout. */
@@ -262,6 +270,56 @@ export interface NodeProps {
 }
 
 export type PropName = keyof NodeProps;
+
+/**
+ * One prototype link.
+ *
+ * `trigger`: "click" (pressing the node), "hover" (the pointer over it: an overlay or swap lasts while
+ * it stays, anything else happens as it arrives) or "delay" (`delay` ms after the frame holding it shows).
+ *
+ * `action`: "navigate" to `destination` (a top-level frame's id); "overlay": show `destination` over the
+ * screen at `position` ("center" by default; "below" opens under the pressed node, as a menu), with the
+ * screen dimmed unless `dim` is false, closed by a press outside it unless `closeOutside` is false;
+ * "close" the top overlay; "swap": show `destination` (any node) in this node's place, while hovered
+ * or until pressed again; "back" (closes the top overlay, else returns to the frame shown before);
+ * "url" opens `url` in the browser.
+ *
+ * `transition` animates navigate, back and overlay over `duration` ms: "slide-*" moves the new frame in
+ * over the old, "push-*" moves both.
+ */
+export interface Interaction {
+  trigger: "click" | "hover" | "delay";
+  delay?: number;
+  action: "navigate" | "overlay" | "close" | "swap" | "back" | "url" | "set";
+  destination?: string;
+  /** "set": the variable (a document variable's name) it changes while presenting, never in the file. */
+  variable?: string;
+  /** "set": its new value; none on a boolean: it flips. */
+  value?: VariableValue;
+  /** "set" on a number: added to it instead (-1 counts down). */
+  add?: number;
+  /** The link only runs when this variable has this value (as presented, when pressed). */
+  when?: { variable: string; equals: VariableValue };
+  url?: string;
+  position?: OverlayPosition;
+  dim?: boolean;
+  closeOutside?: boolean;
+  transition?: Transition;
+  duration?: number;
+}
+export type OverlayPosition = "center" | "top" | "bottom" | "left" | "right" | "below";
+export type Transition =
+  | "instant"
+  | "dissolve"
+  | "smart-animate"
+  | "slide-left"
+  | "slide-right"
+  | "slide-up"
+  | "slide-down"
+  | "push-left"
+  | "push-right"
+  | "push-up"
+  | "push-down";
 
 /** The page itself (Pen's `document`): the parent of every top-level node. Never stored as a record. */
 export const ROOT_ID = "document";

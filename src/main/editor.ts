@@ -5,11 +5,11 @@
 // and when the tab closes. A new file goes to the Drafts folder on its first change. The file's
 // picture for the Dashboard is redrawn a little after the saves stop, and on close.
 import { app, dialog, type BaseWindow, type WebContentsView } from "electron";
-import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import * as Y from "yjs";
-import { PersonChange, REPAIR, agentClientId, repairTree, touchesTree } from "../doc/live.js";
+import { LOAD_ORIGIN, PersonChange, REPAIR, agentClientId, repairTree, touchesTree } from "../doc/live.js";
 import { PRODUCT } from "../product.js";
 import type { Engine } from "../engine.js";
 import type { Sandbox } from "../sandbox/sandbox.js";
@@ -21,7 +21,7 @@ import { runTeam, type TaggedEvent } from "../agent/team.js";
 import type { ServerSignIns } from "../agent/mcp-servers.js";
 import { resolveProviderModel } from "./provider-store.js";
 import { thumbnail } from "../render/thumbnail.js";
-import { EXT, addRecent, displayName, isDraft, newDraftPath, readPen, withoutExt, writePen, writeThumb } from "./files.js";
+import { EXT, addRecent, displayName, isDraft, newDraftPath, readPenAsync, withoutExt, writePen, writePenAsync, writeThumb, writeThumbAsync } from "./files.js";
 import { PICTURES_SAVED, assetsOf, setPictureReader } from "../doc/assets.js";
 import { pictureFile, picturesBeside } from "../doc/picture-files.js";
 import { page, reachable, type FileTab, type TabInfo } from "./shell.js";
@@ -38,6 +38,13 @@ const THUMB_AFTER_MS = 3000;
 const SEND_EVERY_MS = 16;
 /** Live pages, scripts and the saved state follow the document once its changes pause this long. */
 const SETTLE_MS = 50;
+
+/** Writes of closed tabs' last edits that wait for a save already under way. */
+const closeSaves = new Set<Promise<void>>();
+/** Settles once closed tabs' last edits are written; undefined when none are waiting. The app waits for it before quitting. */
+export function pendingSaves(): Promise<void> | undefined {
+  return closeSaves.size ? Promise.allSettled([...closeSaves]).then(() => undefined) : undefined;
+}
 
 /** A prompt to start the agent with once the window is ready (sent from the Dashboard). */
 export interface StartPrompt {
@@ -99,6 +106,8 @@ export interface Shared {
   tabsChanged: () => void;
   /** The window, for dialogs. */
   window: () => BaseWindow | undefined;
+  /** Shows the tab in the window (an agent pointed at something in it). */
+  reveal?: (tab: Editor) => void;
   /** The MCP servers the person added in Settings → MCP, with their sign-ins, for the agents. */
   signIns?: ServerSignIns;
 }
@@ -106,6 +115,8 @@ export interface Shared {
 export class Editor implements FileTab {
   readonly doc = new Y.Doc();
   readonly view: WebContentsView;
+  /** Resolves once the initial document load & hydration completes (parallel with renderer boot). */
+  readonly ready: Promise<void>;
   /** The live pages of the file's browser nodes. */
   readonly pages: BrowserPages;
   /** The file's script nodes, run beside it. */
@@ -122,7 +133,12 @@ export class Editor implements FileTab {
   private state: SaveState = "saved";
   private error: string | undefined;
   private dirty = false;
+  private closed = false;
   private timer: NodeJS.Timeout | undefined;
+  private lastEditAt = 0;
+  private firstUnflushedAt = 0;
+  private flushing: Promise<void> | undefined;
+  private flushAgain = false;
   /** The agent runs going on, by the chat conversation each belongs to (several can run at once). */
   private running = new Map<string, AbortController>();
   private thumbTimer: NodeJS.Timeout | undefined;
@@ -130,6 +146,11 @@ export class Editor implements FileTab {
   pristine: boolean;
   /** The canvas's selected node ids, as the window reports them (for outside agents). */
   selection: string[] = [];
+
+  /** An outside agent points the person at these elements (MCP highlight): the canvas goes to them. */
+  highlight(ids: string[], note: string | undefined, who: string): void {
+    if (reachable(this.page)) this.page.send("canvas:highlight", { ids, ...(note ? { note } : {}), who });
+  }
 
   /** Opens `path` (a design file, or a raw .yjs state for developer captures), or a new file. */
   constructor(
@@ -141,25 +162,13 @@ export class Editor implements FileTab {
     // Agents write to this copy directly, statement by statement: it loses same-moment ties to people (doc/live.ts).
     this.doc.clientID = agentClientId();
     this.notice = seed?.notice;
-    if (seed) {
-      Y.applyUpdate(this.doc, seed.state);
-      path = shared.noSave ? undefined : newDraftPath(seed.name);
-    } else if (path?.endsWith(".yjs")) {
-      Y.applyUpdate(this.doc, readFileSync(path));
-      path = undefined;
-    } else if (path) {
-      const report = readPen(path, this.doc, () => this.path);
-      if (report.missingPictures.length) {
-        this.notice = { title: `${report.missingPictures.length} picture${report.missingPictures.length > 1 ? "s" : ""} not found`, details: report.missingPictures.map((u) => `${u} isn't beside the file.`) };
-      }
-    }
+    const initialPath = seed ? (shared.noSave ? undefined : newDraftPath(seed.name)) : path?.endsWith(".yjs") ? undefined : path;
     // A new file starts empty (decided 26 Oct 2026; Pen starts with an 800 × 600 frame).
-    this.path = path ?? null;
+    this.path = initialPath ?? null;
     // Pictures stay in their files beside this one, wherever it is; each is read when it is drawn.
     setPictureReader(this.doc, picturesBeside(() => this.path));
     shared.runs?.home?.(this.doc, () => this.path);
-    this.pristine = !path;
-    if (path) addRecent(path);
+    this.pristine = !seed && !path;
 
     this.view = page(shared.preload);
     // A benchmark's window keeps drawing when other windows cover it (scripts/bench-volume.ts).
@@ -179,9 +188,64 @@ export class Editor implements FileTab {
     this.toWindow = new UpdateBatcher((u) => reachable(this.page) && this.page.send("doc:update", u), SEND_EVERY_MS);
     this.settled = new Debounced(() => {
       this.pages.sync();
-      this.scripts.sync();
+      // changed() first: a new file gets its place in Drafts, so its scripts resolve beside it.
       this.changed();
+      this.scripts.sync();
     }, SETTLE_MS);
+    this.fromWindow = fromWindow;
+    this.pages = new BrowserPages(this.doc, () => (reachable(this.page) ? this.page : undefined));
+    this.scripts = new Scripts(this.doc, shared.sandbox, () => this.path, () => (reachable(this.page) ? this.page : undefined));
+    this.comments = new Comments(this.doc);
+
+    let pageLoaded = false;
+    let docLoaded = false;
+    const syncPage = () => {
+      if (this.closed) return;
+      this.pages.sync();
+      this.pages.repaint();
+      this.scripts.sync();
+      this.scripts.resend();
+    };
+    const scheduleSyncPage = () => setImmediate(syncPage);
+    // Start loading the renderer view immediately so CanvasKit/React boot overlaps with file read + Y.Doc hydration.
+    void this.page.loadURL(shared.pageUrl("index"));
+    this.page.on("did-finish-load", () => {
+      pageLoaded = true;
+      if (docLoaded && !this.closed) scheduleSyncPage();
+    });
+
+    this.ready = this.loadInitial(path, seed, fromWindow).then(() => {
+      if (this.closed) return;
+      docLoaded = true;
+      if (pageLoaded) scheduleSyncPage();
+      if (seed && this.path) {
+        this.dirty = true;
+        void this.flush();
+      }
+    });
+  }
+
+  private async loadInitial(path: string | undefined, seed: Seed | undefined, fromWindow: PersonChange): Promise<void> {
+    if (seed) {
+      Y.applyUpdate(this.doc, seed.state, LOAD_ORIGIN);
+    } else if (path?.endsWith(".yjs")) {
+      const bytes = await readFile(path);
+      if (this.closed) return;
+      Y.applyUpdate(this.doc, bytes, LOAD_ORIGIN);
+    } else if (path) {
+      const report = await readPenAsync(path, this.doc, () => this.path);
+      if (this.closed) return;
+      if (report.missingPictures.length) {
+        this.notice = {
+          title: `${report.missingPictures.length} picture${report.missingPictures.length > 1 ? "s" : ""} not found`,
+          details: report.missingPictures.map((u) => `${u} isn't beside the file.`),
+        };
+      }
+      addRecent(path);
+    }
+    if (this.closed) return;
+    // Load persisted comments now that `metaOf(this.doc)` (including `fileToken`) is hydrated.
+    this.comments.load();
     this.doc.on("update", (update: Uint8Array, origin: unknown, _doc: Y.Doc, tr: Y.Transaction) => {
       if (origin !== fromWindow) this.toWindow.push(update);
       // Saved pictures leaving the document: nothing to repair, follow or save.
@@ -191,18 +255,6 @@ export class Editor implements FileTab {
       if (origin !== REPAIR && touchesTree(this.doc, tr)) repairTree(this.doc);
       this.settled.call();
     });
-    this.fromWindow = fromWindow;
-    this.pages = new BrowserPages(this.doc, () => (reachable(this.page) ? this.page : undefined));
-    this.scripts = new Scripts(this.doc, shared.sandbox, () => this.path, () => (reachable(this.page) ? this.page : undefined));
-    this.comments = new Comments(this.doc);
-    void this.page.loadURL(shared.pageUrl("index"));
-    // The tab draws the pages and the scripts' output once it has loaded.
-    this.page.on("did-finish-load", () => (this.pages.sync(), this.pages.repaint(), this.scripts.sync(), this.scripts.resend()));
-    // An imported document is written to its draft now.
-    if (seed && this.path) {
-      this.dirty = true;
-      this.flush();
-    }
   }
 
   /** The tab's page. */
@@ -216,6 +268,7 @@ export class Editor implements FileTab {
 
   /** The tab is closing (or the window): stop the agent, write the file and its picture. */
   closing(): void {
+    this.closed = true;
     for (const run of this.running.values()) run.abort();
     this.settled.now();
     this.toWindow.dispose();
@@ -223,7 +276,34 @@ export class Editor implements FileTab {
     this.scripts.dispose();
     this.comments.dispose();
     this.shared.runs?.forget?.(this.doc);
-    this.flush();
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    if (this.dirty && this.path) {
+      const target = this.path;
+      if (!this.flushing) {
+        try {
+          writePen(target, this.doc);
+          this.dirty = false;
+        } catch (e) {
+          this.shared.log(`save failed on close: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      } else {
+        // A write is under way: the last edits are written once it ends. The app waits for this
+        // before it quits (see pendingSaves).
+        const last = this.flushing.then(() => {
+          if (this.dirty && this.path) {
+            try {
+              writePen(this.path, this.doc);
+              this.dirty = false;
+            } catch (e) {
+              this.shared.log(`save failed on close: ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
+        });
+        closeSaves.add(last);
+        void last.finally(() => closeSaves.delete(last));
+      }
+    }
     if (this.thumbTimer) void this.redrawThumb();
     this.shared.changed();
   }
@@ -272,6 +352,9 @@ export class Editor implements FileTab {
   private changed(): void {
     this.pristine = false;
     if (this.shared.noSave) return;
+    const now = performance.now();
+    this.lastEditAt = now;
+    if (!this.dirty) this.firstUnflushedAt = now;
     if (!this.path) {
       this.path = newDraftPath();
       this.shared.runs?.moved?.(this.doc);
@@ -280,31 +363,63 @@ export class Editor implements FileTab {
     }
     this.dirty = true;
     if (this.state !== "saving") ((this.state = "saving"), this.tell());
-    this.timer ??= setTimeout(() => this.flush(), SAVE_AFTER_MS);
+    this.timer ??= setTimeout(() => void this.autoFlush(), SAVE_AFTER_MS);
   }
 
-  /** Writes the file now if anything changed since the last write. */
-  flush(): void {
+  /** Auto-save timer: defers briefly if edits are actively streaming, with a 5s max deferral cap. */
+  private autoFlush(): Promise<void> {
+    this.timer = undefined;
+    if (!this.dirty || !this.path || this.closed) return Promise.resolve();
+    const now = performance.now();
+    if (now - this.lastEditAt < 250 && now - this.firstUnflushedAt < 5000) {
+      this.timer = setTimeout(() => void this.autoFlush(), 250);
+      return Promise.resolve();
+    }
+    return this.flush();
+  }
+
+  /** Writes the file asynchronously if anything changed since the last write. */
+  flush(): Promise<void> {
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (!this.dirty || !this.path) return;
-    try {
-      writePen(this.path, this.doc);
-      this.dirty = false;
-      this.state = "saved";
-      this.error = undefined;
-      clearTimeout(this.thumbTimer);
-      this.thumbTimer = setTimeout(() => void this.redrawThumb(), THUMB_AFTER_MS);
-    } catch (e) {
-      // Keep trying on the next change; the window shows the problem.
-      this.state = "error";
-      this.error = e instanceof Error ? e.message : String(e);
-      this.shared.log(`save failed: ${this.error}`);
+    if (!this.dirty || !this.path) return this.flushing ?? Promise.resolve();
+    if (this.flushing) {
+      this.flushAgain = true;
+      return this.flushing;
     }
-    this.tell();
+    this.flushing = (async () => {
+      try {
+        do {
+          this.flushAgain = false;
+          if (!this.dirty || !this.path) break;
+          this.dirty = false;
+          const target = this.path;
+          try {
+            await writePenAsync(target, this.doc);
+            if (!this.dirty && !this.flushAgain) {
+              this.state = "saved";
+              this.error = undefined;
+              clearTimeout(this.thumbTimer);
+              if (!this.closed) this.thumbTimer = setTimeout(() => void this.redrawThumb(), THUMB_AFTER_MS);
+            }
+          } catch (e) {
+            this.dirty = true;
+            this.state = "error";
+            this.error = e instanceof Error ? e.message : String(e);
+            this.shared.log(`save failed: ${this.error}`);
+            this.tell();
+            break;
+          }
+          this.tell();
+        } while (this.dirty || this.flushAgain);
+      } finally {
+        this.flushing = undefined;
+      }
+    })();
+    return this.flushing;
   }
 
-  /** Redraws the file's picture for the Dashboard. */
+  /** Redraws the file's picture for the Dashboard (delegated to WorkerScripts when available). */
   private async redrawThumb(): Promise<void> {
     clearTimeout(this.thumbTimer);
     this.thumbTimer = undefined;
@@ -312,7 +427,8 @@ export class Editor implements FileTab {
     if (!path) return;
     try {
       // Drawn and encoded in the scripts' utility process when there is one.
-      writeThumb(path, await (this.shared.runs?.thumbnail?.(this.doc) ?? thumbnail(this.shared.engine, this.doc)));
+      const png = await (this.shared.runs?.thumbnail ? this.shared.runs.thumbnail(this.doc) : thumbnail(this.shared.engine, this.doc));
+      await writeThumbAsync(path, png);
       this.shared.changed();
     } catch (e) {
       this.shared.log(`picture failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -330,7 +446,7 @@ export class Editor implements FileTab {
   async save(): Promise<void> {
     if (!this.path || isDraft(this.path)) return this.saveAs();
     this.dirty = true;
-    this.flush();
+    await this.flush();
   }
 
   /** Save As: writes the file where the person chooses; a draft moves there (it leaves Drafts). */
@@ -344,20 +460,46 @@ export class Editor implements FileTab {
     const r = await (win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options));
     if (r.canceled || !r.filePath) return;
     const target = r.filePath.endsWith(EXT) ? r.filePath : `${r.filePath}${EXT}`;
-    try {
-      // Every picture comes along (read from beside the file as it is now).
-      writePen(target, this.doc, { all: true });
-    } catch (e) {
+    // Another write may start while one is awaited: wait until none is running.
+    while (this.flushing) await this.flushing;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    // This write counts as the running flush: an auto-save or a close during it waits for it (and then
+    // writes to the new place) instead of writing to the draft that is about to be removed.
+    const wasDirty = this.dirty;
+    this.dirty = false;
+    this.flushAgain = false;
+    let failure: { error: unknown } | undefined;
+    const writing = (async () => {
+      try {
+        // Every picture comes along (read from beside the file as it is now).
+        await writePenAsync(target, this.doc, { all: true });
+      } catch (error) {
+        failure = { error };
+      } finally {
+        this.flushing = undefined;
+      }
+    })();
+    this.flushing = writing;
+    await writing;
+    // Edits made while it was writing are not in the file yet.
+    const changedMeanwhile = this.dirty || this.flushAgain;
+    this.flushAgain = false;
+    if (failure) {
+      this.dirty = wasDirty || changedMeanwhile;
+      if (this.dirty && this.path && !this.closed) {
+        this.timer ??= setTimeout(() => void this.autoFlush(), SAVE_AFTER_MS);
+      }
+      const e = failure.error;
       dialog.showErrorBox("Couldn't save", e instanceof Error ? e.message : String(e));
       return;
     }
     const old = this.path;
     this.path = target;
-    this.dirty = false;
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    this.state = "saved";
+    this.dirty = changedMeanwhile;
+    this.state = changedMeanwhile ? "saving" : "saved";
     this.error = undefined;
+    if (changedMeanwhile && !this.closed) void this.flush();
     if (old && old !== target && isDraft(old)) {
       if (existsSync(old)) unlinkSync(old);
       writeThumb(old, undefined);
@@ -403,6 +545,7 @@ export class Editor implements FileTab {
    * conversation goes on beside it (a new run of the same one replaces it).
    */
   async runAgent(prompt: string, model?: string, team?: Team, effort?: string, variants?: Variants, attachments?: Attachment[], runId = ""): Promise<AgentStats[]> {
+    await this.ready;
     this.running.get(runId)?.abort();
     const running = new AbortController();
     this.running.set(runId, running);
@@ -410,6 +553,7 @@ export class Editor implements FileTab {
     const film = process.env.LEMON_FILM;
     const onEvent = (e: TaggedEvent) => {
       if (!reachable(this.page)) return;
+      if (e.type === "highlight") this.shared.reveal?.(this);
       this.page.send("agent:event", e, runId);
       const who = "agent" in e && e.agent !== undefined ? ` [${AGENTS[e.agent]?.name}]` : "";
       if (e.type !== "step-target" && e.type !== "step-progress") log(`agent${who} ${e.type}${"step" in e ? ` ${e.step.index} ${e.step.title}` : "title" in e ? ` ${e.index} ${e.title}` : ""}`);

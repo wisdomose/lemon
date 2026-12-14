@@ -1,6 +1,7 @@
 // The properties panel (right island): shown when something is selected. Sections, their order and
 // what each shows for each kind of node follow Pen's (captured 27 Oct 2026): text and icons have no
 // stroke, groups no fill; fills, strokes and effects are lists, top item first. Fields edit the document.
+import { InteractionsSection } from "./Interactions.js";
 import { useState, type ReactNode } from "react";
 import {
   AlignCenter,
@@ -59,7 +60,6 @@ import * as store from "../../doc/store.js";
 import { ROOT_ID, type Effect, type Fill, type NodeProps, type Padding, type Size, type TreeNode } from "../../doc/schema.js";
 import { kindOf as layoutKind } from "../../layout/layout.js";
 import { weightOf } from "../../text/paragraph.js";
-import { findNode } from "../../render/screenshot.js";
 import { pictures } from "../pictures.js";
 import { bridge, currentScene, doc, edit, engine } from "../scene.js";
 import { store as editorStore, useEditor } from "../store.js";
@@ -142,21 +142,24 @@ export function PropertiesPanel() {
   const exportFormat = useEditor((s) => s.exportFormat);
   useEditor((s) => s.docVersion);
   const scene = currentScene();
-  const ids = scene ? selection.filter((id) => findNode(scene.tree, id)) : [];
+  const byId = scene?.index.byId;
+  const up = scene?.index.parentOf;
+  const ids = scene && byId ? selection.filter((id) => byId.has(id)) : [];
   // The panel shows the last node picked; with several selected, values that differ read "Mixed".
-  const node = scene && ids.length ? findNode(scene.tree, ids.at(-1)!) : undefined;
-  if (!node || !scene) return null;
+  const node = byId && ids.length ? byId.get(ids.at(-1)!) : undefined;
+  if (!node || !scene || !byId || !up) return null;
   const many = ids.length > 1;
   const boxOf = (id: string) => scene.boxes.get(id) ?? { x: 0, y: 0, w: 0, h: 0 };
   const parentBoxOf = (id: string) => {
-    const pid = store.parentOf(doc, id);
+    const pid = up.get(id)?.id ?? store.parentOf(doc, id);
     return pid && pid !== ROOT_ID ? boxOf(pid) : { x: 0, y: 0, w: 0, h: 0 };
   };
   const p = node.props;
   const box = scene.boxes.get(node.id) ?? { x: 0, y: 0, w: 0, h: 0 };
-  const parent = store.parentOf(doc, node.id);
+  const parentNode = up.get(node.id);
+  const parent = parentNode?.id ?? store.parentOf(doc, node.id);
   const topLevel = parent === ROOT_ID;
-  const parentFrame = parent && parent !== ROOT_ID ? findNode(scene.tree, parent) : undefined;
+  const parentFrame = parentNode && parentNode.id !== ROOT_ID ? parentNode : parent && parent !== ROOT_ID ? byId.get(parent) : undefined;
   const parentBox = parentFrame ? scene.boxes.get(parentFrame.id) : undefined;
   const isFrame = node.type === "frame";
   const isText = node.type === "text";
@@ -184,9 +187,8 @@ export function PropertiesPanel() {
     if (!target) return;
     edit(() => {
       for (const { id, b } of boxes) {
-        const n = findNode(scene.tree, id);
-        const pid = store.parentOf(doc, id);
-        const pn = pid ? findNode(scene.tree, pid) : undefined;
+        const n = byId.get(id);
+        const pn = up.get(id);
         if (!n || !pn || !placedFreely(n, pn) || store.isPart(id)) continue;
         const pb = parentBoxOf(id);
         if (edge === "left" || edge === "centerX" || edge === "right") {
@@ -311,7 +313,7 @@ export function PropertiesPanel() {
             <NumberField
               lead="∟"
               title="Rotation"
-              value={((v) => (typeof v === "number" ? `${v}°` : v))(shared(ids, (id) => Number(findNode(scene.tree, id)?.props.rotation ?? 0)))}
+              value={((v) => (typeof v === "number" ? `${v}°` : v))(shared(ids, (id) => Number(byId.get(id)?.props.rotation ?? 0)))}
               onCommit={(rotation) => set(ids, { rotation: rotation || null } as never)}
             />
             <ButtonGroup
@@ -355,13 +357,13 @@ export function PropertiesPanel() {
             <NumberField
               lead="W"
               disabled={isText && growth === "auto"}
-              value={shared(ids, (id) => sizeNum(store.propsOf(doc, id).width, boxOf(id).w))}
+              value={shared(ids, (id) => sizeNum((byId.get(id)?.props ?? store.propsOf(doc, id)).width, boxOf(id).w))}
               onCommit={(width) => set(ids, isText && growth === "auto" ? { width, textGrowth: "fixed-width" } : { width })}
             />
             <NumberField
               lead="H"
               disabled={isText && growth !== "fixed-width-height"}
-              value={shared(ids, (id) => sizeNum(store.propsOf(doc, id).height, boxOf(id).h))}
+              value={shared(ids, (id) => sizeNum((byId.get(id)?.props ?? store.propsOf(doc, id)).height, boxOf(id).h))}
               onCommit={(height) => set(ids, { height })}
             />
             <Check2 label="Fill Width" checked={sizeIs(p.width, "fill_container")} onChange={(v) => set(ids, { width: v ? "fill_container" : Math.round(box.w) })} />
@@ -429,16 +431,18 @@ export function PropertiesPanel() {
           </Section>
         )}
 
-        {isText && <Typography node={node} ids={ids.filter((id) => store.typeOf(doc, id) === "text")} />}
-        {node.type === "icon" && <IconSection key={`icon-${node.id}`} node={node} ids={ids.filter((id) => store.typeOf(doc, id) === "icon")} />}
+        {isText && <Typography node={node} ids={ids.filter((id) => (byId.get(id)?.type ?? store.typeOf(doc, id)) === "text")} />}
+        {node.type === "icon" && <IconSection key={`icon-${node.id}`} node={node} ids={ids.filter((id) => (byId.get(id)?.type ?? store.typeOf(doc, id)) === "icon")} />}
 
-        {node.type === "script" && <ScriptSection key={`script-${node.id}`} node={node} ids={ids.filter((id) => store.typeOf(doc, id) === "script")} />}
+        {node.type === "script" && <ScriptSection key={`script-${node.id}`} node={node} ids={ids.filter((id) => (byId.get(id)?.type ?? store.typeOf(doc, id)) === "script")} />}
 
         {hasStroke && <Stroke key={`stroke-${node.id}`} node={node} ids={ids} />}
 
-        {node.type === "browser" && <BrowserSection key={`browser-${node.id}`} node={node} ids={ids.filter((id) => store.typeOf(doc, id) === "browser")} />}
+        {node.type === "browser" && <BrowserSection key={`browser-${node.id}`} node={node} ids={ids.filter((id) => (byId.get(id)?.type ?? store.typeOf(doc, id)) === "browser")} />}
 
         <EffectsSection effects={listOf<Effect>(p.effect)} onChange={(list) => set(ids, { effect: fromList(list) } as never)} />
+
+        {!many && <InteractionsSection key={`links-${node.id}`} node={node} />}
 
         <Section title="Code" action={<Settings size={16} strokeWidth={1.5} />}>
           <Dropdown
@@ -477,6 +481,8 @@ export function PropertiesPanel() {
                 { value: "png", label: "PNG" },
                 { value: "jpeg", label: "JPEG" },
                 { value: "webp", label: "WebP" },
+                { value: "svg", label: "SVG" },
+                { value: "pdf", label: "PDF" },
               ]}
             />
           </div>

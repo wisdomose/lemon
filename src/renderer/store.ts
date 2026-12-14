@@ -9,6 +9,8 @@ import type { SidebarState } from "../main/browser-pages.js";
 import type { Variants } from "../agent/agent.js";
 import type { Attachment } from "../agent/attachments.js";
 import type { PromptPart } from "./agent/prompt-doc.js";
+import { overlay } from "./canvas/overlay.js";
+import type { Presenting } from "./present.js";
 
 export type Tab = "agent" | "layers" | "slides" | "components" | "libraries";
 export type Tool = "move" | "rect" | "ellipse" | "polygon" | "icon" | "script" | "pen" | "text" | "frame" | "note" | "browser" | "hand" | "comment";
@@ -106,6 +108,10 @@ export interface EditorState {
   urlEdit: string | null;
   /** The browser node whose page is in use (a double-click): the pointer, wheel and keys go to the page. */
   browserLive: string | null;
+  /** Presenting (Ctrl+Enter): the frame shown, how, and the frames shown before (present.ts). */
+  presenting: Presenting | null;
+  /** Present browser: a browser node's page over the whole screen, fitted or at 100%. */
+  presentingBrowser: { id: string; fit: boolean } | null;
   /** A comment being written where the Comment tool clicked (on a node, from its corner, or on the page). */
   commentDraft: { node?: string; x: number; y: number } | null;
   /** The comment thread shown beside its pin. */
@@ -116,7 +122,7 @@ export interface EditorState {
   codeStyle: "tailwind" | "css";
   /** The Properties panel's Export: the scale and the file type. */
   exportScale: number;
-  exportFormat: "png" | "jpeg" | "webp";
+  exportFormat: "png" | "jpeg" | "webp" | "svg" | "pdf";
   shortcutsOpen: boolean;
   paletteOpen: boolean;
   /** The left column (panel and chat box), Ctrl+\. */
@@ -160,6 +166,8 @@ const initial: EditorState = {
   cardMenu: null,
   urlEdit: null,
   browserLive: null,
+  presenting: null,
+  presentingBrowser: null,
   commentDraft: null,
   commentOpen: null,
   showComments: true,
@@ -178,27 +186,51 @@ const listeners = new Set<() => void>();
 
 // Listeners hear of changes once a frame: an agent's burst of changes (and the chat events with them)
 // re-renders the panels once, not once per change. A change made while handling the person's own input
-// (a click, a key) is told at once, so what they type and click answers in the same frame.
+// (a click, a key) is told at once, except during active drag/resize/marquee/pointermove where updates
+// coalesce via requestAnimationFrame and flush immediately on pointerup.
 let notifyQueued = false;
+let notifyTimer: ReturnType<typeof setTimeout> | undefined;
 function notify(): void {
   notifyQueued = false;
+  if (notifyTimer !== undefined) {
+    clearTimeout(notifyTimer);
+    notifyTimer = undefined;
+  }
   listeners.forEach((l) => l());
 }
 function notifySoon(): void {
-  if (typeof window !== "undefined" && window.event) return notify();
+  const defer =
+    overlay.moving ||
+    overlay.resizing ||
+    overlay.marquee ||
+    (typeof window !== "undefined" && window.event?.type === "pointermove");
+  if (!defer && typeof window !== "undefined" && window.event) return notify();
   if (notifyQueued) return;
   notifyQueued = true;
   if (typeof requestAnimationFrame === "undefined") return void queueMicrotask(() => notifyQueued && notify());
   requestAnimationFrame(() => notifyQueued && notify());
   // A hidden window gets no frames: hear of it anyway.
-  setTimeout(() => notifyQueued && notify(), 100);
+  notifyTimer = setTimeout(() => notifyQueued && notify(), 100);
 }
 
 export const store = {
   get: () => state,
   set(patch: Partial<EditorState> | ((s: EditorState) => Partial<EditorState>)) {
-    state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
+    const resolved = typeof patch === "function" ? patch(state) : patch;
+    let changed = false;
+    for (const k in resolved) {
+      const key = k as keyof EditorState;
+      if (!Object.is(state[key], resolved[key])) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return;
+    state = { ...state, ...resolved };
     notifySoon();
+  },
+  flush() {
+    if (notifyQueued) notify();
   },
   subscribe(l: () => void) {
     listeners.add(l);

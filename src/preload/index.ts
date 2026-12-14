@@ -16,6 +16,9 @@ const bridge: Bridge = {
   onAgentEvent: (fn) => {
     ipcRenderer.on("agent:event", (_e, event, runId) => fn(event, runId));
   },
+  onHighlight: (fn) => {
+    ipcRenderer.on("canvas:highlight", (_e, h) => fn(h));
+  },
   canRunAgent: true,
   claudeStatus: () => ipcRenderer.invoke("claude:status"),
   codexModels: (fresh) => ipcRenderer.invoke("codex:models", fresh),
@@ -85,6 +88,7 @@ const bridge: Bridge = {
   reloadComments: () => ipcRenderer.invoke("comments:reload"),
   appCommand: (command) => ipcRenderer.invoke("app:command", command),
   saveExport: (bytes, name, ext) => ipcRenderer.invoke("export:save", bytes, name, ext),
+  printPdf: (pages) => ipcRenderer.invoke("export:pdf", pages),
   scripts: {
     onOutput: (fn) => {
       ipcRenderer.on("script:output", (_e, id, out) => fn(id, out));

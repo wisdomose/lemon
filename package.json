@@ -10,6 +10,8 @@
     "dev": "electron-vite dev -w",
     "build": "electron-vite build",
     "start": "electron-vite preview",
+    "build:cli": "vite build -c cli.vite.config.ts && cargo build --release --manifest-path cli/Cargo.toml",
+    "cli": "vite build -c cli.vite.config.ts --logLevel warn && cargo run -q --manifest-path cli/Cargo.toml --",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "postinstall": "install-electron"
@@ -22,6 +24,7 @@
     "acorn": "^8.19.0",
     "canvaskit-wasm": "^0.42.0",
     "fractional-indexing": "^4.0.0",
+    "playwright-core": "1.63.0",
     "quickjs-emscripten": "^0.32.0",
     "yjs": "^13.6.33",
     "yoga-layout": "^3.2.1",

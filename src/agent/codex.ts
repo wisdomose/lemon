@@ -6,6 +6,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
+import { onPath } from "./programs.js";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -37,12 +38,16 @@ export function codexBinary(): string {
   const platform = `${process.platform}-${process.arch}`;
   const target = TARGETS[platform];
   if (!target) throw new Error(`Codex doesn't run on this computer (${platform}).`);
+  if (process.env.LEMON_CODEX) return process.env.LEMON_CODEX;
   let pkg: string;
   try {
     const codex = createRequire(import.meta.url).resolve("@openai/codex/package.json");
     pkg = createRequire(codex).resolve(`@openai/codex-${platform}/package.json`);
   } catch {
-    throw new Error(`This copy of ${PRODUCT.name} has no Codex for ${platform}. Reinstall ${PRODUCT.name}.`);
+    // Not bundled (the CLI's releases): the person's own Codex.
+    const own = onPath("codex");
+    if (own) return own;
+    throw new Error(`Codex isn't installed: install the Codex CLI (npm install -g @openai/codex) and sign in with \`codex login\`.`);
   }
   const exe = join(dirname(pkg), "vendor", target, "bin", process.platform === "win32" ? "codex.exe" : "codex").replace(/app\.asar(?=[\\/])/, "app.asar.unpacked");
   if (!existsSync(exe)) throw new Error(`Codex is missing from this copy of ${PRODUCT.name} (${exe}). Reinstall ${PRODUCT.name}.`);

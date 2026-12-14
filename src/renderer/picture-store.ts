@@ -117,6 +117,7 @@ export class PictureStore {
   /** The longest one texture took to make (a frame waits that long). */
   private longestUpload = 0;
   private decoder = new Decoder(LOADS);
+  private visibleUrls = new Set<string>();
 
   constructor(
     private readonly doc: Y.Doc,
@@ -168,14 +169,51 @@ export class PictureStore {
     return { image: best.image, width: e.width, height: e.height };
   };
 
+  /** Non-mutating cache lookup: returns the best held GPU texture if already decoded, without enqueueing a fetch/decode. */
+  peek = (url: string, wanted: number): Shown | null => {
+    const e = this.entries.get(url);
+    if (!e || e.missing || !e.held.size) return null;
+    const size = sizeFor(Number.isFinite(wanted) ? wanted : SIZES.at(-1)!, Math.max(e.width, e.height));
+    let best: Held | undefined;
+    let bestSize = 0;
+    for (const [s, h] of e.held) {
+      if (bestSize >= size ? s >= size && s < bestSize : s > bestSize) [best, bestSize] = [h, s];
+    }
+    if (!best) return null;
+    best.used = ++this.tick;
+    return { image: best.image, width: e.width, height: e.height };
+  };
+
+  /** Sets the URLs currently visible in the viewport so decode/upload scheduling prioritizes them first. */
+  prioritize(urls: Iterable<string>): void {
+    this.visibleUrls.clear();
+    for (const u of urls) this.visibleUrls.add(u);
+  }
+
+  /** Whether any of `urls` is still waiting to load, loading, or waiting for GPU upload. */
+  hasPendingFor(urls: Iterable<string>): boolean {
+    for (const u of urls) {
+      const e = this.entries.get(u);
+      if (e && !e.missing && (e.loading || e.wanted > 0)) return true;
+    }
+    for (const up of this.uploads) {
+      if (this.visibleUrls.has(up.entry.url)) return true;
+    }
+    return false;
+  }
+
   /** Once a frame: makes textures of what has been decoded, for a few milliseconds. Returns whether more waits. */
   pump(): boolean {
     const surface = this.host.surface();
     if (!surface || !this.uploads.length) return this.uploads.length > 0;
     const t0 = performance.now();
     const { ck } = this.host;
-    // Smallest first: something to show for as many pictures as possible.
-    this.uploads.sort((a, b) => a.size - b.size);
+    // Visible & smallest first: something to show for as many visible pictures as possible.
+    this.uploads.sort((a, b) => {
+      const av = this.visibleUrls.has(a.entry.url) ? 1 : 0;
+      const bv = this.visibleUrls.has(b.entry.url) ? 1 : 0;
+      return bv - av || a.size - b.size;
+    });
     while (this.uploads.length) {
       const { entry, size, bitmap } = this.uploads.shift()!;
       const began = performance.now();
@@ -229,10 +267,11 @@ export class PictureStore {
    * Forgets what was asked for and hasn't started loading (the view moved on). Returns those pictures:
    * what shows them is to be painted again when next in view, which asks again.
    */
-  dropWaiting(): string[] {
+  dropWaiting(keep?: ReadonlySet<string>): string[] {
     const urls: string[] = [];
     for (const e of this.entries.values()) {
       if (!e.wanted || e.loading) continue;
+      if (keep?.has(e.url)) continue;
       e.wanted = 0;
       urls.push(e.url);
     }
@@ -250,10 +289,16 @@ export class PictureStore {
     });
   }
 
-  /** Starts loads while there is room, what was asked for last first. */
+  /** Starts loads while there is room, visible pictures first, then what was asked for last. */
   private schedule(): void {
     if (this.active >= LOADS) return;
-    const waiting = [...this.entries.values()].filter((e) => e.wanted && !e.loading && !e.missing).sort((a, b) => b.asked - a.asked);
+    const waiting = [...this.entries.values()]
+      .filter((e) => e.wanted && !e.loading && !e.missing)
+      .sort((a, b) => {
+        const av = this.visibleUrls.has(a.url) ? 1 : 0;
+        const bv = this.visibleUrls.has(b.url) ? 1 : 0;
+        return bv - av || b.asked - a.asked;
+      });
     for (const e of waiting) {
       if (this.active >= LOADS) break;
       this.active++;

@@ -38,6 +38,8 @@ export interface Bridge {
   /** Stops the run of conversation `runId` (every run without one). */
   stopAgent(runId?: string): Promise<void>;
   onAgentEvent(fn: (e: TaggedEvent, runId?: string) => void): void;
+  /** An outside agent points the person at elements (its MCP highlight tool). */
+  onHighlight(fn: (h: { ids: string[]; note?: string; who: string }) => void): void;
   canRunAgent: boolean;
   /** Whether Claude Code is signed in on this computer, and as whom. */
   claudeStatus(): Promise<{ loggedIn: boolean; email?: string; plan?: string }>;
@@ -129,6 +131,8 @@ export interface Bridge {
   selection(ids: string[]): void;
   /** Saves an exported picture where the person chooses; whether it was saved. */
   saveExport(bytes: Uint8Array, name: string, ext: string): Promise<boolean>;
+  /** A PDF of SVG pages (each `w` × `h` page units), printed by the app; undefined when it can't be. */
+  printPdf(pages: { svg: string; w: number; h: number }[]): Promise<Uint8Array | undefined>;
   /** Settings → MCP: servers for the app's agents, and outside agents allowed to design here. */
   mcp: {
     page(): Promise<McpPage | undefined>;
@@ -181,7 +185,15 @@ declare global {
 }
 
 /** Browser stand-in: `?doc=<url of a .yjs file>`; fonts from the dev server's /fonts routes. */
+export interface StandInPages {
+  frames: ((id: string, frame: PageFrame) => void)[];
+  input: ({ id: string } & PageInput)[];
+  commands: { id: string; what: string }[];
+}
+
 export function browserBridge(): Bridge {
+  const pages: StandInPages = { frames: [], input: [], commands: [] };
+  (window as unknown as { standInPages: StandInPages }).standInPages = pages;
   const docUrl = new URLSearchParams(location.search).get("doc");
   return {
     async docState() {
@@ -210,6 +222,7 @@ export function browserBridge(): Bridge {
     },
     async stopAgent() {},
     onAgentEvent() {},
+    onHighlight() {},
     canRunAgent: false,
     async claudeStatus() {
       return { loggedIn: false };
@@ -291,12 +304,20 @@ export function browserBridge(): Bridge {
       return undefined;
     },
     async showDashboard() {},
+    // No pages here: what would be sent and asked is kept on `window.standInPages`, where a check can
+    // send a page's picture and read what was sent to the page.
     browser: {
-      onFrame() {},
+      onFrame(fn) {
+        pages.frames.push(fn);
+      },
       onCursor() {},
       onClosed() {},
-      input() {},
-      async command() {},
+      input(id, ev) {
+        pages.input.push({ id, ...ev });
+      },
+      async command(id, what) {
+        pages.commands.push({ id, what });
+      },
       repaint() {},
       onSidebar() {},
       async sidebar() {
@@ -340,6 +361,9 @@ export function browserBridge(): Bridge {
     async appCommand() {},
     async saveExport() {
       return false;
+    },
+    async printPdf() {
+      return undefined;
     },
     scripts: {
       onOutput() {},

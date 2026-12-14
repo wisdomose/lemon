@@ -1,0 +1,320 @@
+// The player inside a shared prototype (share.ts): a page of its own, with no Lemon around it. It is
+// written into the file as text (`player.toString()`), so it uses nothing from outside itself: only the
+// data it is given and the browser. It shows the pictures Lemon drew and does what their links say,
+// as Present does: go to screens with their transitions, open and close overlays, swap in pieces, go
+// back, follow delays, scroll frames and areas (fixed layers staying put). Keys: ← → move through the
+// slides (Home and End to the ends), Backspace goes back, Escape closes the top overlay, R starts again.
+import type { Interaction, OverlayPosition, Transition, VariableValue } from "../doc/schema.js";
+
+export interface SharedSpot {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  links: Interaction[];
+}
+/** A picture of nodes over a region, its hotspots and its scroll areas (in the region's units). */
+export interface SharedLayer {
+  image: string | null;
+  w: number;
+  h: number;
+  spots: SharedSpot[];
+  areas: SharedArea[];
+}
+export interface SharedArea {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  way: { x: boolean; y: boolean };
+  /** Where it opens scrolled to (its own box in its content). */
+  start: { left: number; top: number };
+  layer: SharedLayer;
+}
+export interface SharedScreen {
+  id: string;
+  name: string;
+  w: number;
+  h: number;
+  /** Shown this tall at a time, the rest scrolling. */
+  viewport?: number;
+  layer: SharedLayer;
+  fixed: { id: string; x: number; top: number; layer: SharedLayer }[];
+  delay?: Interaction;
+}
+export interface ShareData {
+  title: string;
+  start: string;
+  slides: string[];
+  screens: Record<string, SharedScreen>;
+  /** What swaps show, by node. */
+  pieces: Record<string, { image: string; w: number; h: number }>;
+  /** The variables' values, for links that run only when one has a value. */
+  vars: Record<string, VariableValue>;
+}
+
+export function player(data: ShareData, app: HTMLElement): void {
+  const EASE = "cubic-bezier(0.3, 0, 0.2, 1)";
+  const FROM: Record<string, [number, number]> = { left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1] };
+  type Open = { key: number; frame: string; els: HTMLElement[]; hover?: string; closeOutside: boolean; timer?: ReturnType<typeof setTimeout> };
+  let slide = data.start;
+  let history: string[] = [];
+  let overlays: Open[] = [];
+  let keys = 0;
+  let k = 1;
+  let device: HTMLElement | null = null;
+  let delayTimer: ReturnType<typeof setTimeout> | undefined;
+  const scrolled: Record<string, { left: number; top: number }> = {};
+
+  const holds = (l: Interaction) => !l.when || String(data.vars[l.when.variable]) === String(l.when.equals);
+  const div = (style: Partial<CSSStyleDeclaration>, attrs: Record<string, string> = {}) => {
+    const d = document.createElement("div");
+    Object.assign(d.style, style);
+    for (const [a, v] of Object.entries(attrs)) d.setAttribute(a, v);
+    return d;
+  };
+  const px = (n: number) => `${n * k}px`;
+  const shownHeight = (s: SharedScreen) => s.viewport ?? s.h;
+
+  /** Remembers and restores where a scroller was; drags it with the mouse, swallowing the click that ends a drag. */
+  function scroller(el: HTMLElement, key: string, start: { left: number; top: number }) {
+    requestAnimationFrame(() => {
+      const at = scrolled[key];
+      el.scrollLeft = at ? at.left : start.left * k;
+      el.scrollTop = at ? at.top : start.top * k;
+    });
+    el.addEventListener("scroll", () => (scrolled[key] = { left: el.scrollLeft, top: el.scrollTop }));
+    el.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "mouse" || e.button !== 0) return;
+      e.stopPropagation();
+      const from = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
+      let dragging = false;
+      const move = (m: PointerEvent) => {
+        const dx = m.clientX - from.x;
+        const dy = m.clientY - from.y;
+        if (!dragging && Math.hypot(dx, dy) < 4) return;
+        dragging = true;
+        el.scrollLeft = from.left - dx;
+        el.scrollTop = from.top - dy;
+      };
+      const up = () => {
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", up);
+        if (!dragging) return;
+        const swallow = (c: Event) => (c.stopPropagation(), c.preventDefault());
+        addEventListener("click", swallow, true);
+        setTimeout(() => removeEventListener("click", swallow, true), 0);
+      };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", up);
+    });
+  }
+
+  function layerEl(layer: SharedLayer): HTMLElement {
+    const box = div({ position: "relative", width: px(layer.w), height: px(layer.h) });
+    if (layer.image) {
+      const img = document.createElement("img");
+      img.src = layer.image;
+      img.draggable = false;
+      Object.assign(img.style, { display: "block", width: px(layer.w), height: px(layer.h) });
+      box.append(img);
+    }
+    for (const spot of layer.spots) box.append(spotEl(spot));
+    for (const a of layer.areas) {
+      const area = div(
+        { position: "absolute", left: px(a.x), top: px(a.y), width: px(a.w), height: px(a.h), overflowX: a.way.x ? "auto" : "hidden", overflowY: a.way.y ? "auto" : "hidden" },
+        { "data-scroll-area": a.id, class: "scroll" },
+      );
+      area.append(layerEl(a.layer));
+      scroller(area, a.id, a.start);
+      box.append(area);
+    }
+    return box;
+  }
+
+  function spotEl(spot: SharedSpot): HTMLElement {
+    const clicks = spot.links.filter((l) => l.trigger === "click");
+    const hovers = spot.links.filter((l) => l.trigger === "hover");
+    const el = div({ position: "absolute", left: px(spot.x), top: px(spot.y), width: px(spot.w), height: px(spot.h) }, { "data-hotspot": spot.id, class: clicks.length ? "spot click" : "spot" });
+    let swapped: HTMLImageElement | null = null;
+    const swap = (to: string | null) => {
+      swapped?.remove();
+      swapped = null;
+      const piece = to ? data.pieces[to] : undefined;
+      if (!piece) return;
+      swapped = document.createElement("img");
+      swapped.src = piece.image;
+      Object.assign(swapped.style, { position: "absolute", left: "0", top: "0", width: px(piece.w), height: px(piece.h), pointerEvents: "none" });
+      el.append(swapped);
+    };
+    const run = (l: Interaction, hover: boolean) => {
+      if (l.action === "swap") return swap(hover || !swapped ? (l.destination ?? null) : null);
+      follow(l, el, hover ? spot.id : undefined);
+    };
+    el.addEventListener("click", (e) => {
+      if (!clicks.length) return;
+      e.stopPropagation();
+      clicks.filter(holds).forEach((l) => run(l, false));
+    });
+    el.addEventListener("mouseenter", () => hovers.filter(holds).forEach((l) => run(l, true)));
+    el.addEventListener("mouseleave", () => {
+      for (const l of hovers) {
+        if (l.action === "swap") swap(null);
+        const open = overlays.find((o) => o.hover === spot.id);
+        if (l.action === "overlay" && open) open.timer = setTimeout(() => close(open.key), 120);
+      }
+    });
+    return el;
+  }
+
+  function screenEl(screen: SharedScreen): HTMLElement {
+    if (!screen.viewport) return layerEl(screen.layer);
+    const frame = div({ position: "relative", overflow: "hidden", width: px(screen.w), height: px(screen.viewport) });
+    const scroll = div({ position: "absolute", inset: "0", overflowX: "hidden", overflowY: "auto" }, { "data-scroll": "", class: "scroll" });
+    scroll.append(layerEl(screen.layer));
+    scroller(scroll, screen.id, { left: 0, top: 0 });
+    frame.append(scroll);
+    for (const f of screen.fixed) {
+      const layer = div({ position: "absolute", left: px(f.x), top: px(f.top) }, { "data-fixed": f.id });
+      layer.append(layerEl(f.layer));
+      frame.append(layer);
+    }
+    return frame;
+  }
+
+  function show(transition?: { kind: Transition; duration: number; back: boolean }) {
+    const screen = data.screens[slide];
+    if (!screen) return;
+    k = Math.min(innerWidth / screen.w, innerHeight / shownHeight(screen));
+    const next = div({ position: "absolute", inset: "0", margin: "auto", width: px(screen.w), height: px(shownHeight(screen)), overflow: "hidden", background: "#000" }, { "data-frame": slide });
+    next.append(screenEl(screen));
+    overlays = [];
+    const before = device;
+    device = next;
+    app.append(next);
+    if (before) {
+      const kind = transition?.kind ?? "instant";
+      const options: KeyframeAnimationOptions = { duration: transition?.duration ?? 0, easing: EASE };
+      if (kind === "instant") before.remove();
+      else if (kind === "dissolve" || kind === "smart-animate") next.animate([{ opacity: 0 }, { opacity: 1 }], options).finished.then(() => before.remove(), () => before.remove());
+      else {
+        const [type, way] = kind.split("-") as [string, string];
+        let [dx, dy] = FROM[way]!;
+        if (transition!.back) [dx, dy] = [-dx, -dy];
+        const at = (x: number, y: number) => ({ transform: `translate(${x * 100}vw, ${y * 100}vh)` });
+        if (type === "push") before.animate([at(0, 0), at(-dx, -dy)], { ...options, fill: "forwards" });
+        next.animate([at(dx, dy), at(0, 0)], options).finished.then(() => before.remove(), () => before.remove());
+      }
+    }
+    clearTimeout(delayTimer);
+    const delay = screen.delay;
+    if (delay && holds(delay)) delayTimer = setTimeout(() => follow(delay), Math.max(0, delay.delay ?? 800));
+  }
+
+  /** Where an overlay opens (as Present's overlaySpot). */
+  function spotFor(position: OverlayPosition, screen: { w: number; h: number }, o: { w: number; h: number }, anchor?: { x: number; y: number; w: number; h: number }) {
+    const cx = (screen.w - o.w) / 2;
+    const cy = (screen.h - o.h) / 2;
+    if (position === "top") return { x: cx, y: 0 };
+    if (position === "bottom") return { x: cx, y: screen.h - o.h };
+    if (position === "left") return { x: 0, y: cy };
+    if (position === "right") return { x: screen.w - o.w, y: cy };
+    if (position === "below" && anchor) {
+      const below = anchor.y + anchor.h;
+      return { x: Math.max(0, Math.min(anchor.x, screen.w - o.w)), y: below + o.h <= screen.h || anchor.y < o.h ? below : anchor.y - o.h };
+    }
+    return { x: cx, y: cy };
+  }
+
+  function open(l: Interaction, from?: HTMLElement, hover?: string) {
+    const frame = l.destination && data.screens[l.destination];
+    const top = overlays.at(-1);
+    if (!frame || !device || top?.frame === frame.id) return;
+    const screen = data.screens[slide]!;
+    const size = { w: frame.w, h: shownHeight(frame) };
+    const d = device.getBoundingClientRect();
+    const r = from?.getBoundingClientRect();
+    const anchor = r && { x: (r.left - d.left) / k, y: (r.top - d.top) / k, w: r.width / k, h: r.height / k };
+    const at = spotFor(l.position ?? "center", { w: screen.w, h: shownHeight(screen) }, size, anchor);
+    const key = ++keys;
+    const els: HTMLElement[] = [];
+    if (!hover) {
+      const backdrop = div({ position: "absolute", inset: "0", background: l.dim === false ? "transparent" : "rgba(0,0,0,0.4)" }, { "data-backdrop": "" });
+      backdrop.addEventListener("click", (e) => (e.stopPropagation(), l.closeOutside !== false && close(key)));
+      els.push(backdrop);
+    }
+    const panel = div({ position: "absolute", left: px(at.x), top: px(at.y) }, { "data-overlay": frame.id });
+    panel.addEventListener("click", (e) => e.stopPropagation());
+    panel.append(screenEl(frame));
+    els.push(panel);
+    const o: Open = { key, frame: frame.id, els, closeOutside: l.closeOutside !== false, ...(hover ? { hover } : {}) };
+    panel.addEventListener("mouseenter", () => clearTimeout(o.timer));
+    panel.addEventListener("mouseleave", () => hover && (o.timer = setTimeout(() => close(key), 120)));
+    overlays.push(o);
+    device.append(...els);
+    const t = l.transition ?? "instant";
+    const options = { duration: l.duration ?? 300, easing: EASE };
+    if (t === "dissolve" || t === "smart-animate") panel.animate([{ opacity: 0 }, { opacity: 1 }], options);
+    else if (t !== "instant") {
+      const [dx, dy] = FROM[t.split("-")[1]!]!;
+      panel.animate([{ transform: `translate(${dx * 100}%, ${dy * 100}%)`, opacity: 0 }, { transform: "translate(0, 0)", opacity: 1 }], options);
+    }
+  }
+
+  function close(key: number) {
+    const o = overlays.find((x) => x.key === key);
+    if (!o) return;
+    o.els.forEach((e) => e.remove());
+    overlays = overlays.filter((x) => x !== o);
+  }
+
+  function go(to: string, transition?: { kind: Transition; duration: number; back: boolean }) {
+    if (!data.screens[to] || to === slide) return;
+    history.push(slide);
+    slide = to;
+    show(transition);
+  }
+
+  function follow(l: Interaction, from?: HTMLElement, hover?: string) {
+    const moving = l.transition && l.transition !== "instant" ? { kind: l.transition, duration: Math.max(0, l.duration ?? 300) } : undefined;
+    const top = overlays.at(-1);
+    if (l.action === "url") {
+      if (l.url) window.open(/^[a-z][a-z0-9+.-]*:/i.test(l.url) ? l.url : `https://${l.url}`, "_blank", "noopener");
+    } else if (l.action === "close" || (l.action === "back" && top)) {
+      if (top) close(top.key);
+    } else if (l.action === "back") {
+      const to = history.pop();
+      if (to) (slide = to), show(moving && { ...moving, back: true });
+    } else if (l.action === "overlay") open(l, from, hover);
+    else if (l.action === "navigate" && l.destination) go(l.destination, moving && { ...moving, back: false });
+  }
+
+  // A press on nothing shows, for a moment, what can be pressed; one outside an overlay closes it.
+  app.addEventListener("click", () => {
+    const top = overlays.at(-1);
+    if (top && top.closeOutside && !top.hover) return close(top.key);
+    app.classList.add("flash");
+    setTimeout(() => app.classList.remove("flash"), 700);
+  });
+  addEventListener("keydown", (e) => {
+    const i = data.slides.indexOf(slide);
+    if (e.key === "Escape") overlays.at(-1) && close(overlays.at(-1)!.key);
+    else if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(e.key)) data.slides[i + 1] && go(data.slides[i + 1]!);
+    else if (["ArrowLeft", "ArrowUp", "PageUp"].includes(e.key)) i > 0 && go(data.slides[i - 1]!);
+    else if (e.key === "Home") data.slides[0] && go(data.slides[0]);
+    else if (e.key === "End") data.slides.at(-1) && go(data.slides.at(-1)!);
+    else if (e.key === "Backspace") follow({ trigger: "click", action: "back" });
+    else if (e.key.toLowerCase() === "r") (slide = history[0] ?? slide), (history = []), show();
+    else return;
+    e.preventDefault();
+  });
+  // A new window size fits the screen again (overlays close).
+  let resizing: ReturnType<typeof setTimeout> | undefined;
+  addEventListener("resize", () => {
+    clearTimeout(resizing);
+    resizing = setTimeout(() => show(), 100);
+  });
+  show();
+}

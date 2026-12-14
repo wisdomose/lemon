@@ -1,8 +1,7 @@
 // Copy as…: the selection on the clipboard as HTML + CSS, HTML + Tailwind, JSON (as a .pen file holds it) or a PNG.
 import { toast } from "sonner";
 import { nodeAsPen } from "../doc/file.js";
-import { findNode } from "../render/screenshot.js";
-import { varsAt } from "../render/draw.js";
+import type { Box } from "../layout/layout.js";
 import { documentFor, htmlFor, type CodegenOptions } from "./codegen.js";
 import { bridge, doc, currentScene, engine, fontFamilies, pictureBytes } from "./scene.js";
 import { imageFills, isLocalUrl, type Assets } from "../doc/assets.js";
@@ -34,7 +33,7 @@ export async function copyAsPng(): Promise<void> {
 export async function copyAsJson(): Promise<void> {
   const ids = store.get().selection;
   const s = currentScene();
-  const list = s ? ids.filter((id) => findNode(s.tree, id)) : [];
+  const list = s ? ids.filter((id) => s.index.byId.has(id)) : [];
   if (!list.length) return void toast("Select something to copy first.");
   const nodes = list.map((id) => nodeAsPen(doc, id));
   await put(JSON.stringify(nodes.length === 1 ? nodes[0] : nodes, null, 2), "JSON");
@@ -76,7 +75,7 @@ export function codegenOptions(assets: Assets = pictureBytes.now): CodegenOption
 /** The selected nodes, with the options for generating their code; null when nothing is selected. */
 async function selectedForCode() {
   const s = currentScene();
-  const nodes = s ? store.get().selection.map((id) => findNode(s.tree, id)).filter((n): n is NonNullable<typeof n> => !!n) : [];
+  const nodes = s ? store.get().selection.map((id) => s.index.byId.get(id)).filter((n): n is NonNullable<typeof n> => !!n) : [];
   if (!s || !nodes.length) return null;
   // The pictures they show are fetched first: saved ones are read from beside the file only when wanted.
   const urls: string[] = [];
@@ -86,12 +85,12 @@ async function selectedForCode() {
   };
   nodes.forEach(walk);
   const assets = await pictureBytes.all(urls);
-  return { s, nodes, opts: { ...codegenOptions(assets), varsOf: (n: { id: string }) => varsAt(s.tree, n.id, s.vars) } as CodegenOptions };
+  return { s, nodes, opts: { ...codegenOptions(assets), varsOf: (n: { id: string }) => s.index.varsAt(n.id, s.vars) } as CodegenOptions };
 }
 
 export async function copyAsHtml(style: "css" | "tailwind"): Promise<void> {
   const sel = await selectedForCode();
-  const html = sel && htmlFor(sel.nodes, sel.s.vars, sel.s.boxes, style, sel.opts);
+  const html = sel && htmlFor(sel.nodes, sel.s.vars, sel.s.boxes as unknown as Map<string, Box>, style, sel.opts);
   if (!html) return void toast("Select something to copy first.");
   await put(html, style === "css" ? "HTML + CSS" : "HTML + Tailwind");
 }
@@ -101,7 +100,7 @@ export async function exportHtml(style: "css" | "tailwind"): Promise<void> {
   const sel = await selectedForCode();
   if (!sel) return void toast("Select something to export first.");
   const name = String(sel.nodes[0]!.props.name ?? sel.nodes[0]!.type).replace(/[\\/:*?"<>|]/g, "-");
-  const page = documentFor(sel.nodes, sel.s.vars, sel.s.boxes, style, name, sel.opts);
+  const page = documentFor(sel.nodes, sel.s.vars, sel.s.boxes as unknown as Map<string, Box>, style, name, sel.opts);
   if (!page) return void toast("Couldn't write the selection as HTML.");
   if (await bridge.saveExport(new TextEncoder().encode(page), name, "html")) toast("Exported HTML.");
 }

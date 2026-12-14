@@ -1,0 +1,107 @@
+name: CLI release
+
+# The `lemon` command line for every platform: each is built on its own runner (the CLI is Rust, the
+# engine's packages are per platform), packaged with the Node that runs it (scripts/package-cli.mjs),
+# and tried before it's uploaded. A tag lemon-cli-v* (or a push whose message says [cli release])
+# puts the archives on a GitHub Release.
+on:
+  push:
+    tags: ["lemon-cli-v*"]
+    branches: [feature/lemon-cli]
+    paths: ["cli/**", "src/**", "scripts/package-cli.mjs", "cli.vite.config.ts", "package.json", "pnpm-lock.yaml", ".github/workflows/cli-release.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: cli-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, os: ubuntu-latest }
+          - { target: linux-arm64, os: ubuntu-24.04-arm }
+          - { target: macos-arm64, os: macos-latest }
+          - { target: macos-x64, os: macos-15-intel }
+          - { target: windows-x64, os: windows-latest }
+          - { target: windows-arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      # pnpm's version comes from package.json ("packageManager").
+      - uses: pnpm/action-setup@v6
+      # The Node packaged with the CLI is this one.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: cli
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:cli
+      - run: cargo test --release --manifest-path cli/Cargo.toml
+      - run: node scripts/package-cli.mjs ${{ matrix.target }}
+
+      # The package runs on its own: the engine starts with the packaged Node, makes a design from a
+      # design system, checks it and draws it.
+      - name: Smoke test
+        shell: bash
+        env:
+          LEMON_HOME: ${{ runner.temp }}/lemon-home
+          LEMON_NO_BROWSER: "1"
+        run: |
+          cd dist-cli/lemon-${{ matrix.target }}
+          ./lemon status
+          ./lemon new smoke.pen --style citrus
+          ./lemon inspect smoke.pen --depth 1
+          ./lemon export smoke.pen -o smoke.png
+          ./lemon export smoke.pen -o smoke.webp
+          ./lemon export smoke.pen -o smoke.svg
+          ./lemon export smoke.pen -o smoke.pdf
+          test -s smoke.png && test -s smoke.webp && test -s smoke.svg && head -c 5 smoke.pdf | grep -q "%PDF"
+          rm smoke.*
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lemon-${{ matrix.target }}
+          path: dist-cli/lemon-${{ matrix.target }}.*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/lemon-cli-v') || contains(github.event.head_commit.message, '[cli release]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then tag="$GITHUB_REF_NAME"
+          else tag="lemon-cli-v$(grep -m1 '^version' cli/Cargo.toml | cut -d'"' -f2)"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: lemon-*
+          merge-multiple: true
+          path: dist-cli
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Lemon CLI ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          body: |
+            The `lemon` command line: Lemon's agents, MCP tools and live preview, without the window.
+
+            Download the archive for your computer, unpack it and run `lemon` inside (keep the `engine` folder beside it).
+            Node comes with it. For agents, have Claude Code (`claude`) or Codex (`codex`) installed and signed in: `lemon status` checks.
+
+            On macOS, the first time: `xattr -dr com.apple.quarantine lemon-macos-*` (the build isn't signed yet).
+          files: dist-cli/lemon-*
+          fail_on_unmatched_files: true
