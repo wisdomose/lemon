@@ -4,6 +4,7 @@
 // PDF gives each its own page).
 import type { CanvasKit, Image as CKImage, Surface } from "canvaskit-wasm";
 import { drawNode } from "../render/draw.js";
+import { findNode } from "../render/screenshot.js";
 import { paintedBounds, type Bounds } from "../render/damage.js";
 import { bridge, currentScene, engine, pictureBytes, type Scene } from "./scene.js";
 import { imageFills, isLocalUrl, type Assets } from "../doc/assets.js";
@@ -71,6 +72,21 @@ function collectImageUrls(nodes: readonly TreeNode[], out: string[]): void {
     const ch = n.children;
     for (let i = 0; i < ch.length; i++) stack.push(ch[i]!);
   }
+}
+
+/**
+ * The pictures nodes `ids` show, fetched whole (the canvas holds them only as big as they show), for
+ * drawing them at full size.
+ */
+export async function wholePictures(tree: TreeNode, ids: readonly string[]) {
+  const nodes: TreeNode[] = [];
+  for (const id of ids) {
+    const node = findNode(tree, id);
+    if (node) nodes.push(node);
+  }
+  const urls: string[] = [];
+  collectImageUrls(nodes, urls);
+  return pictureBytes.all(urls);
 }
 
 function boundsForExportNode(s: Scene, node: TreeNode, nodeVars: Vars): Bounds {

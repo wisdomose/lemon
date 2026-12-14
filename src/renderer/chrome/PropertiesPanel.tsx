@@ -1,6 +1,7 @@
 // The properties panel (right island): shown when something is selected. Sections, their order and
 // what each shows for each kind of node follow Pen's (captured 27 Oct 2026): text and icons have no
 // stroke, groups no fill; fills, strokes and effects are lists, top item first. Fields edit the document.
+import { InteractionsSection } from "./Interactions.js";
 import { useState, type ReactNode } from "react";
 import {
   AlignCenter,
@@ -440,6 +441,8 @@ export function PropertiesPanel() {
         {node.type === "browser" && <BrowserSection key={`browser-${node.id}`} node={node} ids={ids.filter((id) => (byId.get(id)?.type ?? store.typeOf(doc, id)) === "browser")} />}
 
         <EffectsSection effects={listOf<Effect>(p.effect)} onChange={(list) => set(ids, { effect: fromList(list) } as never)} />
+
+        {!many && <InteractionsSection key={`links-${node.id}`} node={node} />}
 
         <Section title="Code" action={<Settings size={16} strokeWidth={1.5} />}>
           <Dropdown

@@ -81,6 +81,11 @@ export class EditorShaders implements ShaderHost {
     return null;
   }
 
+  /** Whether the shader at `url` is still being read. */
+  pending(url: string): boolean {
+    return this.sources.get(url) === null;
+  }
+
   /** Whether the shader at `url` reads the time (false until its file is read). */
   readsTime(url: string): boolean {
     const s = this.source(url);

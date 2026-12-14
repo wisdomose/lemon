@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { DropdownMenu as M } from "radix-ui";
 import { Camera, GripVertical, ImageDown, Monitor, Play, RotateCw } from "lucide-react";
+import { presentBrowser } from "../present.js";
 import * as docStore from "../../doc/store.js";
 import type { NodeType, PenNode } from "../../doc/schema.js";
 import { browserBar } from "../../render/draw.js";
@@ -148,9 +149,9 @@ export function BrowserLiveBar() {
         <span className={icon} aria-hidden>
           <Monitor size={13} strokeWidth={1.5} />
         </span>
-        <span className={icon} aria-hidden>
+        <button type="button" aria-label="Present browser" title="Present browser" className={cx(icon, "hover:text-foreground")} onClick={() => presentBrowser(id)}>
           <Play size={12} strokeWidth={1.5} />
-        </span>
+        </button>
         <button type="button" onClick={() => store.set({ browserLive: null })} className="rounded-[4px] bg-input px-1.5 py-px text-[11px] text-muted-foreground hover:text-foreground">
           Esc
         </button>

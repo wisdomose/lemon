@@ -22,7 +22,8 @@ The product name lives in one place: `product.json`.
 
 ```sh
 pnpm install
-pnpm test          # engine tests (downloads fonts into .cache/ the first time)
+pnpm test          # engine tests (downloads fonts into .cache/ the first time); the window's
+                   # Present and prototype tests run in headless Chromium where Playwright is installed
 pnpm typecheck
 npx tsx scripts/proof.ts --name landing --prompt "A landing page for a coffee shop in Lisbon"
 ```

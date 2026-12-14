@@ -5,7 +5,7 @@ import type { TreeNode, Vars } from "../doc/schema.js";
 import type { Box, BoxLookup } from "../layout/layout.js";
 import type { TextEngine } from "../text/paragraph.js";
 import { paintedBounds, type Bounds } from "./damage.js";
-import { drawNode } from "./draw.js";
+import { drawNode, type ShaderHost } from "./draw.js";
 import { LARGE_FRAME_CHILDREN, childSpatialIndex } from "../renderer/canvas/spatial.js";
 import type { SceneIndex } from "../renderer/scene-index.js";
 
@@ -139,41 +139,61 @@ export function screenshot(
   assets: Assets,
   id: string,
   maxSide = 1568,
-  opts?: ScreenshotOptions,
+  /**
+   * `transparent`: no white behind (overlays, pieces); `hide`: nodes inside left out (Present's fixed
+   * layers); `index` and `bounds`: the scene's, so a big frame draws only what shows.
+   */
+  options: ScreenshotOptions & { transparent?: boolean; hide?: ReadonlySet<string> } = {},
 ): Picture {
-  const { node, isTop } = lookupNode(page, id, opts?.index);
+  const { node, isTop } = lookupNode(page, id, options.index);
   const box = boxes.get(id);
   if (!node || !box) throw new Error(`No node with id "${id}" to screenshot.`);
-  const scale = Math.min(2, maxSide / Math.max(box.w, box.h, 1));
-  const width = Math.max(1, Math.round(box.w * scale));
-  const height = Math.max(1, Math.round(box.h * scale));
+  const bounds = options.hide?.size ? undefined : boundsForScreenshot(node, isTop, boxes, box, vars, text, options.bounds);
+  return picture(ck, [node], box, { boxes, vars, text, assets }, Math.min(2, maxSide / Math.max(box.w, box.h, 1)), { ...options, bounds });
+}
+
+/** The biggest side of a picture, in pixels (beyond it the scale drops, so the surface can still be made). */
+const MOST_PIXELS = 8192;
+
+/**
+ * Draws `nodes` (and what is inside them) over `region` (page coordinates) to PNG at `scale`: a node's
+ * box, or a scroll area's content, which can reach past its frame. Present's pieces use it directly.
+ * With `bounds` (what each node paints, from paintedBounds), what lies outside `region` is skipped.
+ */
+export function picture(
+  ck: CanvasKit,
+  nodes: TreeNode[],
+  region: { x: number; y: number; w: number; h: number },
+  doc: { boxes: BoxLookup; vars: Vars; text: TextEngine; assets: Assets },
+  scale: number,
+  options: { transparent?: boolean; hide?: ReadonlySet<string>; shaders?: ShaderHost; bounds?: Bounds | undefined } = {},
+): Picture {
+  scale = Math.min(scale, MOST_PIXELS / Math.max(region.w, region.h, 1));
+  const width = Math.max(1, Math.round(region.w * scale));
+  const height = Math.max(1, Math.round(region.h * scale));
   const surface = acquireSurface(ck, width, height);
   const canvas = surface.getCanvas();
   const saved = canvas.save();
   try {
-    canvas.clear(ck.WHITE);
+    canvas.clear(options.transparent ? ck.TRANSPARENT : ck.WHITE);
     canvas.scale(scale, scale);
-    canvas.translate(-box.x, -box.y);
-    const bounds = boundsForScreenshot(node, isTop, boxes, box, vars, text, opts?.bounds);
-    const spatialFn = bounds
-      ? (parent: TreeNode) =>
-          parent.children.length > LARGE_FRAME_CHILDREN
-            ? childSpatialIndex(bounds, parent, bounds.reach)
-            : undefined
-      : undefined;
-    drawNode(
-      {
-        ck,
-        text,
-        vars,
-        boxes,
-        assets,
-        scale,
-        ...(bounds ? { cull: { rect: box, reach: (nid) => bounds.reach.get(nid) }, spatial: spatialFn } : {}),
-      },
-      canvas,
-      node,
-    );
+    canvas.translate(-region.x, -region.y);
+    const { boxes, vars, text, assets } = doc;
+    // Hidden nodes make copies of the subtree, which the bounds don't describe: no culling then.
+    const bounds = options.hide?.size ? undefined : options.bounds;
+    const culling = bounds
+      ? {
+          cull: { rect: region, reach: (nid: string) => bounds.reach.get(nid) },
+          spatial: (parent: TreeNode) => (parent.children.length > LARGE_FRAME_CHILDREN ? childSpatialIndex(bounds, parent, bounds.reach) : undefined),
+        }
+      : {};
+    for (const node of nodes) {
+      drawNode(
+        { ck, text, vars, boxes, assets, scale, ...culling, ...(options.shaders ? { shaders: options.shaders } : {}) },
+        canvas,
+        options.hide?.size ? without(node, options.hide) : node,
+      );
+    }
     const image = surface.makeImageSnapshot();
     const png = image.encodeToBytes();
     image.delete();
@@ -183,4 +203,9 @@ export function screenshot(
     canvas.restoreToCount(saved);
     releaseSurface(ck, width, height, surface);
   }
+}
+
+/** A copy of a subtree with some nodes (not the root) left out. */
+export function without(node: TreeNode, hide: ReadonlySet<string>): TreeNode {
+  return { ...node, children: node.children.filter((c) => !hide.has(c.id)).map((c) => without(c, hide)) };
 }
