@@ -250,6 +250,8 @@ function actions(): Action[] {
     a("Export", "Export selection as PNG", Download, { blocked: needSelection, run: () => void exportSelection("png") }),
     a("Export", "Export selection as JPEG", Download, { blocked: needSelection, run: () => void exportSelection("jpeg") }),
     a("Export", "Export selection as WebP", Download, { blocked: needSelection, run: () => void exportSelection("webp") }),
+    a("Export", "Export selection as SVG", Download, { blocked: needSelection, run: () => void exportSelection("svg") }),
+    a("Export", "Export selection as PDF", Download, { blocked: needSelection, run: () => void exportSelection("pdf") }),
     a("Export", "Export selection as PDF", Download, { blocked: NOT_YET }),
 
     a("View", "Show comment markers", MessageCircle, { keys: "⇧ C", on: () => store.get().showComments, run: () => store.set((s) => ({ showComments: !s.showComments })) }),

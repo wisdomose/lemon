@@ -8,7 +8,7 @@ import { ROOT_ID, type NodeProps, type PenNode, type TreeNode } from "../../doc/
 import { kindOf, type Box } from "../../layout/layout.js";
 import { currentScene, doc, edit, engine, flushDocChanges, history, type Scene } from "../scene.js";
 import { store, type Tool } from "../store.js";
-import { labelAt, radiusHandles, schedule, toPage, toScreen, view, zoomToFit } from "./canvas.js";
+import { clearHighlight, labelAt, radiusHandles, schedule, toPage, toScreen, view, zoomToFit } from "./canvas.js";
 import { overlay, type PenPoint } from "./overlay.js";
 import { browserBar, cardHeader, isCard, runButton } from "../../render/draw.js";
 import { sendPrompt } from "../agent/chat.js";
@@ -178,6 +178,8 @@ function inLivePage(s: Scene, px: number, py: number): { id: string; x: number; 
 const BUTTONS = ["left", "middle", "right"] as const;
 
 function onDown(e: PointerEvent) {
+  // What an agent pointed at is seen once the person carries on.
+  clearHighlight();
   const s = currentScene();
   if (!s) return;
   const screen = { x: e.offsetX, y: e.offsetY };

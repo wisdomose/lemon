@@ -1,5 +1,7 @@
 // File › Export Selection to… and the Properties panel's Export: the selection drawn as PNG, JPEG or
-// WebP (at its own size, or the panel's scale), saved where the person chooses. Several selected nodes go into one picture of everything they cover.
+// WebP (at its own size, or the panel's scale), or as SVG or PDF in vectors with real text (render/vector.ts),
+// saved where the person chooses. Several selected nodes go into one picture of everything they cover (a
+// PDF gives each its own page).
 import type { CanvasKit, Image as CKImage, Surface } from "canvaskit-wasm";
 import { drawNode } from "../render/draw.js";
 import { paintedBounds, type Bounds } from "../render/damage.js";
@@ -11,8 +13,10 @@ import { store } from "./store.js";
 import { unionBox } from "./canvas/pick.js";
 import { LARGE_FRAME_CHILDREN, childSpatialIndex } from "./canvas/spatial.js";
 import { toast } from "sonner";
+import { recordSvg } from "../render/vector.js";
 
-export type ExportFormat = "png" | "jpeg" | "webp";
+export type ExportFormat = "png" | "jpeg" | "webp" | "svg" | "pdf";
+type PictureFormat = Exclude<ExportFormat, "svg" | "pdf">;
 
 const MAX_SURFACE_DIM = 4096;
 const MAX_EXPORT_DIM = 16384;
@@ -80,7 +84,7 @@ function boundsForExportNode(s: Scene, node: TreeNode, nodeVars: Vars): Bounds {
   return cached.bounds;
 }
 
-const MIME: Record<ExportFormat, string> = {
+const MIME: Record<PictureFormat, string> = {
   png: "image/png",
   jpeg: "image/jpeg",
   webp: "image/webp",
@@ -91,7 +95,7 @@ async function encodeSurfaceImage(
   image: CKImage,
   width: number,
   height: number,
-  format: ExportFormat,
+  format: PictureFormat,
 ): Promise<Uint8Array | null> {
   if (format === "png") {
     return image.encodeToBytes(ck.ImageFormat.PNG, 100);
@@ -156,7 +160,7 @@ async function renderBoxNodes(
   nodes: readonly TreeNode[],
   box: Box,
   assets: Assets,
-  format: ExportFormat,
+  format: PictureFormat,
   scale: number,
 ): Promise<Uint8Array | null> {
   const { ck } = engine;
@@ -246,10 +250,47 @@ async function renderBoxNodes(
 }
 
 /**
+ * The selection in vectors with real text: one SVG of everything it covers, or a PDF with a page for
+ * each selected node. Null (after a toast) when it can't be.
+ */
+async function vectorSelection(format: "svg" | "pdf"): Promise<{ bytes: Uint8Array; name: string } | null> {
+  const s = currentScene();
+  const ids = store.get().selection;
+  const box = s && unionBox(s.boxes, ids);
+  if (!s || !box) return (toast("Select something to export first."), null);
+  const nodes: TreeNode[] = [];
+  for (const id of ids) {
+    const node = s.index.byId.get(id);
+    if (node) nodes.push(node);
+  }
+  if (!nodes.length) return (toast("Select something to export first."), null);
+  const urls: string[] = [];
+  collectImageUrls(nodes, urls);
+  const assets = await pictureBytes.all(urls);
+  const svgOf = (drawn: readonly TreeNode[], area: Box) =>
+    recordSvg(engine.ck, engine.text, { area, background: format === "pdf" }, (ck, canvas) => {
+      for (const node of drawn) drawNode({ ck, text: engine.text, vars: s.index.varsAt(node.id, s.vars), boxes: s.boxes, assets }, canvas, node);
+    });
+  let bytes: Uint8Array | undefined;
+  if (format === "svg") bytes = new TextEncoder().encode(await svgOf(nodes, box));
+  else {
+    const pages = [];
+    for (const node of nodes) {
+      const b = s.boxes.get(node.id);
+      if (b) pages.push({ svg: await svgOf([node], b), w: b.w, h: b.h });
+    }
+    bytes = await bridge.printPdf(pages);
+  }
+  if (!bytes) return (toast(`Couldn't make a ${format.toUpperCase()} of the selection.`), null);
+  const first = nodes[0]!;
+  return { bytes, name: String(first.props.name ?? first.type ?? "Export").replace(/[\\/:*?"<>|]/g, "-") };
+}
+
+/**
  * The selection drawn at `scale` (1: its own size) in `format`, with a file name from the first selected
  * node; null (after a toast) when it can't be.
  */
-export async function renderSelection(format: ExportFormat, what = "export", scale = 1): Promise<{ bytes: Uint8Array; name: string } | null> {
+export async function renderSelection(format: PictureFormat, what = "export", scale = 1): Promise<{ bytes: Uint8Array; name: string } | null> {
   const s = currentScene();
   const ids = store.get().selection;
   const box = s && unionBox(s.boxes, ids);
@@ -279,7 +320,7 @@ export async function renderSelection(format: ExportFormat, what = "export", sca
  */
 export async function exportFramesBatch(
   ids: readonly string[],
-  format: ExportFormat = "png",
+  format: PictureFormat = "png",
   scale = 1,
 ): Promise<{ id: string; bytes: Uint8Array; name: string }[]> {
   const s = currentScene();
@@ -313,6 +354,7 @@ export async function exportFramesBatch(
 
 /** Saves the selection as a picture at `scale`; a file at another scale than 1x is named "Card@2x". */
 export async function exportSelection(format: ExportFormat, scale = 1): Promise<void> {
-  const out = await renderSelection(format, "export", scale);
+  // SVG and PDF are vectors: the scale doesn't apply.
+  const out = format === "svg" || format === "pdf" ? await vectorSelection(format) : await renderSelection(format, "export", scale);
   if (out) await bridge.saveExport(out.bytes, scale === 1 ? out.name : `${out.name}@${scale}x`, format === "jpeg" ? "jpg" : format);
 }

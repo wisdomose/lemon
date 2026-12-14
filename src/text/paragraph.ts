@@ -100,6 +100,15 @@ export interface TextMetrics {
   height: number;
 }
 
+/** What a paragraph says and how (one style for all of it), for drawing it as text elsewhere (an SVG export). */
+export interface ParagraphInfo {
+  text: string;
+  face: FontFace;
+  size: number;
+  color: RGBA;
+  letterSpacing: number;
+}
+
 export class TextEngine {
   private cache = new Map<string, Paragraph>();
   private styleCache = new Map<string, ParagraphStyle>();
@@ -110,6 +119,12 @@ export class TextEngine {
   private autoByProps = new WeakMap<Vars, WeakMap<NodeProps, TextMetrics>>();
   private fwByProps = new WeakMap<Vars, WeakMap<NodeProps, { w: number; wm: number; m: TextMetrics }>>();
   private readonly measureColor4f: Float32Array;
+  private infos = new WeakMap<Paragraph, ParagraphInfo>();
+
+  /** What `p` (one of this engine's paragraphs) says and how. */
+  info(p: Paragraph): ParagraphInfo | undefined {
+    return this.infos.get(p);
+  }
 
   constructor(
     readonly ck: CanvasKit,
@@ -212,6 +227,7 @@ export class TextEngine {
       this.laidOutWidth.set(p, w);
     };
     this.cache.set(k, p);
+    this.infos.set(p, { text, face: used, size, color: paint, letterSpacing });
     if (this.cache.size > MAX_CACHED) {
       const oldKey = this.cache.keys().next().value!;
       this.cache.delete(oldKey);

@@ -68,7 +68,20 @@ export class FontLibrary {
     this.resolved.clear();
     this.resolvedByParts.clear();
     this.defaultFaceReady = undefined;
+    this.localBytes.set(key(face), bytes);
     this.add(face, bytes);
+  }
+
+  /** The files of the faces registered with addLocal (the font source has the others). */
+  private localBytes = new Map<string, ArrayBuffer>();
+
+  /** The file of a face as it is drawn (its nearest style), for embedding it (an SVG export); undefined when it has none. */
+  async bytesOf(face: FontFace): Promise<{ face: FontFace; bytes: ArrayBuffer } | undefined> {
+    const used = this.resolve(face);
+    const k = key(used);
+    if (!this.loaded.has(k)) return undefined;
+    const bytes = this.localBytes.get(k) ?? (await this.source.load(used).catch(() => undefined));
+    return bytes ? { face: used, bytes } : undefined;
   }
 
   private resolveEntry(face: FontFace): { face: FontFace; key: string } {

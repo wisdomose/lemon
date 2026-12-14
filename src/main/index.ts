@@ -4,12 +4,13 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, safeStorage, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { pathToFileURL } from "node:url";
 import { execFile } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import * as Y from "yjs";
 import { nodesOf } from "../doc/store.js";
 import { PRODUCT } from "../product.js";
+import { pdfPagesHtml } from "../render/vector.js";
 import { createEngine } from "../engine.js";
 import { GoogleFonts } from "../text/google-fonts.js";
 import { Sandbox } from "../sandbox/sandbox.js";
@@ -409,6 +410,23 @@ async function main() {
     writeFileSync(r.filePath, bytes);
     return true;
   });
+  // A PDF of the selection's SVG pages: printed by a hidden window (vectors and real text).
+  ipcMain.handle("export:pdf", async (_e, pages: { svg: string; w: number; h: number }[]) => {
+    const dir = mkdtempSync(join(tmpdir(), `${PRODUCT.slug}-pdf-`));
+    const page = join(dir, "pages.html");
+    writeFileSync(page, pdfPagesHtml(pages));
+    const printer = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: true } });
+    try {
+      await printer.loadFile(page);
+      await printer.webContents.executeJavaScript("document.fonts.ready.then(() => true)");
+      return new Uint8Array(await printer.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true, margins: { top: 0, bottom: 0, left: 0, right: 0 } }));
+    } catch {
+      return undefined;
+    } finally {
+      printer.destroy();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   // Comments: who is writing (the computer's user name), and reading them again.
   ipcMain.handle("app:who", () => userInfo().username);
   ipcMain.handle("comments:reload", async (e) => {
@@ -487,6 +505,10 @@ async function main() {
     changed: fileListChanged,
     tabsChanged: () => window?.tell(),
     window: () => window?.win,
+    // An agent pointing at something in a tab that isn't shown brings that tab forward.
+    reveal: (tab) => {
+      if (window && window.shown() !== tab) window.show(tab);
+    },
     // The agents' added servers, with their sign-ins (asked for as an agent starts, as in Pen).
     signIns: {
       wanted: async () => (mcpAuth && mcpSettings ? mcpAuth.wanted(mcpSettings.servers()) : []),
@@ -523,6 +545,10 @@ async function main() {
     shown: focused,
     editors: () => [...editors.values()],
     open: (path) => openEditor(path),
+    reveal: (e) => {
+      const tab = [...editors.values()].find((x) => x === e);
+      if (tab && window?.shown() !== tab) window?.show(tab);
+    },
     log,
   });
   app.on("will-quit", (e) => e.defaultPrevented || stopMcp());

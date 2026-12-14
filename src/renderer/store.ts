@@ -117,7 +117,7 @@ export interface EditorState {
   codeStyle: "tailwind" | "css";
   /** The Properties panel's Export: the scale and the file type. */
   exportScale: number;
-  exportFormat: "png" | "jpeg" | "webp";
+  exportFormat: "png" | "jpeg" | "webp" | "svg" | "pdf";
   shortcutsOpen: boolean;
   paletteOpen: boolean;
   /** The left column (panel and chat box), Ctrl+\. */

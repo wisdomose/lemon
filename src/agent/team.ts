@@ -26,6 +26,7 @@ import { PLANNING_CONTEXT } from "./instructions.js";
 import { AGENTS, DEFAULT_MODEL, modelProvider, type Team } from "./models.js";
 import type { ResolvedProvider } from "./providers.js";
 import type { Engine } from "../engine.js";
+import { claudeOption } from "./programs.js";
 
 /** The plan a team agrees before building (Split Work). */
 export interface TeamPlan {
@@ -90,6 +91,7 @@ async function ask(system: string, prompt: string, model: string, signal?: Abort
   for await (const m of query({
     prompt,
     options: {
+      ...claudeOption(),
       model: provider?.model ?? model,
       ...(provider ? { env: providerEnv(provider) } : {}),
       systemPrompt: system,
