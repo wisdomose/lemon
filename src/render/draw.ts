@@ -1247,9 +1247,37 @@ function drawStrokes(c: DrawContext, canvas: Canvas, node: TreeNode, shape: Shap
   }
 }
 
+/**
+ * Text drawn at a level of detail (overviews, zoomed out) with letters under this many pixels tall is
+ * "greeked": a faint bar a line, where glyphs would be an unreadable smudge that costs as much to
+ * shape and draw as legible text.
+ */
+export const GREEK_PX = 2;
+const GREEK_INK = 0.35;
+
+function greekText(c: DrawContext, canvas: Canvas, p: NodeProps, box: Box, alphaMul: number): void {
+  const { ck, vars } = c;
+  const col = textColor(p.fill, vars);
+  const a = col[3] * alphaMul * GREEK_INK;
+  if (a <= 0 || box.w <= 0 || box.h <= 0) return;
+  const size = num(p.fontSize, vars, 14);
+  const line = Math.max(1, size * (num(p.lineHeight, vars, 0) || 1.2));
+  const lines = Math.max(1, Math.min(64, Math.round(box.h / line)));
+  const paint = acquirePaint(ck);
+  paint.setColor(ck.Color4f(col[0], col[1], col[2], a));
+  const bar = Math.min(line, size * 0.6);
+  const step = box.h / lines;
+  for (let i = 0; i < lines; i++) canvas.drawRect(ck.XYWHRect(box.x, box.y + i * step + (step - bar) / 2, box.w, bar), paint);
+  releasePaint(ck, paint);
+}
+
 /** Text: its paragraph laid out to the box, placed by `textAlignVertical` when the box is fixed. */
 function drawText(c: DrawContext, canvas: Canvas, p: NodeProps, box: Box, alphaMul = 1): void {
   const { vars } = c;
+  if (c.lod && c.scale !== undefined && num(p.fontSize, vars, 14) * c.scale < GREEK_PX) {
+    greekText(c, canvas, p, box, alphaMul);
+    return;
+  }
   let para: Paragraph;
   try {
     if (alphaMul < 1) {

@@ -600,13 +600,19 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
       return all.filter((n) => n.props.name === "Hero").map((n) => n.id);
     });
     await (await spot("Smart button")).click();
-    const hero = page.locator(`[data-smart-part="${heroes[0]}>${heroes[1]}"]`);
+    const hero = `[data-smart-part="${heroes[0]}>${heroes[1]}"]`;
     // Mid-way, the hero is between its two sizes (100 → 350 wide, at the screen's scale).
     const k = await page.locator("[data-frame]").evaluate((d) => d.getBoundingClientRect().width / 390);
     const widths: number[] = [];
-    for (let i = 0; i < 20 && (await page.locator("[data-smart]").count()); i++) {
-      const b = await hero.boundingBox();
-      if (b) widths.push(b.width / k);
+    for (let i = 0; i < 20; i++) {
+      // Read at once with whether the animation is still on: a locator would wait for a part that
+      // went when the animation ended between the two (a slow machine), until the test timed out.
+      const w = await page.evaluate((part) => {
+        if (!document.querySelector("[data-smart]")) return undefined;
+        return document.querySelector(part)?.getBoundingClientRect().width ?? null;
+      }, hero);
+      if (w === undefined) break;
+      if (w !== null) widths.push(w / k);
       await page.waitForTimeout(40);
     }
     expect(widths.some((w) => w > 110 && w < 340)).toBe(true);

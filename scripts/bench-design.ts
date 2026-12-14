@@ -3,6 +3,10 @@
 //
 // Usage:
 //   ./node_modules/.bin/tsx scripts/bench-design.ts --dir <design-dir> [--baseline <json-file>] [--json [<out-file>]] [--quick]
+//
+// Any design: --files a.pen,b.pen benchmarks those files of --dir (the edit suite on the first). For a
+// 10,000-screen design: tsx scripts/gen-screens.ts --out <dir>, then under xvfb-run on Linux
+//   tsx scripts/bench-design.ts --dir <dir> --files screens-10000.pen
 import { spawn } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -112,6 +116,9 @@ const { values } = parseArgs({
     baseline: { type: "string" },
     json: { type: "string" },
     quick: { type: "boolean", default: false },
+    // Comma-separated .pen names in --dir: benchmarks only these (node and window), runs the edit suite
+    // on the first, and exports a stratified sample instead of every frame.
+    files: { type: "string" },
   },
   strict: false,
 });
@@ -125,6 +132,7 @@ if (!values.dir || typeof values.dir !== "string") throw new Error("--dir <desig
 const designDir = resolve(values.dir);
 const here = resolve(import.meta.dirname, "..");
 const quick = Boolean(values.quick);
+const only = typeof values.files === "string" ? values.files.split(",").filter(Boolean) : undefined;
 const ms = (t0: number) => +(performance.now() - t0).toFixed(2);
 const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
 
@@ -305,7 +313,7 @@ async function benchNodeFile(engine: Engine, filePath: string): Promise<{
 
   let allMs = stratifiedMs;
   let allCount = strat.length;
-  if (!(quick && fileName === "user-deck-management.pen")) {
+  if (!only && !(quick && fileName === "user-deck-management.pen")) {
     if (tree.children.length === strat.length) {
       allMs = stratifiedMs;
       allCount = strat.length;
@@ -817,7 +825,7 @@ async function main() {
     .sort((a, b) => (a === "user-deck-management.pen" ? -1 : b === "user-deck-management.pen" ? 1 : a.localeCompare(b)));
 
   const quickSet = new Set(["user-deck-management.pen", "hit-the-mole.pen", "enhanced-decks.pen"]);
-  const nodeFiles = quick ? allFiles.filter((f) => quickSet.has(f)) : allFiles;
+  const nodeFiles = only ?? (quick ? allFiles.filter((f) => quickSet.has(f)) : allFiles);
 
   // Pre-flight font check: ensure every font used across target .pen files is cached in .cache/fonts
   const neededFaces = new Map<string, FontFace>();
@@ -849,7 +857,9 @@ async function main() {
     }
   }
 
-  const electronFiles = quick
+  const electronFiles = only
+    ? only
+    : quick
     ? ["user-deck-management.pen", "hit-the-mole.pen"]
     : ["user-deck-management.pen", "enhanced-decks.pen", "hit-the-mole.pen", "live-chat.pen", "install-and-phone-setup.pen"];
 
@@ -863,7 +873,7 @@ async function main() {
       filePath,
       meta?.focusBox,
       meta?.editTarget,
-      f === "user-deck-management.pen",
+      only ? f === only[0] : f === "user-deck-management.pen",
       port++,
       !bareJsonFlag,
     );
