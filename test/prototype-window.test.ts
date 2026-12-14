@@ -1,0 +1,820 @@
+// Present and prototypes in the real window: the editor (src/renderer) served by Vite and driven in
+// headless Chromium with Playwright. Skipped where Playwright and its browser aren't installed.
+//
+// One document holds a small app: a splash that moves on by itself, screens linked by clicks with
+// transitions, a menu, a bottom sheet, a modal and a tooltip as overlays, hover and click swaps, and a
+// feed that scrolls under a fixed header and tab bar.
+import { execSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { ROOT_ID } from "../src/doc/schema.js";
+import { insert, setVariables, update } from "../src/doc/store.js";
+
+// Playwright isn't a dependency (CI has no browser): the little of its API used here.
+type Box = { x: number; y: number; width: number; height: number };
+interface Locator {
+  click(options?: { position?: { x: number; y: number } }): Promise<void>;
+  hover(): Promise<void>;
+  count(): Promise<number>;
+  boundingBox(): Promise<Box | null>;
+  getAttribute(name: string): Promise<string | null>;
+  textContent(): Promise<string | null>;
+  evaluate<R, E extends Element = Element>(fn: (e: E) => R): Promise<R>;
+  locator(selector: string, options?: { hasText?: string | RegExp }): Locator;
+  first(): Locator;
+  last(): Locator;
+  inputValue(): Promise<string>;
+  fill(value: string): Promise<void>;
+  press(key: string): Promise<void>;
+}
+interface Page {
+  goto(url: string): Promise<unknown>;
+  evaluate<R, A = undefined>(fn: ((arg: A) => R | Promise<R>) | string, arg?: A): Promise<R>;
+  waitForFunction(fn: () => unknown): Promise<unknown>;
+  screenshot(options: { clip: { x: number; y: number; width: number; height: number } }): Promise<Buffer>;
+  waitForTimeout(ms: number): Promise<void>;
+  on(event: "pageerror", listener: (e: Error) => void): void;
+  locator(selector: string, options?: { hasText?: string | RegExp }): Locator;
+  getByRole(role: string, options: { name: string }): Locator;
+  getByText(text: string, options?: { exact?: boolean }): Locator;
+  keyboard: { press(key: string): Promise<void> };
+  mouse: { move(x: number, y: number, options?: { steps?: number }): Promise<void>; down(): Promise<void>; up(): Promise<void>; click(x: number, y: number): Promise<void>; wheel(dx: number, dy: number): Promise<void> };
+  close(): Promise<void>;
+}
+interface Browser {
+  newPage(options: { viewport: { width: number; height: number } }): Promise<Page>;
+  close(): Promise<void>;
+}
+type Playwright = { chromium: { launch(): Promise<Browser> } };
+/** The window's own modules, put on `window.lemon` once it has loaded (types only here). */
+type W = {
+  lemon: {
+    scene: typeof import("../src/renderer/scene.js");
+    store: typeof import("../src/renderer/store.js");
+    canvas: typeof import("../src/renderer/canvas/canvas.js");
+    present: typeof import("../src/renderer/present.js");
+  };
+};
+
+/** Playwright: the project's, the one beside Node, or npm's global one (as CI installs it). */
+function findPlaywright(): Playwright | null {
+  const require = createRequire(import.meta.url);
+  const globalRoot = () => {
+    try {
+      return execSync("npm root -g", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      return "";
+    }
+  };
+  const places = ["playwright", "/opt/node-tools/node_modules/playwright", join(dirname(process.execPath), "..", "lib", "node_modules", "playwright")];
+  for (const at of [...places, () => join(globalRoot(), "playwright")]) {
+    try {
+      return require(typeof at === "string" ? at : at()) as Playwright;
+    } catch {}
+  }
+  return null;
+}
+const playwright = findPlaywright();
+// CI sets LEMON_WINDOW_TESTS: there a missing browser is a failure, not a reason to skip.
+if (!playwright && process.env.LEMON_WINDOW_TESTS) throw new Error("LEMON_WINDOW_TESTS is set but Playwright isn't installed");
+const here = join(import.meta.dirname, "..");
+const DOC = join(here, ".cache", "prototype-window.yjs");
+
+/** The test app (see the top of the file); returns nothing, the window finds nodes by name. */
+function app(): Uint8Array {
+  const doc = new Y.Doc();
+  const add = (parent: string, props: object) => insert(doc, parent, props as never);
+  const frame = (name: string, x: number, w: number, h: number, more: object = {}) => add(ROOT_ID, { type: "frame", name, x, y: 0, width: w, height: h, fill: "#ffffff", layout: "none", ...more });
+  const button = (parent: string, name: string, x: number, y: number, interactions: object[], w = 120, h = 44) =>
+    add(parent, { type: "rectangle", name, x, y, width: w, height: h, cornerRadius: 8, fill: "#444444", interactions });
+
+  const splash = frame("Splash", 0, 390, 844);
+  const home = frame("Home", 500, 390, 844);
+  const detail = frame("Detail", 1000, 390, 844, { fill: "#1f6feb" });
+  const feed = frame("Feed", 1500, 390, 2000, { viewportHeight: 844 });
+  const menu = frame("Menu", 2000, 200, 240, { fill: "#222222" });
+  const sheet = frame("Sheet", 2300, 390, 300, { fill: "#f0b429" });
+  const modal = frame("Modal", 2800, 300, 200, { fill: "#eeeeee" });
+  const tip = frame("Tip", 3200, 160, 60, { fill: "#111111" });
+  const plain = frame("Plain", 3500, 390, 844);
+  // Shaders (files beside the document): one still, one that reads the time.
+  add(plain, { type: "rectangle", name: "Glow", x: 20, y: 20, width: 100, height: 100, fill: { type: "shader", url: "./still.glsl" } });
+  // Variables: a heart shown while "liked", a box as opaque as "level"; buttons that set them, and one
+  // that only goes on while liked.
+  setVariables(doc, { liked: { type: "boolean", value: false }, level: { type: "number", value: 0.2 } });
+  add(plain, { type: "rectangle", name: "Heart", x: 250, y: 20, width: 100, height: 100, fill: "#e5534b", enabled: "$liked" });
+  add(plain, { type: "rectangle", name: "Dim box", x: 250, y: 260, width: 100, height: 100, fill: "#000000", opacity: "$level" });
+  add(plain, { type: "rectangle", name: "Pulse", x: 20, y: 200, width: 200, height: 200, fill: { type: "shader", url: "./pulse.glsl" } });
+  // A browser on the page (Present browser shows it), and one inside a screen (used live in Present).
+  add(ROOT_ID, { type: "browser", name: "Site", x: 4200, y: 0, width: 800, height: 600, url: "https://example.com" });
+  const likeOn = add(ROOT_ID, { type: "rectangle", name: "Like on", reusable: true, x: 4000, y: 0, width: 120, height: 44, fill: "#e5534b" });
+
+  doc.transact(() => {
+    add(detail, { type: "browser", name: "Web", x: 20, y: 300, width: 350, height: 300, url: "https://example.org" });
+    add(splash, { type: "rectangle", name: "Logo", x: 145, y: 372, width: 100, height: 100, fill: "#111111" });
+    button(home, "Open", 16, 700, [{ trigger: "click", action: "navigate", destination: detail, transition: "slide-left", duration: 400 }], 358);
+    button(home, "Menu button", 300, 16, [{ trigger: "click", action: "overlay", destination: menu, position: "below", dim: false }], 60, 40);
+    button(home, "Sheet button", 16, 600, [{ trigger: "click", action: "overlay", destination: sheet, position: "bottom", transition: "slide-up", duration: 100 }]);
+    button(home, "Modal button", 150, 600, [{ trigger: "click", action: "overlay", destination: modal, closeOutside: false }]);
+    button(home, "Tip button", 16, 16, [{ trigger: "hover", action: "overlay", destination: tip, position: "below" }], 40, 40);
+    button(home, "Like", 16, 300, [{ trigger: "hover", action: "swap", destination: likeOn }]);
+    button(home, "Toggle", 16, 400, [{ trigger: "click", action: "swap", destination: likeOn }]);
+    button(home, "Feed button", 260, 600, [{ trigger: "click", action: "navigate", destination: feed }], 114);
+    // A carousel: a row of five cards and a linked one (950 wide) in a 358-wide frame that scrolls sideways.
+    const carousel = add(home, { type: "frame", name: "Carousel", x: 16, y: 470, width: 358, height: 100, layout: "horizontal", gap: 10, clip: true, scroll: "horizontal" });
+    for (let i = 0; i < 5; i++) add(carousel, { type: "rectangle", name: `Slide card ${i}`, width: 150, height: 100, fill: i % 2 ? "#dbe7ff" : "#e9f7ee" });
+    button(carousel, "Last card link", 0, 0, [{ trigger: "click", action: "navigate", destination: detail }], 150, 100);
+    // Smart animate: "Hero" is on both screens, small on Home and big on Detail.
+    add(home, { type: "rectangle", name: "Hero", x: 100, y: 100, width: 100, height: 60, fill: "#e5534b" });
+    add(detail, { type: "rectangle", name: "Hero", x: 20, y: 80, width: 350, height: 200, fill: "#e5534b" });
+    button(home, "Smart button", 220, 100, [{ trigger: "click", action: "navigate", destination: detail, transition: "smart-animate", duration: 800 }], 120, 60);
+    button(plain, "Like toggle", 250, 140, [{ trigger: "click", action: "set", variable: "liked" }], 100, 40);
+    button(plain, "Brighter", 250, 200, [{ trigger: "click", action: "set", variable: "level", add: 0.4 }], 100, 40);
+    button(plain, "Go if liked", 250, 380, [{ trigger: "click", action: "navigate", destination: detail, when: { variable: "liked", equals: true } }], 100, 40);
+    button(detail, "Back", 16, 16, [{ trigger: "click", action: "back" }], 80, 40);
+    button(menu, "Go to detail", 10, 10, [{ trigger: "click", action: "navigate", destination: detail }], 180, 40);
+    button(sheet, "Close sheet", 135, 230, [{ trigger: "click", action: "close" }]);
+    button(modal, "Dismiss", 90, 140, [{ trigger: "click", action: "back" }]);
+    for (let i = 0; i < 9; i++) add(feed, { type: "rectangle", name: `Card ${i}`, x: 16, y: 100 + i * 200, width: 358, height: 180, fill: i % 2 ? "#dbe7ff" : "#e9f7ee" });
+    const header = add(feed, { type: "frame", name: "Header", x: 0, y: 0, width: 390, height: 80, fill: "#1f6feb", layout: "none", fixed: true });
+    button(header, "Feed menu", 16, 20, [{ trigger: "click", action: "overlay", destination: menu, position: "below", dim: false }], 40, 40);
+    const tabs = add(feed, { type: "frame", name: "Tab bar", x: 0, y: 1920, width: 390, height: 80, fill: "#111111", layout: "none", fixed: true });
+    button(tabs, "Home tab", 135, 18, [{ trigger: "click", action: "navigate", destination: home }]);
+  });
+  update(doc, splash, { interactions: [{ trigger: "delay", delay: 300, action: "navigate", destination: home }] });
+  return Y.encodeStateAsUpdate(doc);
+}
+
+describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, () => {
+  let server: import("vite").ViteDevServer;
+  let browser: Browser;
+  let page: Page;
+  let url: string;
+
+  beforeAll(async () => {
+    mkdirSync(dirname(DOC), { recursive: true });
+    writeFileSync(DOC, app());
+    writeFileSync(join(dirname(DOC), "still.glsl"), "void main() {\n  gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0);\n}\n");
+    writeFileSync(
+      join(dirname(DOC), "pulse.glsl"),
+      "/** @time */\nuniform float u_time;\n\nvoid main() {\n  gl_FragColor = vec4(0.5 + 0.5 * sin(u_time * 6.0), 0.0, 0.0, 1.0);\n}\n",
+    );
+    const { resolveConfig } = await import("electron-vite");
+    const { createServer } = await import("vite");
+    const { config } = await resolveConfig({}, "serve");
+    server = await createServer({ ...config!.renderer!, configFile: false, logLevel: "error", server: { ...config!.renderer!.server, port: 0, strictPort: false } });
+    await server.listen();
+    // Vite serves files by absolute path under /@fs/, with forward slashes (C:/… on Windows).
+    url = `${server.resolvedUrls!.local[0]}?doc=${encodeURIComponent(`/@fs/${DOC.replace(/\\/g, "/").replace(/^\//, "")}`)}`;
+    browser = await playwright!.chromium.launch();
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    await server?.close();
+  });
+
+  beforeEach(async () => {
+    page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(url);
+    // As text: the test runner would rewrite an import() written as code.
+    await page.evaluate(`(async () => {
+      window.lemon = { scene: await import("/scene.ts"), store: await import("/store.ts"), canvas: await import("/canvas/canvas.ts"), present: await import("/present.ts") };
+    })()`);
+    // The drawing engine starts after the page: wait for it, then for the document.
+    await page.waitForFunction(() => {
+      const { scene } = (window as unknown as W).lemon;
+      return !!scene.engine && (scene.currentScene()?.tree.children.length ?? 0) > 0;
+    });
+    return async () => {
+      await page.close();
+      expect(errors).toEqual([]);
+    };
+  });
+
+  // ---- Helpers (in the page) ----
+  /** A node's id by its name. */
+  const id = (name: string) =>
+    page.evaluate(async (name) => {
+      const { currentScene } = (window as unknown as W).lemon.scene;
+      type N = { id: string; props: { name?: string }; children: N[] };
+      const find = (n: N): N | undefined => (n.props.name === name ? n : n.children.map(find).find(Boolean));
+      const hit = find(currentScene()!.tree as N);
+      if (!hit) throw new Error(`No node named ${name}`);
+      return hit.id;
+    }, name);
+  const select = async (name: string) => {
+    const node = await id(name);
+    await page.evaluate(async (node) => (window as unknown as W).lemon.store.store.set({ selection: [node] }), node);
+  };
+  /** What Present shows, by name: the screen, the overlays, the frames before. */
+  const shown = () =>
+    page.evaluate(async () => {
+      const { currentScene } = (window as unknown as W).lemon.scene;
+      const { store } = (window as unknown as W).lemon.store;
+      const p = store.get().presenting;
+      const name = (id: string) => currentScene()!.tree.children.find((f) => f.id === id)?.props.name;
+      return p && { slide: name(p.slide), overlays: p.overlays.map((o) => name(o.frame)), history: p.history.map(name) };
+    });
+  const until = async (want: Partial<NonNullable<Awaited<ReturnType<typeof shown>>>>) => expect.poll(shown, { timeout: 5000 }).toMatchObject(want);
+  const present = async (from: string) => {
+    await select(from);
+    await page.keyboard.press("Control+Enter");
+    await until({ slide: from });
+  };
+  const spot = async (name: string) => page.locator(`[data-hotspot="${await id(name)}"]`);
+  /** The colour on screen at a point. */
+  const colour = async (p: { x: number; y: number }) => {
+    const shot = await page.screenshot({ clip: { x: Math.round(p.x), y: Math.round(p.y), width: 1, height: 1 } });
+    return page.evaluate(async (b64: string) => {
+      const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+      const c = new OffscreenCanvas(1, 1).getContext("2d")!;
+      c.drawImage(img, 0, 0);
+      return [...c.getImageData(0, 0, 1, 1).data];
+    }, shot.toString("base64"));
+  };
+  /** Where the middle of a box in the screen shown (in the frame's units, `width` wide) is on screen. */
+  const centre = async (width: number, r: { x: number; y: number; w: number; h: number }) => {
+    const box = (await page.locator("[data-frame]").boundingBox())!;
+    const k = box.width / width;
+    return { x: box.x + (r.x + r.w / 2) * k, y: box.y + (r.y + r.h / 2) * k };
+  };
+  const overlay = async (name: string) => page.locator(`[data-overlay="${await id(name)}"]`);
+
+  // ---- Present as slides ----
+  it("presents the slides from the selected one, moves with the keys and returns to the canvas", async () => {
+    await present("Detail");
+    await expect.poll(() => page.locator("[data-presentation] span.tabular-nums").textContent()).toBe("3 / 5");
+    await page.keyboard.press("ArrowRight");
+    await until({ slide: "Feed" });
+    await page.keyboard.press("Home");
+    await until({ slide: "Splash" });
+    await page.keyboard.press("End");
+    await until({ slide: "Plain" });
+    await page.keyboard.press("ArrowRight");
+    await until({ slide: "Plain" });
+    await page.keyboard.press("Escape");
+    await expect.poll(shown).toBeNull();
+    const selection = await page.evaluate(async () => (window as unknown as W).lemon.store.store.get().selection);
+    expect(selection).toEqual([await id("Plain")]);
+  });
+
+  it("leaves frames only used as overlays out of the slides", async () => {
+    await present("Feed");
+    await page.keyboard.press("ArrowRight");
+    // Menu, Sheet, Modal and Tip open over screens: the next slide after Feed is Plain.
+    await until({ slide: "Plain" });
+    await page.keyboard.press("Escape");
+    await page.evaluate(async () => (window as unknown as W).lemon.store.store.set({ tab: "slides" }));
+    await expect.poll(() => page.locator("[data-slide]").count()).toBe(5);
+  });
+
+  it("starts at the frame holding the selection", async () => {
+    // Sheet is an overlay, not a slide: its frame still presents when chosen.
+    await select("Close sheet");
+    await page.keyboard.press("Control+Enter");
+    await until({ slide: "Sheet" });
+  });
+
+  // ---- Click-through ----
+  it("follows click links with their transition, keeps the way back and flashes hotspots on a miss", async () => {
+    await present("Home");
+    await (await spot("Open")).click();
+    await until({ slide: "Detail", history: ["Home"] });
+    // The 400 ms slide: the screen left stays under the new one meanwhile, then goes.
+    await expect.poll(() => page.locator("[data-leaving]").count()).toBe(1);
+    await expect.poll(() => page.locator("[data-leaving]").count(), { timeout: 2000 }).toBe(0);
+    await (await spot("Back")).click();
+    await until({ slide: "Home", history: [] });
+    // A press on nothing shows what can be pressed, for a moment.
+    await page.mouse.click(700, 250);
+    await expect.poll(async () => (await spot("Open")).getAttribute("data-flash")).not.toBeNull();
+    await expect.poll(async () => (await spot("Open")).getAttribute("data-flash"), { timeout: 2000 }).toBeNull();
+    // Backspace goes back, R to the first frame shown.
+    await (await spot("Feed button")).click();
+    await until({ slide: "Feed" });
+    await page.keyboard.press("Backspace");
+    await until({ slide: "Home" });
+    await (await spot("Open")).click();
+    await until({ slide: "Detail" });
+    await page.keyboard.press("r");
+    await until({ slide: "Home", history: [] });
+  });
+
+  it("fires a frame's delay link on its own", async () => {
+    // It may move on before a check could see the splash: where it went, and from where, says enough.
+    await select("Splash");
+    await page.keyboard.press("Control+Enter");
+    await until({ slide: "Home", history: ["Splash"] });
+  });
+
+  // ---- Overlays ----
+  it("opens a menu under the button that opened it and closes it on an outside click", async () => {
+    await present("Home");
+    const button = await spot("Menu button");
+    await button.click();
+    await until({ overlays: ["Menu"] });
+    const b = (await button.boundingBox())!;
+    const m = (await (await overlay("Menu")).boundingBox())!;
+    expect(m.y).toBeCloseTo(b.y + b.height, 0);
+    // Not dimmed: the backdrop is clear.
+    expect(await page.locator("[data-backdrop]").getAttribute("class")).not.toMatch(/bg-black/);
+    const device = (await page.locator("[data-frame]").boundingBox())!;
+    await page.mouse.click(device.x + 40, device.y + device.height - 40);
+    await until({ overlays: [] });
+    // A press outside the screen closes it too.
+    await button.click();
+    await until({ overlays: ["Menu"] });
+    await page.mouse.click(40, 450);
+    await until({ overlays: [] });
+  });
+
+  it("opens a sheet at the bottom, dimmed, closed by its Close action", async () => {
+    await present("Home");
+    await (await spot("Sheet button")).click();
+    await until({ overlays: ["Sheet"] });
+    const device = (await page.locator("[data-frame]").boundingBox())!;
+    const sheet = (await (await overlay("Sheet")).boundingBox())!;
+    await expect.poll(async () => (await (await overlay("Sheet")).boundingBox())!.y + sheet.height).toBeCloseTo(device.y + device.height, 0);
+    expect(await page.locator("[data-backdrop]").getAttribute("class")).toMatch(/bg-black/);
+    await (await spot("Close sheet")).click();
+    await until({ overlays: [], slide: "Home" });
+  });
+
+  it("keeps a modal open on an outside click when told to; Back closes it before going back", async () => {
+    await present("Home");
+    await (await spot("Modal button")).click();
+    await until({ overlays: ["Modal"] });
+    await page.locator("[data-backdrop]").click({ position: { x: 5, y: 5 } });
+    await until({ overlays: ["Modal"] });
+    await (await spot("Dismiss")).click();
+    await until({ overlays: [], slide: "Home" });
+  });
+
+  it("navigating from inside an overlay closes it and moves the screen", async () => {
+    await present("Home");
+    await (await spot("Menu button")).click();
+    await until({ overlays: ["Menu"] });
+    await (await spot("Go to detail")).click();
+    await until({ overlays: [], slide: "Detail", history: ["Home"] });
+  });
+
+  // ---- Hover ----
+  it("shows a hover overlay while the pointer is on its node", async () => {
+    await present("Home");
+    await (await spot("Tip button")).hover();
+    await until({ overlays: ["Tip"] });
+    await page.mouse.move(700, 500);
+    await until({ overlays: [] });
+  });
+
+  it("swaps in another node while hovered, and toggles it on clicks", async () => {
+    await present("Home");
+    const like = await spot("Like");
+    const screen = page.locator("[data-screen] > div > img").first();
+    const plain = await screen.getAttribute("src");
+    await like.hover();
+    await expect.poll(() => like.locator("img").count()).toBe(1);
+    // The node swapped out is gone from the screen's picture, not just covered.
+    await expect.poll(() => screen.getAttribute("src")).not.toBe(plain);
+    await page.mouse.move(700, 500);
+    await expect.poll(() => like.locator("img").count()).toBe(0);
+    const toggle = await spot("Toggle");
+    await toggle.click();
+    await expect.poll(() => toggle.locator("img").count()).toBe(1);
+    await toggle.click();
+    await expect.poll(() => toggle.locator("img").count()).toBe(0);
+  });
+
+  // ---- Scrolling ----
+  it("Escape closes the top overlay first, then leaves", async () => {
+    await present("Home");
+    await (await spot("Sheet button")).click();
+    await until({ overlays: ["Sheet"] });
+    await page.keyboard.press("Escape");
+    await until({ slide: "Home", overlays: [] });
+    await page.keyboard.press("Escape");
+    await expect.poll(shown).toBeNull();
+  });
+
+  it("finds a scrolled screen where it was left on coming back", async () => {
+    await present("Feed");
+    const device = (await page.locator("[data-frame]").boundingBox())!;
+    await page.mouse.move(device.x + device.width / 2, device.y + device.height / 2);
+    await page.mouse.wheel(0, 500);
+    await expect.poll(() => page.locator("[data-scroll]").evaluate((e: Element) => e.scrollTop)).toBeGreaterThan(300);
+    const left = await page.locator("[data-scroll]").evaluate((e: Element) => e.scrollTop);
+    await (await spot("Home tab")).click();
+    await until({ slide: "Home" });
+    await page.keyboard.press("Backspace");
+    await until({ slide: "Feed" });
+    await expect.poll(() => page.locator("[data-scroll]").evaluate((e: Element) => e.scrollTop)).toBe(left);
+  });
+
+  it("scrolls a carousel inside a screen by dragging, and its cards stay pressable", async () => {
+    await present("Home");
+    const area = page.locator(`[data-scroll-area="${await id("Carousel")}"]`);
+    const box = (await area.boundingBox())!;
+    // Only the first cards show: the last one (the link) is past the edge.
+    const link = await spot("Last card link");
+    expect((await link.boundingBox())!.x).toBeGreaterThan(box.x + box.width);
+    // A drag to the left scrolls it, and isn't a press.
+    await page.mouse.move(box.x + box.width - 20, box.y + box.height / 2);
+    await page.mouse.down();
+    // Past the carousel's own edge: the drag goes on wherever the pointer goes.
+    await page.mouse.move(box.x - 400, box.y + box.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await expect.poll(() => area.evaluate((e: Element) => e.scrollLeft)).toBeGreaterThan(500);
+    await until({ slide: "Home" });
+    // The page itself didn't move sideways, only the carousel.
+    const shown = (await link.boundingBox())!;
+    expect(shown.x).toBeLessThan(box.x + box.width);
+    await page.mouse.click(Math.max(shown.x, box.x) + 10, shown.y + shown.height / 2);
+    await until({ slide: "Detail" });
+  });
+
+  it("scrolls a frame with a viewport under its fixed header and tab bar, which stay pressable", async () => {
+    await present("Feed");
+    const device = (await page.locator("[data-frame]").boundingBox())!;
+    // Shown 844 tall, fitted to the 900 px window.
+    expect(device.height / device.width).toBeCloseTo(844 / 390, 1);
+    const header = page.locator(`[data-fixed="${await id("Header")}"]`);
+    const tabs = page.locator(`[data-fixed="${await id("Tab bar")}"]`);
+    const card = await spot("Feed menu");
+    const before = { header: (await header.boundingBox())!, tabs: (await tabs.boundingBox())! };
+    expect(before.header.y).toBeCloseTo(device.y, 0);
+    expect(before.tabs.y + before.tabs.height).toBeCloseTo(device.y + device.height, 0);
+    await page.mouse.move(device.x + device.width / 2, device.y + device.height / 2);
+    await page.mouse.wheel(0, 700);
+    await expect.poll(() => page.locator("[data-scroll]").evaluate((e: Element) => e.scrollTop)).toBeGreaterThan(300);
+    expect((await header.boundingBox())!.y).toBeCloseTo(before.header.y, 0);
+    expect((await tabs.boundingBox())!.y).toBeCloseTo(before.tabs.y, 0);
+    await card.click();
+    await until({ overlays: ["Menu"] });
+    await page.mouse.click(device.x + 300, device.y + 600);
+    await until({ overlays: [] });
+    await (await spot("Home tab")).click();
+    await until({ slide: "Home" });
+  });
+
+  // ---- Making links ----
+  it("links a node to a frame by dragging the link handle onto it", async () => {
+    await select("Logo");
+    const [hx, hy, tx, ty] = await page.evaluate(
+      async ([target]: [string]) => {
+        const { currentScene } = (window as unknown as W).lemon.scene;
+        const { store } = (window as unknown as W).lemon.store;
+        const { linkHandle, toScreen, zoomToFit } = (window as unknown as W).lemon.canvas;
+        const s = currentScene()!;
+        zoomToFit(false, { x: 0, y: 0, w: 900, h: 844 });
+        const r = document.querySelector("canvas")!.getBoundingClientRect();
+        const h = linkHandle(s, store.get().selection)!;
+        const b = s.boxes.get(target)!;
+        const [x, y] = toScreen(b.x + 100, b.y + 100);
+        return [r.left + h[0], r.top + h[1], r.left + x, r.top + y];
+      },
+      [await id("Home")] as [string],
+    );
+    await page.mouse.move(hx, hy);
+    await page.mouse.down();
+    await page.mouse.move(tx, ty, { steps: 8 });
+    await page.mouse.up();
+    const links = await page.evaluate(async (logo: string) => {
+      const { currentScene } = (window as unknown as W).lemon.scene;
+      type N = { id: string; props: { interactions?: unknown }; children: N[] };
+      const find = (n: N): N | undefined => (n.id === logo ? n : n.children.map(find).find(Boolean));
+      return find(currentScene()!.tree as N)?.props.interactions;
+    }, await id("Logo"));
+    expect(links).toEqual([{ trigger: "click", action: "navigate", destination: await id("Home"), transition: "instant" }]);
+  });
+
+  // ---- Live pages ----
+  type Traffic = { input: { id: string; type: string; x?: number; y?: number; keyCode?: string }[]; commands: { id: string; what: string }[] };
+  /** What was sent to the pages (the stand-in keeps it). */
+  const traffic = () =>
+    page.evaluate(() => {
+      const p = (window as unknown as { standInPages: Traffic }).standInPages;
+      return { input: p.input, commands: p.commands };
+    });
+  /** Sends browser node `name` a whole picture of `width` × `height` in one colour, as the host does. */
+  const paint = async (name: string, width: number, height: number) => {
+    const node = await id(name);
+    await page.evaluate(
+      ({ node, width, height }) => {
+        const pixels = new Uint8Array(width * height * 4);
+        // BGRA: red.
+        for (let i = 0; i < pixels.length; i += 4) (pixels[i] = 0), (pixels[i + 1] = 0), (pixels[i + 2] = 255), (pixels[i + 3] = 255);
+        const p = (window as unknown as { standInPages: { frames: ((id: string, f: unknown) => void)[] } }).standInPages;
+        for (const fn of p.frames) fn(node, { width, height, x: 0, y: 0, w: width, h: height, pixels });
+      },
+      { node, width, height },
+    );
+  };
+  /** The colour at the middle of a live page's picture. */
+  const middle = (node: string) =>
+    page.locator(`[data-live-page="${node}"]`).evaluate((c: HTMLCanvasElement) => [...c.getContext("2d")!.getImageData(c.width / 2, c.height / 2, 1, 1).data]);
+
+  it("presents a browser over the whole screen, used as a browser, and returns to it with Escape", async () => {
+    const site = await id("Site");
+    // From the bar over a page in use, as in Pen.
+    await page.evaluate((site) => (window as unknown as W).lemon.store.store.set({ browserLive: site, selection: [site] }), site);
+    await page.getByRole("button", { name: "Present browser" }).click();
+    const live = page.locator(`[data-present-browser] [data-live-page="${site}"]`);
+    await expect.poll(() => live.count()).toBe(1);
+    await paint("Site", 800, 600);
+    await expect.poll(() => middle(site)).toEqual([255, 0, 0, 255]);
+    // Fitted under the bar: a press goes to the page in the node's own units.
+    const box = (await live.boundingBox())!;
+    expect(box.width / box.height).toBeCloseTo(800 / 600, 2);
+    await page.mouse.click(box.x + box.width / 4, box.y + box.height / 2);
+    await expect.poll(async () => (await traffic()).input.filter((i) => i.type === "mouseDown").length).toBe(1);
+    const pressed = (await traffic()).input.find((i) => i.type === "mouseDown")!;
+    expect(pressed.id).toBe(site);
+    expect(Math.abs(pressed.x! - 200)).toBeLessThanOrEqual(1);
+    expect(Math.abs(pressed.y! - 300)).toBeLessThanOrEqual(1);
+    // Keys go to the page, not the editor (Delete would delete the selected browser).
+    await page.keyboard.press("a");
+    await page.keyboard.press("Delete");
+    await expect.poll(async () => (await traffic()).input.filter((i) => i.type === "keyDown").map((i) => i.keyCode)).toEqual(["a", "Delete"]);
+    // Back, forward and reload; a new address.
+    await page.getByRole("button", { name: "Back" }).click();
+    await page.getByRole("button", { name: "Reload" }).click();
+    expect((await traffic()).commands).toEqual([
+      { id: site, what: "back" },
+      { id: site, what: "reload" },
+    ]);
+    const address = page.getByRole("textbox", { name: "Address" });
+    expect(await address.inputValue()).toBe("https://example.com");
+    await address.fill("example.net");
+    await address.press("Enter");
+    await expect.poll(() => page.evaluate((site) => (window as unknown as W).lemon.scene.currentScene()!.tree.children.find((n) => n.id === site)?.props.url, site)).toBe("example.net");
+    // 100%: the page at its own size.
+    await page.getByRole("button", { name: "Show at 100%" }).click();
+    await expect.poll(async () => (await live.boundingBox())!.width).toBe(800);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator("[data-present-browser]").count()).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as W).lemon.store.store.get().selection)).toEqual([site]);
+  });
+
+  it("uses a browser inside a screen live, its keys going to the page until Escape", async () => {
+    await present("Detail");
+    const web = await id("Web");
+    const live = page.locator(`[data-presentation] [data-live-page="${web}"]`);
+    await expect.poll(() => live.count()).toBe(1);
+    await paint("Web", 350, 300);
+    await expect.poll(() => middle(web)).toEqual([255, 0, 0, 255]);
+    const box = (await live.boundingBox())!;
+    // Pressing the page uses it: no flash of hotspots, the screen stays.
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(async () => (await traffic()).input.filter((i) => i.type === "mouseDown").length).toBe(1);
+    const pressed = (await traffic()).input.find((i) => i.type === "mouseDown")!;
+    expect(pressed.id).toBe(web);
+    expect(Math.abs(pressed.x! - 175)).toBeLessThanOrEqual(1);
+    expect(Math.abs(pressed.y! - 150)).toBeLessThanOrEqual(1);
+    expect(await page.locator("[data-flash]").count()).toBe(0);
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(async () => (await traffic()).input.filter((i) => i.type === "keyDown").map((i) => i.keyCode)).toEqual(["Right"]);
+    await until({ slide: "Detail" });
+    // Escape gives the keys back to the presentation; the next Escape leaves it.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("ArrowRight");
+    await until({ slide: "Feed" });
+    await page.keyboard.press("Escape");
+    await expect.poll(shown).toBeNull();
+  });
+
+  // ---- Smart animate ----
+  it("smart-animates the layers two screens share from one to the other", async () => {
+    await present("Home");
+    const heroes = await page.evaluate(() => {
+      const s = (window as unknown as W).lemon.scene.currentScene()!;
+      type N = { id: string; props: { name?: string }; children: N[] };
+      const all: N[] = [];
+      const walk = (n: N) => (all.push(n), n.children.forEach(walk));
+      walk(s.tree as unknown as N);
+      return all.filter((n) => n.props.name === "Hero").map((n) => n.id);
+    });
+    await (await spot("Smart button")).click();
+    const hero = page.locator(`[data-smart-part="${heroes[0]}>${heroes[1]}"]`);
+    // Mid-way, the hero is between its two sizes (100 → 350 wide, at the screen's scale).
+    const k = await page.locator("[data-frame]").evaluate((d) => d.getBoundingClientRect().width / 390);
+    const widths: number[] = [];
+    for (let i = 0; i < 20 && (await page.locator("[data-smart]").count()); i++) {
+      const b = await hero.boundingBox();
+      if (b) widths.push(b.width / k);
+      await page.waitForTimeout(40);
+    }
+    expect(widths.some((w) => w > 110 && w < 340)).toBe(true);
+    expect(widths.every((w, i) => i === 0 || w >= widths[i - 1]! - 0.5)).toBe(true);
+    // Then the screen itself, and nothing over it.
+    await until({ slide: "Detail", history: ["Home"] });
+    await expect.poll(() => page.locator("[data-smart]").count()).toBe(0);
+    expect(await page.locator("[data-screen]").evaluate((d) => getComputedStyle(d).visibility)).toBe("visible");
+  });
+
+  // ---- Variables ----
+  it("sets variables while presenting, shows what they change and runs links only when they hold", async () => {
+    await present("Plain");
+    const vars = () => page.evaluate(() => (window as unknown as W).lemon.store.store.get().presenting?.vars ?? {});
+    const heart = await centre(390, { x: 250, y: 20, w: 100, h: 100 });
+    const dim = await centre(390, { x: 250, y: 260, w: 100, h: 100 });
+    // Not liked: no heart; the conditional link does nothing.
+    await expect.poll(async () => (await colour(heart))[1]).toBeGreaterThan(200);
+    await (await spot("Go if liked")).click();
+    await page.waitForTimeout(200);
+    await until({ slide: "Plain" });
+    await (await spot("Like toggle")).click();
+    await expect.poll(vars).toEqual({ liked: true });
+    await expect.poll(async () => (await colour(heart))[1]).toBeLessThan(120);
+    // Opacity from a number variable: 0.2, then 0.6.
+    const light = (await colour(dim))[0]!;
+    expect(Math.abs(light - 204)).toBeLessThan(12);
+    await (await spot("Brighter")).click();
+    await expect.poll(async () => Math.abs((await colour(dim))[0]! - 102)).toBeLessThan(12);
+    // Liked: the conditional link goes on. The file's own values never changed.
+    await (await spot("Go if liked")).click();
+    await until({ slide: "Detail" });
+    const file = await page.evaluate(() => {
+      const s = (window as unknown as W).lemon.scene.currentScene()!;
+      return { liked: s.vars.liked, level: s.vars.level };
+    });
+    expect(file).toEqual({ liked: false, level: 0.2 });
+    // R starts again, as the file has it.
+    await page.keyboard.press("r");
+    await expect.poll(vars).toEqual({});
+  });
+
+  // ---- Shaders ----
+  it("draws shaders in Present, and a shader that reads the time moves", async () => {
+    await present("Plain");
+    // The moving one makes the screen draw every frame.
+    const moving = page.locator("[data-presentation] canvas[data-moving]");
+    await expect.poll(() => moving.count(), { timeout: 10000 }).toBe(1);
+    const frames = () => moving.evaluate((c) => Number((c as HTMLElement).dataset.frames));
+    const before = await frames();
+    await expect.poll(frames).toBeGreaterThan(before + 5);
+    // What shows: the still shader green, the moving one red, changing.
+    const at = async (name: string) => {
+      const node = await page.evaluate((id) => (window as unknown as W).lemon.scene.currentScene()!.boxes.get(id)!, await id(name));
+      const plain = await page.evaluate((id) => (window as unknown as W).lemon.scene.currentScene()!.boxes.get(id)!, await id("Plain"));
+      const box = (await moving.boundingBox())!;
+      const k = box.width / plain.w;
+      return { x: box.x + (node.x - plain.x + node.w / 2) * k, y: box.y + (node.y - plain.y + node.h / 2) * k };
+    };
+    const glow = await colour(await at("Glow"));
+    expect(glow[1]).toBeGreaterThan(200);
+    expect(glow[0]).toBeLessThan(50);
+    const pulse = await at("Pulse");
+    const reds = new Set<number>();
+    for (let i = 0; i < 8 && reds.size < 3; i++) {
+      const c = await colour(pulse);
+      expect(c[1]).toBeLessThan(50);
+      reds.add(c[0]!);
+      await page.waitForTimeout(90);
+    }
+    expect(reds.size).toBeGreaterThanOrEqual(3);
+  });
+
+  it("shares the prototype as one HTML file that plays on its own", async () => {
+    await page.evaluate(() => {
+      const w = window as unknown as W & { saved?: { ext: string; text: string } };
+      w.lemon.scene.bridge.saveExport = async (bytes, _name, ext) => ((w.saved = { ext, text: new TextDecoder().decode(bytes) }), true);
+    });
+    await select("Open");
+    await page.getByRole("button", { name: "Slides" }).click();
+    await page.locator("[data-export-pdf]").click();
+    await page.getByRole("menuitem", { name: "Clickable prototype (HTML)" }).click();
+    const read = () => page.evaluate(() => (window as unknown as { saved?: { ext: string; text: string } }).saved);
+    await expect.poll(read, { timeout: 30000 }).toBeTruthy();
+    const saved = (await read())!;
+    expect(saved.ext).toBe("html");
+    const file = join(dirname(DOC), "prototype-window.html");
+    writeFileSync(file, saved.text);
+    const ids = Object.fromEntries(await Promise.all(["Home", "Detail", "Feed", "Sheet", "Like", "Open", "Sheet button", "Feed button", "Carousel", "Plain", "Go if liked"].map(async (n) => [n, await id(n)] as const)));
+
+    // A page of its own: no Lemon, no server.
+    const shared = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const errors: string[] = [];
+    shared.on("pageerror", (e) => errors.push(String(e)));
+    await shared.goto(`file://${file.replace(/\\/g, "/").replace(/^\/?/, "/")}`);
+    const frame = () => shared.locator("[data-frame]").last().getAttribute("data-frame");
+    const hot = (name: string) => shared.locator(`[data-frame="${ids.Home}"] [data-hotspot="${ids[name]}"]`);
+    // It starts where the selection is, fitted to the window.
+    await expect.poll(frame).toBe(ids.Home);
+    const box = (await shared.locator("[data-frame]").boundingBox())!;
+    expect(Math.round(box.height)).toBe(800);
+    // A press on nothing flashes what can be pressed.
+    await shared.mouse.click(5, 5);
+    await expect.poll(() => shared.locator("#app.flash").count()).toBe(1);
+    // An overlay, closed by a press outside it.
+    await hot("Sheet button").click();
+    await expect.poll(() => shared.locator(`[data-overlay="${ids.Sheet}"]`).count()).toBe(1);
+    await shared.locator("[data-backdrop]").click({ position: { x: 10, y: 10 } });
+    await expect.poll(() => shared.locator("[data-overlay]").count()).toBe(0);
+    // A hover swap.
+    await hot("Like").hover();
+    await expect.poll(() => hot("Like").locator("img").count()).toBe(1);
+    await shared.mouse.move(2, 2);
+    await expect.poll(() => hot("Like").locator("img").count()).toBe(0);
+    // A carousel that scrolls sideways.
+    const carousel = shared.locator(`[data-scroll-area="${ids.Carousel}"]`);
+    expect(await carousel.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+    // Navigate with its transition, then back.
+    await hot("Open").click();
+    await expect.poll(() => shared.locator("[data-frame]").count()).toBe(1);
+    await expect.poll(frame).toBe(ids.Detail);
+    await shared.keyboard.press("Backspace");
+    await expect.poll(frame).toBe(ids.Home);
+    // A frame that scrolls under its fixed header.
+    await shared.locator(`[data-frame="${ids.Home}"] [data-hotspot="${ids["Feed button"]}"]`).click();
+    await expect.poll(frame).toBe(ids.Feed);
+    const scroller = shared.locator(`[data-frame="${ids.Feed}"] [data-scroll]`);
+    await scroller.evaluate((e) => (e.scrollTop = 600));
+    expect(await shared.locator(`[data-frame="${ids.Feed}"] [data-fixed]`).count()).toBe(2);
+    // A link that only runs while a variable has a value: "liked" is false in the file.
+    await shared.keyboard.press("End");
+    await expect.poll(frame).toBe(ids.Plain);
+    await shared.locator(`[data-hotspot="${ids["Go if liked"]}"]`).click();
+    await shared.waitForTimeout(200);
+    expect(await frame()).toBe(ids.Plain);
+    expect(errors).toEqual([]);
+    await shared.close();
+  });
+
+  it("exports every slide as a page of a PDF from the Slides panel", async () => {
+    // The browser's bridge saves nothing: keep what it is asked to save.
+    await page.evaluate(() => {
+      const w = window as unknown as W & { saved?: { name: string; ext: string; data: string } };
+      w.lemon.scene.bridge.saveExport = async (bytes, name, ext) => {
+        let data = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) data += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        w.saved = { name, ext, data: btoa(data) };
+        return true;
+      };
+    });
+    const expected = await page.evaluate(() => {
+      const { scene, present } = (window as unknown as W).lemon;
+      const s = scene.currentScene()!;
+      return present.slides(s.tree).map((f) => s.boxes.get(f.id)!).map((b) => `/MediaBox [0 0 ${b.w} ${b.h}]`);
+    });
+    await page.getByRole("button", { name: "Slides" }).click();
+    await page.locator("[data-export-pdf]").click();
+    await page.getByRole("menuitem", { name: "All slides" }).click();
+    const read = () => page.evaluate(() => (window as unknown as { saved?: { name: string; ext: string; data: string } }).saved);
+    await expect.poll(read, { timeout: 15000 }).toBeTruthy();
+    const saved = (await read())!;
+    expect(saved.ext).toBe("pdf");
+    const pdf = Buffer.from(saved.data, "base64");
+    writeFileSync(join(dirname(DOC), "prototype-window.pdf"), pdf);
+    const text = pdf.toString("latin1");
+    expect(text.startsWith("%PDF-")).toBe(true);
+    // One page per slide, in order, each the slide's size, each a JPEG twice as sharp.
+    expect([...text.matchAll(/\/MediaBox \[[^\]]*\]/g)].map((m) => m[0])).toEqual(expected);
+    expect(text.match(/\/Filter \/DCTDecode/g)).toHaveLength(expected.length);
+    expect(text.split("stream\n\xff\xd8").length - 1).toBe(expected.length);
+  });
+
+  it("edits links and scrolling in the Properties panel", async () => {
+    const props = async (name: string) => {
+      const node = await id(name);
+      return page.evaluate(async (node: string) => {
+        const { currentScene } = (window as unknown as W).lemon.scene;
+        type N = { id: string; props: Record<string, unknown>; children: N[] };
+        const find = (n: N): N | undefined => (n.id === node ? n : n.children.map(find).find(Boolean));
+        return find(currentScene()!.tree as unknown as N)!.props;
+      }, node);
+    };
+    await select("Logo");
+    await page.getByRole("button", { name: "Add interaction" }).click();
+    await expect.poll(async () => (await props("Logo")).interactions).toMatchObject([{ trigger: "click", action: "navigate" }]);
+    // Navigate to → Open overlay.
+    await page.locator("[data-interaction='0'] button", { hasText: "Navigate to" }).click();
+    await page.getByRole("menuitem", { name: "Open overlay" }).click();
+    await expect.poll(async () => (await props("Logo")).interactions).toMatchObject([{ action: "overlay", position: "center" }]);
+    // Open overlay → Set variable: a number adds or takes a value; a condition on top.
+    await page.locator("[data-interaction='0'] button", { hasText: "Open overlay" }).click();
+    await page.getByRole("menuitem", { name: "Set variable" }).click();
+    await expect.poll(async () => (await props("Logo")).interactions).toEqual([{ trigger: "click", action: "set", variable: "liked" }]);
+    await page.locator("[data-interaction='0'] button", { hasText: "liked" }).first().click();
+    await page.getByRole("menuitem", { name: "level" }).click();
+    await page.locator("[data-interaction='0'] button", { hasText: /^To$/ }).click();
+    await page.getByRole("menuitem", { name: "Add" }).click();
+    await expect.poll(async () => (await props("Logo")).interactions).toEqual([{ trigger: "click", action: "set", variable: "level", add: 1 }]);
+    await page.getByText("Only if a variable is…").click();
+    await expect.poll(async () => (await props("Logo")).interactions).toEqual([{ trigger: "click", action: "set", variable: "level", add: 1, when: { variable: "liked", equals: false } }]);
+    await page.getByRole("button", { name: "Remove interaction" }).click();
+    await expect.poll(async () => (await props("Logo")).interactions).toBeUndefined();
+    // A top-level frame scrolls; its children can be fixed.
+    await select("Plain");
+    await page.getByText("Scroll", { exact: true }).click();
+    await expect.poll(async () => (await props("Plain")).viewportHeight).toBe(422);
+    await select("Header");
+    await page.getByText("Fixed while scrolling").click();
+    await expect.poll(async () => (await props("Header")).fixed).toBeUndefined();
+  });
+});

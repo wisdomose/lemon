@@ -96,9 +96,12 @@ import { deleteSelection, reorder, setLayout } from "./CanvasMenu.js";
 import { convertScript } from "./PropertiesPanel.js";
 import { detachSelected, goToMain, makeComponents, unmakeComponent } from "../components.js";
 import { exportSelection } from "../export.js";
+import { exportSelectionPdf, exportSlidesPdf } from "../pdf.js";
+import { sharePrototype } from "../share.js";
 import { cx } from "../ui/kit.js";
 import { clipboardCommand, duplicateSelection, frameSelection, groupSelection, pasteToReplace, ungroupSelection } from "../editing.js";
 import { toggleSidebar } from "./BrowserSidebar.js";
+import { presentableBrowser, presentBrowser, startPresenting } from "../present.js";
 
 interface Action {
   group: string;
@@ -251,8 +254,9 @@ function actions(): Action[] {
     a("Export", "Export selection as JPEG", Download, { blocked: needSelection, run: () => void exportSelection("jpeg") }),
     a("Export", "Export selection as WebP", Download, { blocked: needSelection, run: () => void exportSelection("webp") }),
     a("Export", "Export selection as SVG", Download, { blocked: needSelection, run: () => void exportSelection("svg") }),
-    a("Export", "Export selection as PDF", Download, { blocked: needSelection, run: () => void exportSelection("pdf") }),
-    a("Export", "Export selection as PDF", Download, { blocked: NOT_YET }),
+    a("Export", "Export selection as PDF", Download, { blocked: needSelection, run: () => void exportSelectionPdf() }),
+    a("Export", "Export slides as PDF", Download, { run: () => void exportSlidesPdf() }),
+    a("Export", "Share prototype as HTML file...", Download, { run: () => void sharePrototype() }),
 
     a("View", "Show comment markers", MessageCircle, { keys: "⇧ C", on: () => store.get().showComments, run: () => store.set((s) => ({ showComments: !s.showComments })) }),
     a("View", "Zoom in", ZoomIn, { keys: "Ctrl +", run: () => zoomStep(1) }),
@@ -270,8 +274,8 @@ function actions(): Action[] {
         if (box) zoomToFit(true, box, 32);
       },
     }),
-    a("View", "Start presentation", Play, { keys: "Ctrl Enter", blocked: NOT_YET }),
-    a("View", "Present browser", Play, { blocked: NOT_YET }),
+    a("View", "Start presentation", Play, { keys: "Ctrl Enter", run: () => startPresenting() }),
+    a("View", "Present browser", Play, { blocked: () => (presentableBrowser(sel()[0]) ? null : "Select a browser showing a page"), run: () => presentBrowser() }),
     a("View", "Hide left sidebar", PanelLeft, { run: () => store.set((s) => ({ panelOpen: !s.panelOpen })) }),
     a("View", "Hide right sidebar", PanelRight, { blocked: NOT_YET }),
     a("View", "Hide UI", Eye, { keys: "Ctrl \\", run: () => store.set((s) => ({ panelOpen: !s.panelOpen })) }),

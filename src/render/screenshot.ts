@@ -5,7 +5,7 @@ import type { TreeNode, Vars } from "../doc/schema.js";
 import type { Box, BoxLookup } from "../layout/layout.js";
 import type { TextEngine } from "../text/paragraph.js";
 import { paintedBounds, type Bounds } from "./damage.js";
-import { drawNode } from "./draw.js";
+import { drawNode, type ShaderHost } from "./draw.js";
 import { LARGE_FRAME_CHILDREN, childSpatialIndex } from "../renderer/canvas/spatial.js";
 import type { SceneIndex } from "../renderer/scene-index.js";
 
@@ -28,6 +28,11 @@ export interface Picture {
 export interface ScreenshotOptions {
   index?: SceneIndex;
   bounds?: Bounds;
+  /** No white behind (overlays, pieces). */
+  transparent?: boolean;
+  /** Nodes inside left out (Present's fixed layers). */
+  hide?: ReadonlySet<string>;
+  shaders?: ShaderHost;
 }
 
 interface PageLookup {
@@ -139,9 +144,9 @@ export function screenshot(
   assets: Assets,
   id: string,
   maxSide = 1568,
-  opts?: ScreenshotOptions,
+  opts: ScreenshotOptions = {},
 ): Picture {
-  const { node, isTop } = lookupNode(page, id, opts?.index);
+  const { node, isTop } = lookupNode(page, id, opts.index);
   const box = boxes.get(id);
   if (!node || !box) throw new Error(`No node with id "${id}" to screenshot.`);
   const scale = Math.min(2, maxSide / Math.max(box.w, box.h, 1));
@@ -151,16 +156,17 @@ export function screenshot(
   const canvas = surface.getCanvas();
   const saved = canvas.save();
   try {
-    canvas.clear(ck.WHITE);
+    canvas.clear(opts.transparent ? ck.TRANSPARENT : ck.WHITE);
     canvas.scale(scale, scale);
     canvas.translate(-box.x, -box.y);
-    const bounds = boundsForScreenshot(node, isTop, boxes, box, vars, text, opts?.bounds);
+    const bounds = opts.hide?.size ? undefined : boundsForScreenshot(node, isTop, boxes, box, vars, text, opts.bounds);
     const spatialFn = bounds
       ? (parent: TreeNode) =>
           parent.children.length > LARGE_FRAME_CHILDREN
             ? childSpatialIndex(bounds, parent, bounds.reach)
             : undefined
       : undefined;
+    const drawn = opts.hide?.size ? without(node, opts.hide) : node;
     drawNode(
       {
         ck,
@@ -169,10 +175,11 @@ export function screenshot(
         boxes,
         assets,
         scale,
+        ...(opts.shaders ? { shaders: opts.shaders } : {}),
         ...(bounds ? { cull: { rect: box, reach: (nid) => bounds.reach.get(nid) }, spatial: spatialFn } : {}),
       },
       canvas,
-      node,
+      drawn,
     );
     const image = surface.makeImageSnapshot();
     const png = image.encodeToBytes();
@@ -183,4 +190,53 @@ export function screenshot(
     canvas.restoreToCount(saved);
     releaseSurface(ck, width, height, surface);
   }
+}
+
+/** The biggest side of a picture, in pixels (beyond it the scale drops, so the surface can still be made). */
+const MOST_PIXELS = 8192;
+
+/**
+ * Draws `nodes` (and what is inside them) over `region` (page coordinates) to PNG at `scale`: a node's
+ * box, or a scroll area's content, which can reach past its frame. Present's pieces use it directly.
+ */
+export function picture(
+  ck: CanvasKit,
+  nodes: TreeNode[],
+  region: { x: number; y: number; w: number; h: number },
+  doc: { boxes: BoxLookup; vars: Vars; text: TextEngine; assets: Assets },
+  scale: number,
+  options: { transparent?: boolean; hide?: ReadonlySet<string>; shaders?: ShaderHost } = {},
+): Picture {
+  scale = Math.min(scale, MOST_PIXELS / Math.max(region.w, region.h, 1));
+  const width = Math.max(1, Math.round(region.w * scale));
+  const height = Math.max(1, Math.round(region.h * scale));
+  const surface = acquireSurface(ck, width, height);
+  const canvas = surface.getCanvas();
+  const saved = canvas.save();
+  try {
+    canvas.clear(options.transparent ? ck.TRANSPARENT : ck.WHITE);
+    canvas.scale(scale, scale);
+    canvas.translate(-region.x, -region.y);
+    const { boxes, vars, text, assets } = doc;
+    for (const node of nodes) {
+      drawNode(
+        { ck, text, vars, boxes, assets, scale, ...(options.shaders ? { shaders: options.shaders } : {}) },
+        canvas,
+        options.hide?.size ? without(node, options.hide) : node,
+      );
+    }
+    const image = surface.makeImageSnapshot();
+    const png = image.encodeToBytes();
+    image.delete();
+    if (!png) throw new Error("Could not encode the picture.");
+    return { png, width, height, scale };
+  } finally {
+    canvas.restoreToCount(saved);
+    releaseSurface(ck, width, height, surface);
+  }
+}
+
+/** A copy of a subtree with some nodes (not the root) left out. */
+export function without(node: TreeNode, hide: ReadonlySet<string>): TreeNode {
+  return { ...node, children: node.children.filter((c) => !hide.has(c.id)).map((c) => without(c, hide)) };
 }

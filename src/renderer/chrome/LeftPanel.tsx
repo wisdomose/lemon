@@ -33,8 +33,12 @@ import { store, useEditor, type Tab } from "../store.js";
 import { schedule } from "../canvas/canvas.js";
 import { ICON, Island, cx } from "../ui/kit.js";
 import { COMPONENT_DRAG, COPY_COLOUR, mainComponents, makeComponents, reveal } from "../components.js";
-import { ContextRoot, ContextTrigger } from "../ui/menu.js";
+import { ContextRoot, ContextTrigger, MenuContent, MenuItem, MenuSeparator } from "../ui/menu.js";
+import { DropdownMenu } from "radix-ui";
+import { exportSlidesPdf } from "../pdf.js";
+import { sharePrototype } from "../share.js";
 import { CanvasMenu } from "./CanvasMenu.js";
+import { slides, startPresenting } from "../present.js";
 
 const TABS: { tab: Tab; icon: LucideIcon; label: string }[] = [
   { tab: "agent", icon: MessageCircle, label: "Agent" },
@@ -439,27 +443,31 @@ function NameField({ initial, onDone }: { initial: string; onDone: (name: string
 }
 
 // ---- Slides ---------------------------------------------------------------------------------------
+// The page's visible top-level frames, in order (present.ts). Click one to select it; drag one to move
+// it in the order; Present starts at the selected slide.
 const SLIDE_CHUNK_BUDGET_MS = 8;
 
 function SlidesPanel() {
   const version = useEditor((s) => s.docVersion);
+  const selection = useEditor((s) => s.selection);
+  const [drag, setDrag] = useState<{ id: string; over: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const cacheRef = useRef<Map<string, { node: TreeNode; assetsVer: number; url: string }>>(new Map());
   const visibleRef = useRef<Set<string>>(new Set());
   const [, setTick] = useState(0);
   const s = currentScene();
-  const slides = s?.tree.children ?? [];
+  const slideList = s ? slides(s.tree) : [];
 
   useEffect(() => {
     const cache = cacheRef.current;
-    const liveIds = new Set(slides.map((f) => f.id));
+    const liveIds = new Set(slideList.map((f) => f.id));
     for (const [id, entry] of cache) {
       if (!liveIds.has(id)) {
         if (entry.url) URL.revokeObjectURL(entry.url);
         cache.delete(id);
       }
     }
-  }, [version, slides.length]);
+  }, [version, slideList.length]);
 
   useEffect(() => {
     return () => {
@@ -486,7 +494,7 @@ function SlidesPanel() {
       let rendered = 0;
       const vis = visibleRef.current;
       const cache = cacheRef.current;
-      const list = scene.tree.children;
+      const list = slides(scene.tree);
       for (let i = 0; i < list.length; i++) {
         const f = list[i]!;
         if (vis.size > 0 && !vis.has(f.id)) continue;
@@ -555,25 +563,84 @@ function SlidesPanel() {
         if (timer !== undefined) clearTimeout(timer);
       };
     }
-  }, [version, slides.length]);
+  }, [version, slideList.length]);
+
+  const picked = slideList.find((f) => selection.includes(f.id))?.id;
+  /** Puts a slide before the one at `at` in the order (at the end past the last). */
+  const moveSlide = (id: string, at: number) => {
+    const scene = currentScene();
+    if (!scene) return;
+    const order = slides(scene.tree).map((f) => f.id);
+    if (order[at] === id || order[at - 1] === id) return;
+    // Slides and other top-level layers share the page's order: land just before the slide aimed at.
+    const siblings = docStore.childIds(doc, ROOT_ID).filter((c) => c !== id);
+    const target = order[at];
+    const i = target ? siblings.indexOf(target) : siblings.indexOf(order.at(-1)!) + 1;
+    edit(() => docStore.move(doc, id, ROOT_ID, i));
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3">
-        {slides.map((f, i) => {
+        {slideList.map((f, i) => {
           const cached = cacheRef.current.get(f.id);
           const url = cached?.url;
           return (
-            <div key={f.id} data-slide={f.id} className="relative flex h-[160px] items-center justify-center rounded-[10px] bg-thumb">
+            <div
+              key={f.id}
+              data-slide={f.id}
+              draggable
+              onClick={() => (reveal(f.id), schedule())}
+              onDoubleClick={() => startPresenting(f.id)}
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = "move";
+                setDrag({ id: f.id, over: i });
+              }}
+              onDragOver={(e) => {
+                if (!drag) return;
+                e.preventDefault();
+                const r = e.currentTarget.getBoundingClientRect();
+                const over = e.clientY > r.top + r.height / 2 ? i + 1 : i;
+                if (over !== drag.over) setDrag({ ...drag, over });
+              }}
+              onDrop={(e) => (e.preventDefault(), drag && moveSlide(drag.id, drag.over), setDrag(null))}
+              onDragEnd={() => setDrag(null)}
+              className={cx(
+                "relative flex h-[160px] cursor-default items-center justify-center rounded-[10px] bg-thumb outline-offset-[-2px]",
+                f.id === picked && "outline-2 outline-[#3d99ff] outline-solid",
+                drag?.id === f.id && "opacity-50",
+              )}
+            >
+              {drag && drag.over === i && drag.id !== f.id && <div className="absolute -top-[5px] right-0 left-0 h-0.5 rounded bg-[#3d99ff]" />}
+              {drag && drag.over === i + 1 && i === slideList.length - 1 && <div className="absolute right-0 -bottom-[5px] left-0 h-0.5 rounded bg-[#3d99ff]" />}
               <span className="absolute top-2 left-2 flex h-5 w-5 items-center justify-center rounded-full bg-input text-[11px]">{i + 1}</span>
-              {url && <img src={url} alt="" className="max-h-[148px] max-w-[200px] object-contain" />}
+              {url && <img src={url} alt="" draggable={false} className="max-h-[148px] max-w-[200px] object-contain" />}
             </div>
           );
         })}
+        {!slideList.length && (
+          <p className="px-1 pt-1 text-[13px] text-muted-foreground">
+            Each top-level frame on the page is a slide. Draw one with the Frame tool (A) to start.
+          </p>
+        )}
       </div>
       <div className="flex h-12 items-center justify-around text-[14px] font-semibold text-foreground">
-        <button type="button" className="flex items-center gap-2"><Play size={14} strokeWidth={1.5} /> Present</button>
-        <button type="button" className="flex items-center gap-2">Export PDF <ChevronDown size={14} strokeWidth={1.5} /></button>
+        <button type="button" disabled={!slideList.length} onClick={() => startPresenting(picked)} className="flex items-center gap-2 disabled:opacity-50">
+          <Play size={14} strokeWidth={1.5} /> Present
+        </button>
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button type="button" disabled={!slideList.length} data-export-pdf className="flex items-center gap-2 disabled:opacity-50">
+              Export PDF <ChevronDown size={14} strokeWidth={1.5} />
+            </button>
+          </DropdownMenu.Trigger>
+          <MenuContent side="top" align="end">
+            <MenuItem label="All slides" onSelect={() => void exportSlidesPdf()} />
+            <MenuItem label="Selected slides" disabled={!picked} onSelect={() => void exportSlidesPdf(selection)} />
+            <MenuSeparator />
+            <MenuItem label="Clickable prototype (HTML)" onSelect={() => void sharePrototype()} />
+          </MenuContent>
+        </DropdownMenu.Root>
       </div>
     </div>
   );

@@ -10,6 +10,7 @@ import type { Variants } from "../agent/agent.js";
 import type { Attachment } from "../agent/attachments.js";
 import type { PromptPart } from "./agent/prompt-doc.js";
 import { overlay } from "./canvas/overlay.js";
+import type { Presenting } from "./present.js";
 
 export type Tab = "agent" | "layers" | "slides" | "components" | "libraries";
 export type Tool = "move" | "rect" | "ellipse" | "polygon" | "icon" | "script" | "pen" | "text" | "frame" | "note" | "browser" | "hand" | "comment";
@@ -107,6 +108,10 @@ export interface EditorState {
   urlEdit: string | null;
   /** The browser node whose page is in use (a double-click): the pointer, wheel and keys go to the page. */
   browserLive: string | null;
+  /** Presenting (Ctrl+Enter): the frame shown, how, and the frames shown before (present.ts). */
+  presenting: Presenting | null;
+  /** Present browser: a browser node's page over the whole screen, fitted or at 100%. */
+  presentingBrowser: { id: string; fit: boolean } | null;
   /** A comment being written where the Comment tool clicked (on a node, from its corner, or on the page). */
   commentDraft: { node?: string; x: number; y: number } | null;
   /** The comment thread shown beside its pin. */
@@ -161,6 +166,8 @@ const initial: EditorState = {
   cardMenu: null,
   urlEdit: null,
   browserLive: null,
+  presenting: null,
+  presentingBrowser: null,
   commentDraft: null,
   commentOpen: null,
   showComments: true,

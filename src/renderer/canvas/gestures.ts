@@ -8,7 +8,8 @@ import { ROOT_ID, type NodeProps, type PenNode, type TreeNode } from "../../doc/
 import { kindOf, type Box } from "../../layout/layout.js";
 import { currentScene, doc, edit, engine, flushDocChanges, history, type Scene } from "../scene.js";
 import { store, type Tool } from "../store.js";
-import { clearHighlight, labelAt, radiusHandles, schedule, toPage, toScreen, view, zoomToFit } from "./canvas.js";
+import { clearHighlight, labelAt, linkHandle, radiusHandles, schedule, toPage, toScreen, view, zoomToFit } from "./canvas.js";
+import { connect, frameAt as screenAt, screenOf } from "../prototype.js";
 import { overlay, type PenPoint } from "./overlay.js";
 import { browserBar, cardHeader, isCard, runButton } from "../../render/draw.js";
 import { sendPrompt } from "../agent/chat.js";
@@ -61,7 +62,9 @@ type Gesture =
   | { kind: "place"; tool: Tool; at: Point; container: TreeNode }
   | { kind: "pen"; from: Point; screen: Point }
   | { kind: "page"; id: string }
-  | { kind: "pan"; screen: Point };
+  | { kind: "pan"; screen: Point }
+  /** Dragging a prototype link out of the link handle. */
+  | { kind: "link"; from: string };
 
 let gesture: Gesture | null = null;
 /** Where on the page the canvas menu was last opened (Paste here). */
@@ -162,8 +165,15 @@ function idleCursor(s: Scene | undefined, sx: number, sy: number) {
   if (tool === "text") return setCursor("text");
   if (tool === "comment") return setCursor("crosshair");
   if (DRAWN.has(tool) || PLACED.has(tool) || tool === "pen") return setCursor("crosshair");
+  if (s && onLinkHandle(s, sx, sy)) return setCursor("crosshair");
   const h = s && handleAt(s, sx, sy);
   setCursor(h ? ("corner" in h ? CURSORS[h.corner] : "pointer") : "default");
+}
+
+/** The pointer (screen coordinates) is on the selection's link handle. */
+function onLinkHandle(s: Scene, sx: number, sy: number): boolean {
+  const h = linkHandle(s, store.get().selection);
+  return !!h && Math.hypot(sx - h[0], sy - h[1]) <= HANDLE_HIT + 2;
 }
 
 // ---- Pointer ---------------------------------------------------------------------------------------
@@ -223,6 +233,8 @@ function onDown(e: PointerEvent) {
       else startComment(at, pathAt(s, px, py).at(-1)?.id ?? null);
     } else if (tool === "move" && cardPress(s, at, screen)) {
       return;
+    } else if (tool === "move" && onLinkHandle(s, screen.x, screen.y)) {
+      gesture = { kind: "link", from: store.get().selection[0]! };
     } else if (tool === "move") {
       const h = handleAt(s, screen.x, screen.y);
       if (h && "corner" in h) {
@@ -298,14 +310,17 @@ function onMove(e: PointerEvent) {
   }
   else if (g.kind === "resize") resizeTo(s, g, px, py, e.shiftKey, e.altKey);
   else if (g.kind === "radius") roundTo(s, g, px, py);
-  else if (g.kind === "draw") {
+  else if (g.kind === "link") {
+    const own = screenOf(s.tree, g.from)?.id;
+    overlay.link = { from: g.from, to: { x: px, y: py }, target: screenAt(s.tree, s.boxes, px, py, own)?.id ?? null };
+  } else if (g.kind === "draw") {
     overlay.draft = drawnBox(g, { x: px, y: py }, e.shiftKey);
   } else if (g.kind === "pen") penDrag(g, { x: px, y: py }, screen);
   schedule();
 }
 
 function resetOverlay() {
-  Object.assign(overlay, { marquee: null, guides: [], drop: null, ghosts: [], draft: null, moving: false, resizing: false });
+  Object.assign(overlay, { link: null, marquee: null, guides: [], drop: null, ghosts: [], draft: null, moving: false, resizing: false });
 }
 
 function abortGesture(pointerId?: number) {
@@ -359,6 +374,11 @@ function onUp(e: PointerEvent) {
   } else if (g.kind === "resize" || g.kind === "radius") endChange();
   else if (g.kind === "draw") draw(s, g, { x: px, y: py }, e.shiftKey);
   else if (g.kind === "place") place(s, g);
+  else if (g.kind === "link") {
+    const node = s.index.byId.get(g.from);
+    const target = overlay.link?.target;
+    if (node && target) connect(node, target);
+  }
   resetOverlay();
   flushDocChanges();
   store.flush();

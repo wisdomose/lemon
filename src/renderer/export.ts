@@ -4,6 +4,7 @@
 // PDF gives each its own page).
 import type { CanvasKit, Image as CKImage, Surface } from "canvaskit-wasm";
 import { drawNode } from "../render/draw.js";
+import { findNode } from "../render/screenshot.js";
 import { paintedBounds, type Bounds } from "../render/damage.js";
 import { bridge, currentScene, engine, pictureBytes, type Scene } from "./scene.js";
 import { imageFills, isLocalUrl, type Assets } from "../doc/assets.js";
@@ -250,6 +251,21 @@ async function renderBoxNodes(
 }
 
 /**
+ * The pictures nodes `ids` show, fetched whole (the canvas holds them only as big as they show), for
+ * drawing them at full size.
+ */
+export async function wholePictures(tree: TreeNode, ids: readonly string[]) {
+  const nodes: TreeNode[] = [];
+  for (const id of ids) {
+    const node = findNode(tree, id);
+    if (node) nodes.push(node);
+  }
+  const urls: string[] = [];
+  collectImageUrls(nodes, urls);
+  return pictureBytes.all(urls);
+}
+
+/**
  * The selection in vectors with real text: one SVG of everything it covers, or a PDF with a page for
  * each selected node. Null (after a toast) when it can't be.
  */
@@ -285,7 +301,6 @@ async function vectorSelection(format: "svg" | "pdf"): Promise<{ bytes: Uint8Arr
   const first = nodes[0]!;
   return { bytes, name: String(first.props.name ?? first.type ?? "Export").replace(/[\\/:*?"<>|]/g, "-") };
 }
-
 /**
  * The selection drawn at `scale` (1: its own size) in `format`, with a file name from the first selected
  * node; null (after a toast) when it can't be.
