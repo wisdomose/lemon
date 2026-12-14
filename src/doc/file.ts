@@ -1,5 +1,6 @@
-// The design file: Pen's .pen (JSON, schema version 2.21; see doc/schema.ts). The document is written
-// as Pen writes it — `version`, the node tree under `children`, then `themes`, `imports` and
+// The design file: Pen's .pen (JSON, schema version 2.28; see doc/schema.ts). The document is written
+// as Pen writes it — `version`, its pages under `children` (each page's nodes under its own
+// `children`; a file has at least one page), then `themes`, `imports` and
 // `variables` — two-space indented. Every property a node carries is written back as it was read,
 // including ones this version doesn't draw, so opening and saving a file loses nothing.
 //
@@ -7,6 +8,8 @@
 // bytes stay in those files (doc/assets.ts): opening reads none of them, and saving writes only the
 // ones added since, which the document carries until then.
 //
+// Older files (2.x before 2.28) have no pages: their nodes are put on one page, "Page 1" (id "page"),
+// as Pen does when it opens them.
 // Older files (2.x before 2.21, such as the ones Pen ships) are brought up to 2.21 as they are read:
 //   icon_font { iconFontFamily, iconFontName } → icon { icon, library }
 //   stroke { align, thickness, join, cap, fill } → stroke, strokeWidth, strokeAlignment, strokeLinejoin,
@@ -17,7 +20,7 @@
 // Only the document is saved; the undo history and the live-editing state start afresh when a file
 // is opened.
 import * as Y from "yjs";
-import { NODE_TYPES, PEN_VERSION, ROOT_ID, type PenDocument, type PenNode, type Themes, type Variables } from "./schema.js";
+import { FIRST_PAGE_ID, FIRST_PAGE_NAME, NODE_TYPES, PEN_VERSION, ROOT_ID, type PenDocument, type PenNode, type Themes, type Variables } from "./schema.js";
 import { childIndex, insertBatch, type ChildIndex, metaOf, nodesOf, refAsPen, variablesOf } from "./store.js";
 import { assetsOf, imageUrls, isLocalUrl, setPictureReader, type PictureReader } from "./assets.js";
 
@@ -50,6 +53,30 @@ export function nodeAsPen(
   return out;
 }
 
+/**
+ * The pages to write, in order. A document always writes at least one page: nodes at the document's
+ * own level (there are none in a document read from a file; a document made in code may have some)
+ * and a document with no page at all are written as a page of their own, "Page 1", first.
+ * `loose` lists the nodes of such a page; the others are records, written as they are.
+ */
+function pagesAsPen(doc: Y.Doc, index: ChildIndex, nodes: Y.Map<Y.Map<unknown>>): { page: PenNode; loose?: string[] }[] {
+  const pages: { page: PenNode; loose?: string[] }[] = [];
+  const loose: string[] = [];
+  for (const id of index.children(ROOT_ID)) {
+    if (nodes.get(id)?.get("type") === "page") pages.push({ page: { type: "page", id } });
+    else loose.push(id);
+  }
+  if (loose.length || !pages.length) {
+    const id = nodes.has(FIRST_PAGE_ID) ? newPageId(nodes) : FIRST_PAGE_ID;
+    pages.unshift({ page: { type: "page", id, name: FIRST_PAGE_NAME }, loose });
+  }
+  return pages;
+}
+
+function newPageId(nodes: Y.Map<Y.Map<unknown>> | Set<string>): string {
+  for (let n = 2; ; n++) if (!nodes.has(`page${n}`)) return `page${n}`;
+}
+
 /** Which of two "2.x" versions is newer. */
 function newer(a: string, b: string): string {
   const parts = (v: string) => v.split(".").map((n) => parseInt(n, 10) || 0);
@@ -64,9 +91,9 @@ export function toPen(doc: Y.Doc): PenDocument {
   const read = meta.get("version");
   const index = childIndex(doc);
   const nodes = nodesOf(doc);
-  const rootKids = index.children(ROOT_ID);
-  const children = new Array<PenNode>(rootKids.length);
-  for (let i = 0; i < rootKids.length; i++) children[i] = nodeAsPen(doc, rootKids[i]!, index, nodes);
+  const children = pagesAsPen(doc, index, nodes).map((p) =>
+    p.loose ? { ...p.page, ...(p.loose.length ? { children: p.loose.map((id) => nodeAsPen(doc, id, index, nodes)) } : {}) } : nodeAsPen(doc, p.page.id!, index, nodes),
+  );
   const out: PenDocument = { version: typeof read === "string" ? newer(read, PEN_VERSION) : PEN_VERSION, children };
   const themes = meta.get("themes") as Themes | undefined;
   if (themes && Object.keys(themes).length) out.themes = themes;
@@ -113,32 +140,49 @@ export async function fileTextAsync(doc: Y.Doc): Promise<string> {
       const read = meta.get("version");
       const version = typeof read === "string" ? newer(read, PEN_VERSION) : PEN_VERSION;
       const index = childIndex(doc);
-      const rootKids = index.children(ROOT_ID);
-      if (rootKids.length <= 64) return fileText(doc);
+      const nodes = nodesOf(doc);
+      const pages = pagesAsPen(doc, index, nodes);
+      let total = 0;
+      for (const p of pages) total += p.loose ? p.loose.length : index.children(p.page.id!).length;
+      if (total <= 64) return fileText(doc);
 
       await yieldTick();
       if (dirty) continue;
 
-      const nodes = nodesOf(doc);
-      const chunks = new Array<string>(rootKids.length);
+      // Each page as JSON.stringify writes it at depth 2, its nodes serialized a few at a time.
+      const KIDS = "\u0000children";
+      const pageChunks = new Array<string>(pages.length);
       let sliceStart = performance.now();
       let aborted = false;
-      for (let i = 0; i < rootKids.length; i++) {
-        const id = rootKids[i]!;
-        if (!nodes.has(id)) {
-          aborted = true;
-          break;
+      for (let pi = 0; pi < pages.length && !aborted; pi++) {
+        const p = pages[pi]!;
+        const kids = p.loose ?? index.children(p.page.id!);
+        const head: PenNode = p.loose ? { ...p.page } : nodeAsPen(doc, p.page.id!, index, nodes);
+        delete head.children;
+        if (!kids.length) {
+          pageChunks[pi] = "    " + JSON.stringify(head, null, 2).replaceAll("\n", "\n    ");
+          continue;
         }
-        const pen = nodeAsPen(doc, id, index, nodes);
-        chunks[i] = "    " + JSON.stringify(pen, null, 2).replaceAll("\n", "\n    ");
-        if (performance.now() - sliceStart >= 2 && i + 1 < rootKids.length) {
-          await yieldTick();
-          if (dirty) {
+        const chunks = new Array<string>(kids.length);
+        for (let i = 0; i < kids.length; i++) {
+          const id = kids[i]!;
+          if (!nodes.has(id)) {
             aborted = true;
             break;
           }
-          sliceStart = performance.now();
+          chunks[i] = "        " + JSON.stringify(nodeAsPen(doc, id, index, nodes), null, 2).replaceAll("\n", "\n        ");
+          if (performance.now() - sliceStart >= 2) {
+            await yieldTick();
+            if (dirty) {
+              aborted = true;
+              break;
+            }
+            sliceStart = performance.now();
+          }
         }
+        if (aborted) break;
+        const shell = "    " + JSON.stringify({ ...head, children: [KIDS] }, null, 2).replaceAll("\n", "\n    ");
+        pageChunks[pi] = shell.replace(`        ${JSON.stringify(KIDS)}`, () => chunks.join(",\n"));
       }
       if (aborted || dirty) continue;
 
@@ -153,7 +197,7 @@ export async function fileTextAsync(doc: Y.Doc): Promise<string> {
 
       const tailJson = JSON.stringify(tail, null, 2);
       const tailPart = tailJson.length > 2 ? `,\n${tailJson.slice(2, -2)}\n}\n` : "\n}\n";
-      return `{\n  "version": ${JSON.stringify(version)},\n  "children": [\n${chunks.join(",\n")}\n  ]${tailPart}`;
+      return `{\n  "version": ${JSON.stringify(version)},\n  "children": [\n${pageChunks.join(",\n")}\n  ]${tailPart}`;
     }
     return fileText(doc);
   } finally {
@@ -375,6 +419,24 @@ function prepareDescendantNode(raw: unknown, urls: Set<string>): PenNode {
   return out as PenNode;
 }
 
+/**
+ * A file's top level as pages. A file from before pages (2.28) has its nodes at the top: they go on
+ * one page, "Page 1", first (as Pen converts them). A page can't sit inside a node.
+ */
+function onPages(top: PenNode[]): PenNode[] {
+  const ids = new Set<string>();
+  const walk = (n: PenNode, depth: number, where: string) => {
+    if (n.type === "page" && depth > 0) throw new FileError(`Node ${where} is a page inside a node; pages can only be at the top of the file.`);
+    if (typeof n.id === "string") ids.add(n.id);
+    n.children?.forEach((c, i) => walk(c, depth + 1, `${where}.${i + 1}`));
+  };
+  top.forEach((n, i) => walk(n, 0, String(i + 1)));
+  const loose = top.filter((n) => n.type !== "page");
+  if (!loose.length) return top;
+  const page: PenNode = { type: "page", id: ids.has(FIRST_PAGE_ID) ? newPageId(ids) : FIRST_PAGE_ID, name: FIRST_PAGE_NAME, children: loose };
+  return [page, ...top.filter((n) => n.type === "page")];
+}
+
 export interface ReadReport {
   /** Picture files the document refers to that weren't found. */
   missingPictures: string[];
@@ -400,10 +462,11 @@ export function readFile(text: string, into: Y.Doc, pictures?: PictureReader | P
 
   const urls = new Set<string>();
   const rawChildren = data.children;
-  const children = new Array<PenNode>(rawChildren.length);
+  const read = new Array<PenNode>(rawChildren.length);
   for (let i = 0; i < rawChildren.length; i++) {
-    children[i] = prepareNode(rawChildren[i], String(i + 1), urls);
+    read[i] = prepareNode(rawChildren[i], String(i + 1), urls);
   }
+  const children = onPages(read);
 
   const report: ReadReport = { missingPictures: [] };
   into.transact(() => {

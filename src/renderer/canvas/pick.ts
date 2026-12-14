@@ -8,7 +8,7 @@
 //   - A selection box picks the children it touches of the top-level frame it started in (the frames
 //     themselves when it starts on the empty canvas); with Ctrl/⌘ the deepest nodes it touches.
 // Pure functions of the laid-out tree, so they can be tested without a window.
-import { ROOT_ID, type TreeNode } from "../../doc/schema.js";
+import { isCanvasRoot, type TreeNode } from "../../doc/schema.js";
 import type { Box, BoxLookup } from "../../layout/layout.js";
 import { sceneIndex, type SceneIndex } from "../scene-index.js";
 import { LARGE_FRAME_CHILDREN, childSpatialIndex, sceneSpatialIndex, type SpatialIndex } from "./spatial.js";
@@ -188,7 +188,7 @@ export function selectChildren(s: Laid, selection: string[], idx?: SceneIndex): 
 /** Shift + Enter: the parents of the selected nodes (top-level frames stay selected). */
 export function selectParents(s: Laid, selection: string[], idx?: SceneIndex): string[] {
   const up = (idx ?? sceneIndex(s)).parentOf;
-  return [...new Set(selection.map((id) => (up.get(id)?.id === ROOT_ID ? id : (up.get(id)?.id ?? id))))];
+  return [...new Set(selection.map((id) => (isCanvasRoot(up.get(id)) ? id : (up.get(id)?.id ?? id))))];
 }
 
 /** Ctrl/⌘ + A: everything beside the selection (in its parent), or every top-level frame. */

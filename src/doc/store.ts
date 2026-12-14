@@ -21,6 +21,8 @@ import * as Y from "yjs";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import {
   DEFAULTS,
+  FIRST_PAGE_ID,
+  FIRST_PAGE_NAME,
   NODE_TYPES,
   ROOT_ID,
   canHaveChildren,
@@ -122,6 +124,85 @@ export function variablesOf(doc: Y.Doc): Y.Map<VariableDef> {
 /** The rest of the file's top level: "themes", "imports" and anything else a file carries. */
 export function metaOf(doc: Y.Doc): Y.Map<unknown> {
   return doc.getMap("meta");
+}
+
+/**
+ * A record's type as the tree reads it. A `variants` node lays out and draws as the frame it is (its
+ * axes in `reusable` tell it apart: isVariantAxes); the file keeps its own type.
+ */
+export const treeType = (t: NodeType): NodeType => (t === "variants" ? "frame" : t);
+
+/** Whether `reusable` declares a `variants` node's axes ({ size: ["sm", "lg"] }) rather than one variant's values. */
+export const isVariantAxes = (r: unknown): r is Record<string, string[]> =>
+  !!r && typeof r === "object" && !Array.isArray(r) && Object.values(r).some(Array.isArray);
+
+// ---- Pages -------------------------------------------------------------------------------------
+// The document's children are its pages (Pen 2.28): records of type "page" whose parent is ROOT_ID.
+// Each is a canvas of its own; a node is "top level" when its parent is a page. Ids are unique
+// across the whole document, so a component on one page is used on any other.
+//
+// Which page a window shows isn't part of the file, nor undone: it is kept in the "view" map, which
+// the window and its editor share (one window per document) and the file never writes.
+
+/** What the window shows of the document: "page", the current page's id. Not saved, not undone. */
+export function viewOf(doc: Y.Doc): Y.Map<unknown> {
+  return doc.getMap("view");
+}
+
+/** The document's pages, in order. */
+export function pageIds(doc: Y.Doc): string[] {
+  const nodes = nodesOf(doc);
+  return childIds(doc, ROOT_ID).filter((id) => nodes.get(id)?.get("type") === "page");
+}
+
+/** Whether `id` is a page. */
+export const isPage = (doc: Y.Doc, id: string | undefined): boolean => !!id && nodesOf(doc).get(id)?.get("type") === "page";
+
+/** Whether `id` is where top-level nodes sit: a page, or the document itself. */
+export const isTopParent = (doc: Y.Doc, id: string | undefined): boolean => id === ROOT_ID || isPage(doc, id);
+
+/**
+ * The page the window shows: the one it chose, while that page exists, else the first. ROOT_ID when
+ * the document has no page yet (a new, empty document: its first node makes "Page 1").
+ */
+export function currentPage(doc: Y.Doc): string {
+  const chosen = viewOf(doc).get("page");
+  if (typeof chosen === "string" && isPage(doc, chosen)) return chosen;
+  return pageIds(doc)[0] ?? ROOT_ID;
+}
+
+/** Whether a transaction only changed which page is shown: nothing to save, repair or follow. */
+export function onlyView(doc: Y.Doc, tr: Y.Transaction): boolean {
+  const view = viewOf(doc) as unknown;
+  if (!tr.changed.size) return false;
+  for (const type of tr.changed.keys()) if ((type as unknown) !== view) return false;
+  return true;
+}
+
+/** Shows page `id` in the window. */
+export function setCurrentPage(doc: Y.Doc, id: string): void {
+  if (!isPage(doc, id)) throw new DocError(`No page with id "${id}".`);
+  if (viewOf(doc).get("page") !== id) viewOf(doc).set("page", id);
+}
+
+/** The page a node is on (a page is on itself); undefined for the document or a node that isn't there. */
+export function pageOf(doc: Y.Doc, id: string): string | undefined {
+  const nodes = nodesOf(doc);
+  for (let p: string | undefined = recordIdOf(id), n = 0; p && p !== ROOT_ID && n < 10_000; n++) {
+    const rec = nodes.get(p);
+    if (!rec) return undefined;
+    if (rec.get("type") === "page") return p;
+    p = rec.get("parent") as string | undefined;
+  }
+  return undefined;
+}
+
+/** The current page, made ("Page 1", as in Pen) if the document has none yet. */
+export function ensurePage(doc: Y.Doc): string {
+  const page = currentPage(doc);
+  if (page !== ROOT_ID) return page;
+  const id = nodesOf(doc).has(FIRST_PAGE_ID) ? newId(doc) : FIRST_PAGE_ID;
+  return makeRecord(doc, { type: "page", id, name: FIRST_PAGE_NAME }, ROOT_ID, generateKeyBetween(null, null), undefined, true);
 }
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -330,8 +411,13 @@ function requireNode(doc: Y.Doc, id: string): Y.Map<unknown> {
  * instance (the ref record, filling the node at `within`).
  */
 type Container = { parent: string; within?: string };
-function containerFor(doc: Y.Doc, parentId: string): Container {
-  if (parentId === ROOT_ID) return { parent: ROOT_ID };
+function containerFor(doc: Y.Doc, parentId: string, type?: NodeType): Container {
+  // Pages go in the document, and only there. Anything else put in the document goes on the current page.
+  if (type === "page") {
+    if (parentId !== ROOT_ID) throw new DocError("A page can only be added to the document.");
+    return { parent: ROOT_ID };
+  }
+  if (parentId === ROOT_ID) return { parent: ensurePage(doc) };
   const rec = nodesOf(doc).get(parentId);
   const node = isPart(parentId) || rec?.get("type") === "ref" ? readNode(doc, parentId) : undefined;
   if (node) {
@@ -416,19 +502,37 @@ function refuseLoop(doc: Y.Doc, mains: Iterable<string>, parentId: string): void
   }
 }
 
+/** Whether a record is a component: `reusable: true`, or a `variants` node (its axes in `reusable`). */
+const isComponentRecord = (rec: Y.Map<unknown>) => rec.get("reusable") === true || (rec.get("type") === "variants" && isObjectValue(rec.get("reusable")));
+const isObjectValue = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * A ref to one variant inside a `variants` node is a ref to the `variants` node that picks it (as in
+ * Pen): `{ ref: variantId }` becomes `{ ref: variantsId, variant: its axis values }`.
+ */
+function refToVariant(doc: Y.Doc, spec: PenNode): PenNode {
+  if (spec.type !== "ref" || typeof spec.ref !== "string") return spec;
+  const rec = nodesOf(doc).get(spec.ref);
+  const parent = rec?.get("parent") as string | undefined;
+  const reusable = rec?.get("reusable");
+  if (!rec || !isObjectValue(reusable) || nodesOf(doc).get(parent ?? "")?.get("type") !== "variants") return spec;
+  return { ...spec, ref: parent!, variant: { ...(reusable as Record<string, string>), ...(spec.variant ?? {}) } };
+}
+
 /** Checks a node about to be made: a known type, children only where allowed, a ref's component. */
 function checkSpec(doc: Y.Doc, spec: PenNode, parentId: string): void {
   if (!spec || typeof spec !== "object") throw new DocError("A node must be an object.");
   if (!NODE_TYPES.includes(spec.type)) {
     throw new DocError(`Unknown node type "${String(spec.type)}". Use one of: ${NODE_TYPES.join(", ")}.`);
   }
+  if (spec.type === "page" && parentId !== ROOT_ID) throw new DocError("A page can only be added to the document.");
   if (spec.children?.length && !canHaveChildren(spec.type) && spec.type !== "ref") {
     throw new DocError(`A ${spec.type} can't have children; only frames and groups can. Wrap them in a frame.`);
   }
   if (spec.type === "ref") {
     const main = typeof spec.ref === "string" ? nodesOf(doc).get(spec.ref) : undefined;
     if (!main) throw new DocError(`A ref needs \`ref\`: the id of a component${spec.ref ? ` ("${spec.ref}" doesn't exist)` : ""}.`);
-    if (main.get("reusable") !== true) throw new DocError(`"${spec.ref}" isn't a component; set \`reusable: true\` on it first.`);
+    if (!isComponentRecord(main)) throw new DocError(`"${spec.ref}" isn't a component; set \`reusable: true\` on it first.`);
     refuseLoop(doc, [spec.ref!], parentId);
   }
 }
@@ -572,7 +676,8 @@ function makeRecord(
  * (default: last). New nodes get new ids, as in Pen. Returns the new node's id.
  */
 export function insert(doc: Y.Doc, parentId: string, spec: PenNode, index?: number): string {
-  const c = containerFor(doc, parentId);
+  spec = refToVariant(doc, spec);
+  const c = containerFor(doc, parentId, spec?.type);
   checkSpec(doc, spec, c.parent);
   const check = (s: PenNode) => {
     for (const child of s.children ?? []) checkSpec(doc, child, c.parent), check(child);
@@ -584,7 +689,9 @@ export function insert(doc: Y.Doc, parentId: string, spec: PenNode, index?: numb
 
 /** Reads a whole node tree as given (file contents), keeping its ids where they're free. */
 export function insertAsIs(doc: Y.Doc, parentId: string, spec: PenNode, order: string): string {
-  return makeRecord(doc, spec, parentId, order, undefined, true);
+  // As insert: only pages go in the document itself; anything else goes on the current page.
+  const parent = parentId === ROOT_ID && spec.type !== "page" ? ensurePage(doc) : parentId;
+  return makeRecord(doc, spec, parent, order, undefined, true);
 }
 
 /** Batch-inserts top-level file children into `doc` in a single pass using a local ID set. */
@@ -628,7 +735,10 @@ export function remove(doc: Y.Doc, id: string): void {
   };
   walk(id);
   if (mains.length) detachInstancesOf(doc, mains, id);
+  const wasPage = nodesOf(doc).get(id)?.get("type") === "page";
   removeRecords(doc, id);
+  // A document always has a page: deleting the last one leaves an empty "Page 1" (as in Pen).
+  if (wasPage && !pageIds(doc).length) ensurePage(doc);
 }
 
 function removeRecords(doc: Y.Doc, id: string, index: ChildIndex = childIndex(doc)): void {
@@ -664,7 +774,7 @@ export function move(doc: Y.Doc, id: string, parentId: string, index?: number): 
   if (isPart(id)) throw new DocError(`"${id}" ${PART}.`);
   const rec = requireNode(doc, id);
   if (rec.has("replaces")) throw new DocError(`"${id}" stands in for a node of an instance; it can't move.`);
-  const c = containerFor(doc, parentId);
+  const c = containerFor(doc, parentId, rec.get("type") as NodeType);
   for (let p: string | undefined = c.parent; p && p !== ROOT_ID; p = nodesOf(doc).get(p)?.get("parent") as string) {
     if (p === id) throw new DocError("A node can't be moved inside itself.");
   }
@@ -838,7 +948,11 @@ export interface TreeReuse {
   index?: TreeIndex;
 }
 
-export function toTree(doc: Y.Doc, rootId: string = ROOT_ID, reuse?: TreeReuse): TreeNode {
+/**
+ * A node and everything in it as a tree; by default the current page (the canvas). Read with ROOT_ID,
+ * the document: its children are the pages.
+ */
+export function toTree(doc: Y.Doc, rootId: string = currentPage(doc), reuse?: TreeReuse): TreeNode {
   if (isPart(rootId)) {
     const part = partOf(doc, rootId);
     if (!part) throw new DocError(`No node with id "${rootId}".`);
@@ -931,7 +1045,7 @@ export function toTree(doc: Y.Doc, rootId: string = ROOT_ID, reuse?: TreeReuse):
   const buildNew = (id: string): TreeNode => {
     if (id === ROOT_ID) return { id, type: "frame", props: { layout: "none" }, children: buildKids(index!.children(id)) };
     const rec = nodes.get(id)!;
-    const type = rec.get("type") as NodeType;
+    const type = treeType(rec.get("type") as NodeType);
     if (type !== "ref") {
       const props = recordProps(rec);
       const node: TreeNode = { id, type, props, children: buildKids(index!.children(id)) };
@@ -943,13 +1057,32 @@ export function toTree(doc: Y.Doc, rootId: string = ROOT_ID, reuse?: TreeReuse):
     const main = mainTree(of);
     // An instance whose component is gone (or would contain itself) shows as an empty frame of its own properties.
     if (!main) return { id, type: "frame", props, children: EMPTY_CHILDREN, instance: of };
-    return readInstance(main, id, props, overrides, of, index!.fills(id), index!.replacements(id), build);
+    return readInstance(pickVariant(main, props.variant), id, props, overrides, of, index!.fills(id), index!.replacements(id), build);
   };
   if (rootId !== ROOT_ID) requireNode(doc, rootId);
   return build(rootId);
 }
 
 export const EMPTY_CHILDREN = Object.freeze([]) as unknown as TreeNode[];
+
+/**
+ * What an instance of `main` shows: `main` itself, or for a `variants` node the variant `variant`
+ * picks (as in Pen): each axis it leaves out takes its first value; the first variant, in order,
+ * whose own axis values all match (an axis a variant leaves out matches anything), else the first.
+ */
+export function pickVariant(main: TreeNode, variant: Record<string, string> | undefined): TreeNode {
+  const axes = main.props.reusable;
+  if (!isVariantAxes(axes) || !main.children.length) return main;
+  const wanted: Record<string, string> = {};
+  if (axes && typeof axes === "object") for (const [axis, values] of Object.entries(axes)) wanted[axis] = variant?.[axis] ?? (Array.isArray(values) ? values[0]! : String(values));
+  const matches = (n: TreeNode) => {
+    const own = n.props.reusable;
+    if (own === true) return true;
+    if (!own || typeof own !== "object") return false;
+    return Object.entries(own).every(([axis, v]) => wanted[axis] === undefined || wanted[axis] === v);
+  };
+  return main.children.find(matches) ?? main.children[0]!;
+}
 
 function clonePlainChildren(src: readonly TreeNode[], idPrefix: string): TreeNode[] {
   const len = src.length;
