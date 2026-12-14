@@ -118,6 +118,10 @@ export class Scripts {
   private again: NodeJS.Timeout | undefined;
   private ids: Set<string> | null = null;
   private dirty = true;
+  /** The design file the scripts last ran beside: they run again when it changes (a new file gets one). */
+  private home: string | null | undefined;
+  /** Nodes whose script file was missing at the last run: checked again on every sync, since a missing file can't be watched. */
+  private missing = new Set<string>();
   private readonly stopDoc: () => void;
 
   constructor(
@@ -180,11 +184,12 @@ export class Scripts {
 
   /** Runs the script nodes whose file, size or inputs changed (all of them with `force`). */
   sync(force = false): void {
-    if (!force && this.ids !== null && !this.dirty) return;
+    const home = this.file();
+    if (!force && this.ids !== null && !this.dirty && home === this.home && !this.missing.size) return;
+    this.home = home;
     const ids = this.ensureIds();
     this.dirty = false;
     const seen = new Set<string>();
-    const home = this.file();
     const nodes = docStore.nodesOf(this.doc);
     for (const id of ids) {
       const rec = nodes.get(id);
@@ -206,6 +211,8 @@ export class Scripts {
       this.ran.set(id, key);
       const out: ScriptOutput = path ? runScript(this.sandbox, path, width, height, inputs) : { ok: false, kind: "missing", file: basename(uri) };
       this.outputs.set(id, out);
+      if (!out.ok && out.kind === "missing") this.missing.add(id);
+      else this.missing.delete(id);
       this.send(id, out);
       if (path) this.watch(path);
     }
@@ -213,6 +220,7 @@ export class Scripts {
       if (seen.has(id)) continue;
       this.outputs.delete(id);
       this.ran.delete(id);
+      this.missing.delete(id);
       this.send(id, null);
     }
   }

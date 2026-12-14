@@ -544,7 +544,8 @@ function makeRecord(
         const v = (entry as Record<string, unknown>)[k];
         if (v !== null && v !== undefined) (next ??= {})[k] = v;
       }
-      if (next) rec.set(OVERRIDE + path, next);
+      // An empty path names no node inside the component: its properties are ignored, as setOverrides does.
+      if (next && path) rec.set(OVERRIDE + path, next);
       if (Array.isArray(entry.children)) (fills ??= []).push([path, entry.children as PenNode[]]);
     }
   }

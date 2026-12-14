@@ -39,6 +39,13 @@ const SEND_EVERY_MS = 16;
 /** Live pages, scripts and the saved state follow the document once its changes pause this long. */
 const SETTLE_MS = 50;
 
+/** Writes of closed tabs' last edits that wait for a save already under way. */
+const closeSaves = new Set<Promise<void>>();
+/** Settles once closed tabs' last edits are written; undefined when none are waiting. The app waits for it before quitting. */
+export function pendingSaves(): Promise<void> | undefined {
+  return closeSaves.size ? Promise.allSettled([...closeSaves]).then(() => undefined) : undefined;
+}
+
 /** A prompt to start the agent with once the window is ready (sent from the Dashboard). */
 export interface StartPrompt {
   /** What the chat shows. */
@@ -174,8 +181,9 @@ export class Editor implements FileTab {
     this.toWindow = new UpdateBatcher((u) => reachable(this.page) && this.page.send("doc:update", u), SEND_EVERY_MS);
     this.settled = new Debounced(() => {
       this.pages.sync();
-      this.scripts.sync();
+      // changed() first: a new file gets its place in Drafts, so its scripts resolve beside it.
       this.changed();
+      this.scripts.sync();
     }, SETTLE_MS);
     this.fromWindow = fromWindow;
     this.pages = new BrowserPages(this.doc, () => (reachable(this.page) ? this.page : undefined));
@@ -273,7 +281,9 @@ export class Editor implements FileTab {
           this.shared.log(`save failed on close: ${e instanceof Error ? e.message : String(e)}`);
         }
       } else {
-        void this.flushing.then(() => {
+        // A write is under way: the last edits are written once it ends. The app waits for this
+        // before it quits (see pendingSaves).
+        const last = this.flushing.then(() => {
           if (this.dirty && this.path) {
             try {
               writePen(this.path, this.doc);
@@ -283,6 +293,8 @@ export class Editor implements FileTab {
             }
           }
         });
+        closeSaves.add(last);
+        void last.finally(() => closeSaves.delete(last));
       }
     }
     if (this.thumbTimer) void this.redrawThumb();
@@ -441,24 +453,46 @@ export class Editor implements FileTab {
     const r = await (win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options));
     if (r.canceled || !r.filePath) return;
     const target = r.filePath.endsWith(EXT) ? r.filePath : `${r.filePath}${EXT}`;
+    // Another write may start while one is awaited: wait until none is running.
+    while (this.flushing) await this.flushing;
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (this.flushing) await this.flushing;
-    try {
-      // Every picture comes along (read from beside the file as it is now).
-      await writePenAsync(target, this.doc, { all: true });
-    } catch (e) {
+    // This write counts as the running flush: an auto-save or a close during it waits for it (and then
+    // writes to the new place) instead of writing to the draft that is about to be removed.
+    const wasDirty = this.dirty;
+    this.dirty = false;
+    this.flushAgain = false;
+    let failure: { error: unknown } | undefined;
+    const writing = (async () => {
+      try {
+        // Every picture comes along (read from beside the file as it is now).
+        await writePenAsync(target, this.doc, { all: true });
+      } catch (error) {
+        failure = { error };
+      } finally {
+        this.flushing = undefined;
+      }
+    })();
+    this.flushing = writing;
+    await writing;
+    // Edits made while it was writing are not in the file yet.
+    const changedMeanwhile = this.dirty || this.flushAgain;
+    this.flushAgain = false;
+    if (failure) {
+      this.dirty = wasDirty || changedMeanwhile;
       if (this.dirty && this.path && !this.closed) {
         this.timer ??= setTimeout(() => void this.autoFlush(), SAVE_AFTER_MS);
       }
+      const e = failure.error;
       dialog.showErrorBox("Couldn't save", e instanceof Error ? e.message : String(e));
       return;
     }
     const old = this.path;
     this.path = target;
-    this.dirty = false;
-    this.state = "saved";
+    this.dirty = changedMeanwhile;
+    this.state = changedMeanwhile ? "saving" : "saved";
     this.error = undefined;
+    if (changedMeanwhile && !this.closed) void this.flush();
     if (old && old !== target && isDraft(old)) {
       if (existsSync(old)) unlinkSync(old);
       writeThumb(old, undefined);

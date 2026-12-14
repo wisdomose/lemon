@@ -47,7 +47,9 @@ export function picturesBeside(path: () => string | null | undefined): PictureRe
           dirs.set(dir, entries);
         }
         const name = fold ? basename(resolved).toLowerCase() : basename(resolved);
-        if (!entries || !entries.has(name)) missing.push(url);
+        // The listing is a fast path. A name it lacks is checked the way the file system looks names up,
+        // which may ignore case or Unicode normalisation (macOS does both by default).
+        if (!entries?.has(name) && !existsSync(resolved)) missing.push(url);
       }
       return missing;
     },

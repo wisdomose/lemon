@@ -14,7 +14,7 @@ import { createEngine } from "../engine.js";
 import { GoogleFonts } from "../text/google-fonts.js";
 import { Sandbox } from "../sandbox/sandbox.js";
 import type { FontFace } from "../text/fonts.js";
-import { Editor, logTo, type Shared, type StartPrompt } from "./editor.js";
+import { Editor, logTo, pendingSaves, type Shared, type StartPrompt } from "./editor.js";
 import { EXT, clearRecents, dashboardFiles, deleteDraft, forgetRecent, renameDesign } from "./files.js";
 import { reachable, Shell } from "./shell.js";
 import { PICKED, SIDEBAR, type PageInput, type SidebarAction } from "./browser-pages.js";
@@ -208,7 +208,15 @@ async function main() {
   log("engine and sandbox ready");
   // Agents' scripts run in a utility process of their own, so the main process keeps answering.
   const scripts = new WorkerScripts(join(import.meta.dirname, "script-worker.js"), join(app.getPath("userData"), "fonts"), log);
-  app.on("will-quit", () => scripts.dispose());
+  // A closed tab whose last edits wait for a save under way: quitting waits until they are written.
+  // The handlers after this one skip a quit that was put off; they run when it is asked for again.
+  app.on("will-quit", (e) => {
+    const saves = pendingSaves();
+    if (!saves) return;
+    e.preventDefault();
+    void saves.then(() => app.quit());
+  });
+  app.on("will-quit", (e) => e.defaultPrevented || scripts.dispose());
   // Generate("ai", …) in a script: the picture is asked of the image model here, where its key is, and
   // lands in the document once made. Scripts (here and in the worker) are told whether a key is set.
   scripts.pictures = (doc, generations, origin) => void makePictures(doc, generations, origin, imageModel, log);
@@ -517,7 +525,7 @@ async function main() {
     open: (path) => openEditor(path),
     log,
   });
-  app.on("will-quit", stopMcp);
+  app.on("will-quit", (e) => e.defaultPrevented || stopMcp());
   const files = [...pending, ...designFiles(process.argv.slice(1))];
   if (env.LEMON_OPEN) files.push(env.LEMON_OPEN);
   if (files.length) await openPaths(files);
