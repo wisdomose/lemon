@@ -81,6 +81,17 @@ Usage:
       params: z.record(z.string(), z.unknown()).optional().describe("Key-value pairs for a style's params (no style takes any yet)"),
     },
   },
+  highlight: {
+    description: `Point the person at elements of the design: ${PRODUCT.name} moves its view to them and outlines them, with your note beside them, so they see exactly what you mean.
+
+Use it when you talk about a specific part of the design (a problem you found, a choice they should make, what you just changed) instead of describing where it is. It changes nothing in the file.`,
+    annotations: { title: `Highlight in ${PRODUCT.name}`, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: {
+      nodeIds: z.array(z.string()).min(1).max(20).describe("Ids of the elements to show: frames or anything inside them."),
+      note: z.string().max(200).optional().describe("A short note shown beside them, e.g. \"This button's contrast is too low\"."),
+      filePath,
+    },
+  },
   read_skill: {
     description: `Read the skill that teaches how to design on the ${PRODUCT.name} canvas.
 

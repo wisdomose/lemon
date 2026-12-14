@@ -22,6 +22,7 @@ export type WindowCommand =
   | "export-png"
   | "export-jpeg"
   | "export-webp"
+  | "export-svg"
   | "export-pdf";
 
 /** File commands a tab can ask for (the command palette), as the menu runs them; and the clipboard ones, which the tab then gets as copy, cut and paste events. */
@@ -82,6 +83,7 @@ export function buildMenu(a: MenuActions, state: MenuState): void {
             { label: "PNG", click: () => a.toWindow("export-png") },
             { label: "JPEG", click: () => a.toWindow("export-jpeg") },
             { label: "WebP", click: () => a.toWindow("export-webp") },
+            { label: "SVG", click: () => a.toWindow("export-svg") },
           ],
         },
         { label: "Export Snapshot…", ...notYet },

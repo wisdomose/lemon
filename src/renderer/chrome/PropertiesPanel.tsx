@@ -480,6 +480,8 @@ export function PropertiesPanel() {
                 { value: "png", label: "PNG" },
                 { value: "jpeg", label: "JPEG" },
                 { value: "webp", label: "WebP" },
+                { value: "svg", label: "SVG" },
+                { value: "pdf", label: "PDF" },
               ]}
             />
           </div>

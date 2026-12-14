@@ -2,7 +2,7 @@
 // events tagged with their place in the team; their items carry it and the chat groups them.
 import type { TaggedEvent } from "../../agent/team.js";
 import { AGENTS, modelLabel } from "../../agent/models.js";
-import { hideCursor, moveCursor, schedule, zoomToFit } from "../canvas/canvas.js";
+import { hideCursor, highlight, moveCursor, schedule, zoomToFit } from "../canvas/canvas.js";
 import { bridge, currentScene, doc, laidOut } from "../scene.js";
 import { childIds } from "../../doc/store.js";
 import { ROOT_ID } from "../../doc/schema.js";
@@ -199,6 +199,10 @@ export function handleAgentEvent(e: TaggedEvent, runId: string = currentId): voi
           return { chat: s.chat.map((c, i) => (i === index && c.kind === "text" ? { ...c, text: c.text + e.text } : c)) };
         });
       } else push(id, { kind: "text", text: e.text, ...tag });
+      break;
+    // The agent points at elements: the view goes to them (a later one replaces it).
+    case "highlight":
+      highlight(e.ids, e.note, who.name);
       break;
     // One design is done and the next variation starts: its time, then Pen's message, then the agent again.
     case "iterating": {

@@ -38,6 +38,8 @@ export interface Bridge {
   /** Stops the run of conversation `runId` (every run without one). */
   stopAgent(runId?: string): Promise<void>;
   onAgentEvent(fn: (e: TaggedEvent, runId?: string) => void): void;
+  /** An outside agent points the person at elements (its MCP highlight tool). */
+  onHighlight(fn: (h: { ids: string[]; note?: string; who: string }) => void): void;
   canRunAgent: boolean;
   /** Whether Claude Code is signed in on this computer, and as whom. */
   claudeStatus(): Promise<{ loggedIn: boolean; email?: string; plan?: string }>;
@@ -129,6 +131,8 @@ export interface Bridge {
   selection(ids: string[]): void;
   /** Saves an exported picture where the person chooses; whether it was saved. */
   saveExport(bytes: Uint8Array, name: string, ext: string): Promise<boolean>;
+  /** A PDF of SVG pages (each `w` × `h` page units), printed by the app; undefined when it can't be. */
+  printPdf(pages: { svg: string; w: number; h: number }[]): Promise<Uint8Array | undefined>;
   /** Settings → MCP: servers for the app's agents, and outside agents allowed to design here. */
   mcp: {
     page(): Promise<McpPage | undefined>;
@@ -218,6 +222,7 @@ export function browserBridge(): Bridge {
     },
     async stopAgent() {},
     onAgentEvent() {},
+    onHighlight() {},
     canRunAgent: false,
     async claudeStatus() {
       return { loggedIn: false };
@@ -356,6 +361,9 @@ export function browserBridge(): Bridge {
     async appCommand() {},
     async saveExport() {
       return false;
+    },
+    async printPdf() {
+      return undefined;
     },
     scripts: {
       onOutput() {},

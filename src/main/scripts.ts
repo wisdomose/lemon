@@ -155,6 +155,11 @@ export class Scripts {
     }
   }
 
+  /** What script node `id` shows now (for drawing it elsewhere than the tab: the headless CLI). */
+  output(id: string): ScriptOutput | undefined {
+    return this.outputs.get(id);
+  }
+
   /** The tab (re)loaded: it learns every output again. */
   resend(): void {
     for (const [id, out] of this.outputs) this.send(id, out);

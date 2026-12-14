@@ -252,6 +252,7 @@ function actions(): Action[] {
     a("Export", "Export selection as PNG", Download, { blocked: needSelection, run: () => void exportSelection("png") }),
     a("Export", "Export selection as JPEG", Download, { blocked: needSelection, run: () => void exportSelection("jpeg") }),
     a("Export", "Export selection as WebP", Download, { blocked: needSelection, run: () => void exportSelection("webp") }),
+    a("Export", "Export selection as SVG", Download, { blocked: needSelection, run: () => void exportSelection("svg") }),
     a("Export", "Export selection as PDF", Download, { blocked: needSelection, run: () => void exportSelectionPdf() }),
     a("Export", "Export slides as PDF", Download, { run: () => void exportSlidesPdf() }),
     a("Export", "Share prototype as HTML file...", Download, { run: () => void sharePrototype() }),

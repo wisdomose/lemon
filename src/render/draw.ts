@@ -6,8 +6,9 @@
 // when `clip` is set), then its strokes. `opacity`, `rotation` (counter-clockwise around the top-left
 // corner), `flipX`/`flipY` and a layer blur apply to all of it.
 //
-// Shader fills and effects are drawn where a ShaderHost runs them (the editor: CanvasKit RuntimeEffects);
-// elsewhere (the agent's screenshots) they aren't. Not drawn yet: mesh gradients. Underline,
+// Shader fills and effects are drawn where a ShaderHost runs them (the editor: CanvasKit RuntimeEffects on
+// its GPU; the CLI: the same on the CPU, render/headless-shaders.ts); elsewhere (the agent's screenshots)
+// they aren't. Not drawn yet: mesh gradients. Underline,
 // strikethrough and a shadow's spread aren't drawn, as in Pen.
 import type { Canvas, CanvasKit, Image, Paint as CKPaint, Path, Shader, Surface } from "canvaskit-wasm";
 import type { BlendMode, Effect, Fill, Fills, ImageFill, NodeProps, ShaderFill, TreeNode, Vars } from "../doc/schema.js";
@@ -61,6 +62,11 @@ export interface DrawContext {
    * `reach` (what it and its children paint, see render/damage.ts) is outside it.
    */
   cull?: { rect: Box; reach: (id: string) => Box | undefined };
+  /**
+   * A node drawn as one picture of its box (a vector export draws a node with shaders so): the picture,
+   * or null to draw the node as usual. Asked only of nodes `flatten.wants`.
+   */
+  flatten?: { wants: (node: TreeNode) => boolean; picture: (node: TreeNode, box: Box, vars: Vars) => Image | null };
 }
 
 /**
@@ -696,6 +702,16 @@ export function drawNode(c: DrawContext, canvas: Canvas, node: TreeNode): void {
   const here = vars === c.vars ? c : { ...c, vars };
   const p = node.props;
   if (isOff(p, vars)) return;
+  if (box && c.flatten?.wants(node)) {
+    const pic = c.flatten.picture(node, box, c.vars);
+    if (pic) {
+      const paint = new ck.Paint();
+      canvas.drawImageRect(pic, ck.XYWHRect(0, 0, pic.width(), pic.height()), ck.XYWHRect(box.x, box.y, box.w, box.h), paint);
+      paint.delete();
+      pic.delete();
+      return;
+    }
+  }
   if (box && c.shaders && !c.plain?.has(node.id) && drawWithShaderEffects(here, canvas, node, box)) return;
   if (!box) {
     for (const child of node.children) drawNode(here, canvas, child);

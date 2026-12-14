@@ -121,6 +121,33 @@ export function hideCursor(agent?: number): void {
   schedule();
 }
 
+/**
+ * Elements an outside agent pointed the person at (its highlight tool): outlined, with who and its
+ * note beside them, until the person clicks or HIGHLIGHT_MS pass.
+ */
+type Highlight = { ids: string[]; note?: string; who: string; since: number };
+let highlighted: Highlight | undefined;
+const HIGHLIGHT_MS = 15_000;
+const HIGHLIGHT_COLOUR = "#f59e0b";
+
+/** Moves the view to these elements and outlines them. */
+export function highlight(ids: string[], note: string | undefined, who: string): void {
+  const s = currentScene();
+  const box = s && unionBox(s.boxes, ids);
+  if (!box) return;
+  highlighted = { ids, ...(note ? { note } : {}), who, since: performance.now() };
+  // Room round them for the outline and the note.
+  const pad = Math.max(48, Math.max(box.w, box.h) * 0.08);
+  zoomToFit(true, { x: box.x - pad, y: box.y - pad * 1.5, w: box.w + pad * 2, h: box.h + pad * 2.5 }, 1);
+  schedule();
+}
+
+export function clearHighlight(): void {
+  if (!highlighted) return;
+  highlighted = undefined;
+  schedule();
+}
+
 let el: HTMLCanvasElement;
 let surface: Surface | null = null;
 let queued = false;
@@ -426,6 +453,7 @@ function draw() {
     drawLinks(canvas, s, st.selection);
     drawOverlay(canvas, s);
     for (const c of cursors.values()) drawCursor(canvas, c);
+    drawHighlight(canvas, s);
     canvas.restore();
   } else followers.forEach((place) => place());
   surface.flush();
@@ -433,7 +461,7 @@ function draw() {
   // The cursor wobbles while shown and the "Generating" sheen moves; tiles may be left to paint, and a
   // selected shader moves. The sheen is slow (a sweep every 2.4 s): when only it moves, 30 frames a
   // second show it as well as 60, at half the work.
-  if (more || cursors.size || overlay.editing || moving.ids.length) schedule();
+  if (more || cursors.size || highlighted || overlay.editing || moving.ids.length) schedule();
   else if (s?.tree.children.some((f) => f.props.placeholder)) scheduleSlow();
 }
 
@@ -1274,6 +1302,53 @@ function drawCursor(canvas: Canvas, c: Cursor) {
   canvas.drawRRect(ck.RRectXY(ck.XYWHRect(x + 12, y + 14, w, 17), 3, 3), paint);
   canvas.drawParagraph(label, x + 17, y + 15);
   paint.delete();
+}
+
+function drawHighlight(canvas: Canvas, s: Scene) {
+  const h = highlighted;
+  if (!h) return;
+  const age = performance.now() - h.since;
+  if (age > HIGHLIGHT_MS) {
+    highlighted = undefined;
+    return;
+  }
+  const { ck } = engine;
+  const alpha = Math.max(0, Math.min(1, age / 200, (HIGHLIGHT_MS - age) / 600));
+  const [r, g, b] = colorOf(HIGHLIGHT_COLOUR, {});
+  const line = new ck.Paint();
+  line.setAntiAlias(true);
+  line.setStyle(ck.PaintStyle.Stroke);
+  line.setStrokeWidth(2);
+  line.setColor(ck.Color4f(r, g, b, alpha));
+  const fill = new ck.Paint();
+  fill.setAntiAlias(true);
+  fill.setColor(ck.Color4f(r, g, b, 0.08 * alpha));
+  let first: { x: number; y: number } | undefined;
+  for (const id of h.ids) {
+    const box = s.boxes.get(id);
+    if (!box) continue;
+    const [x, y] = toScreen(box.x, box.y);
+    const rect = ck.RRectXY(ck.XYWHRect(x - 3, y - 3, box.w * view.zoom + 6, box.h * view.zoom + 6), 4, 4);
+    canvas.drawRRect(rect, fill);
+    canvas.drawRRect(rect, line);
+    first ??= { x: x - 3, y: y - 3 };
+  }
+  if (first) {
+    // Who pointed, and why, on a tab above the first element.
+    const label = uiText(h.note ? `${h.who}: ${h.note}` : h.who, 12, "#18181b", 600);
+    label.layout(360);
+    const w = Math.ceil(Math.min(360, label.getMaxIntrinsicWidth())) + 14;
+    const lh = Math.ceil(label.getHeight()) + 8;
+    const tab = new ck.Paint();
+    tab.setAntiAlias(true);
+    tab.setColor(ck.Color4f(r, g, b, alpha));
+    canvas.drawRRect(ck.RRectXY(ck.XYWHRect(first.x, first.y - lh - 4, w, lh), 4, 4), tab);
+    canvas.drawParagraph(label, first.x + 7, first.y - lh);
+    // The paragraph is the text cache's: not ours to delete.
+    tab.delete();
+  }
+  line.delete();
+  fill.delete();
 }
 
 // ---- Input ----------------------------------------------------------------------------------------

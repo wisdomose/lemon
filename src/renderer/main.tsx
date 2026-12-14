@@ -6,7 +6,7 @@ import { PRODUCT } from "../product.js";
 import type { TaggedEvent } from "../agent/team.js";
 import { App } from "./App.js";
 import { handleAgentEvent, loadHistory, sendPrompt } from "./agent/chat.js";
-import { canvasState, setView, zoomToFit } from "./canvas/canvas.js";
+import { canvasState, highlight, setView, zoomToFit } from "./canvas/canvas.js";
 import { boot, bridge, laidOut } from "./scene.js";
 import { store, type Tab } from "./store.js";
 import { applyTheme, setSetting } from "./settings.js";
@@ -23,6 +23,7 @@ if (historyUrl) {
 await boot();
 const firstScene = await laidOut();
 bridge.onAgentEvent(handleAgentEvent);
+bridge.onHighlight((h) => highlight(h.ids, h.note, h.who));
 // The host knows the selection, for outside agents (MCP get_app_state).
 let sentSelection = store.get().selection;
 bridge.selection(sentSelection);
