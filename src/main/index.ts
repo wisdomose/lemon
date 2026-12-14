@@ -235,12 +235,13 @@ async function main() {
     const editor = editorOf(e);
     if (!editor) return new Uint8Array();
     try {
-      await editor.ready;
+      return await editor.docState();
     } catch {
       return new Uint8Array();
     }
-    return Y.encodeStateAsUpdate(editor.doc);
   });
+  // The document's text, measured while the window started (text/measure-ahead.ts).
+  ipcMain.handle("doc:measured-text", async (e) => (await editorOf(e)?.measuredText()) ?? { keys: [], sizes: new Float64Array() });
   // A picture's bytes, read from beside the file when the window draws it.
   ipcMain.handle("picture:read", async (e, url: string) => {
     const editor = editorOf(e);

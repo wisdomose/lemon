@@ -357,6 +357,8 @@ function getReachSpatial(s: Scene, bounds: Bounds): SpatialIndex<TreeNode> {
 }
 
 // ---- Hit testing ----------------------------------------------------------------------------------
+/** Frames narrower than this (page units) had no label in the last frame drawn (a crowded view), so none to click. */
+let hiddenLabelsBelow = 0;
 /** The top-level frame whose name label is at page (x, y): clicking a label selects its frame. */
 export function labelAt(x: number, y: number): string | null {
   const s = currentScene();
@@ -368,7 +370,7 @@ export function labelAt(x: number, y: number): string | null {
   for (let i = candidates.length - 1; i >= 0; i--) {
     const f = candidates[i]!;
     const b = s.boxes.get(f.id);
-    if (b && labelHit(f, b, x, y)) return f.id;
+    if (b && b.w >= hiddenLabelsBelow && labelHit(f, b, x, y)) return f.id;
   }
   return null;
 }
@@ -450,6 +452,8 @@ const KIND_W = 19;
 const leadOf = (f: TreeNode) => (f.props.placeholder ? SPARKLE_W : f.instance || f.props.reusable ? KIND_W : 0);
 /** The narrowest a label gets on a small frame: room for a letter or two and "…" (as Pen's "La…"). */
 const LABEL_MIN_W = 24;
+/** More labelled frames in view than this, and the ones too small for a label go without (see draw). */
+const CROWDED_LABELS = 24;
 
 /** A frame's label as drawn: one line, cut with "…" to the frame's width on screen (as in Pen). */
 function labelParagraph(f: TreeNode, b: Box, color: string) {
@@ -581,10 +585,18 @@ function draw() {
           if (frame.props.placeholder) drawGenerating(canvas, s.boxes.get(frame.id));
         }
         const selSet = st.selection.length > 1 ? new Set(st.selection) : undefined;
+        // In a crowded view, a frame narrower on screen than the shortest label ("S…") gets no label
+        // unless it is selected or pointed at: thousands of such labels would only pile on each other,
+        // and drawing them costs whole seconds a frame.
+        const crowded = visibleLabelFrames.length > CROWDED_LABELS;
+        const minW = LABEL_MIN_W / view.zoom;
+        hiddenLabelsBelow = crowded ? minW : 0;
         for (const frame of visibleLabelFrames) {
           if (hasLabel(frame)) {
             const lit = selSet ? selSet.has(frame.id) : st.selection[0] === frame.id;
-            drawLabel(canvas, frame, s.boxes.get(frame.id), lit || st.hover === frame.id);
+            const b = s.boxes.get(frame.id);
+            if (crowded && b && b.w < minW && !lit && st.hover !== frame.id) continue;
+            drawLabel(canvas, frame, b, lit || st.hover === frame.id);
           }
         }
       }

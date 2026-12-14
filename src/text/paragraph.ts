@@ -91,13 +91,22 @@ const num = (v: unknown, vars: Vars, fallback: number) => {
 };
 
 const MAX_CACHED = 16384;
-const METRICS_CACHED = 65536;
+const METRICS_CACHED = 131072;
 const STYLE_CACHED = 4096;
 const MEASURE_COLOR: RGBA = [0, 0, 0, 1];
 
 export interface TextMetrics {
   width: number;
   height: number;
+}
+
+/**
+ * Measurements of text taken elsewhere (the host measures a document's text while its window starts):
+ * cache keys, and each one's width and height in `sizes` (two numbers a key).
+ */
+export interface MeasuredText {
+  keys: string[];
+  sizes: Float64Array;
 }
 
 /** What a paragraph says and how (one style for all of it), for drawing it as text elsewhere (an SVG export). */
@@ -120,6 +129,37 @@ export class TextEngine {
   private fwByProps = new WeakMap<Vars, WeakMap<NodeProps, { w: number; wm: number; m: TextMetrics }>>();
   private readonly measureColor4f: Float32Array;
   private infos = new WeakMap<Paragraph, ParagraphInfo>();
+
+  /** Every measurement this engine holds (see `MeasuredText`). */
+  measured(): MeasuredText {
+    const keys = [...this.metricsCache.keys()];
+    const sizes = new Float64Array(keys.length * 2);
+    let i = 0;
+    for (const m of this.metricsCache.values()) {
+      sizes[i++] = m.width;
+      sizes[i++] = m.height;
+    }
+    return { keys, sizes };
+  }
+
+  /** Takes measurements from elsewhere, as many as the cache holds (those it already has stay). */
+  addMeasured(m: MeasuredText): void {
+    const n = Math.min(m.keys.length, Math.floor(m.sizes.length / 2), METRICS_CACHED - this.metricsCache.size);
+    for (let i = 0; i < n; i++) {
+      const k = m.keys[i]!;
+      if (!this.metricsCache.has(k)) this.metricsCache.set(k, { width: m.sizes[2 * i]!, height: m.sizes[2 * i + 1]! });
+    }
+  }
+
+  /** The text and face a measurement's key stands for (see measureText). */
+  static measuredFace(key: string): { text: string; face: FontFace } | undefined {
+    const parts = key.split("\0");
+    if (parts.length !== 6 && parts.length !== 8) return undefined;
+    const [text, family, flags] = parts as [string, string, string];
+    const f = Number(flags);
+    if (!family || !Number.isInteger(f)) return undefined;
+    return { text, face: { family, weight: f >> 3, italic: (f & 4) !== 0 } };
+  }
 
   /** What `p` (one of this engine's paragraphs) says and how. */
   info(p: Paragraph): ParagraphInfo | undefined {
