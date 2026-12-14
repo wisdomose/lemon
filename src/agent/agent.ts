@@ -28,9 +28,15 @@ import { claudeContent, type Attachment } from "./attachments.js";
 import { runOpenAICompat } from "./openai.js";
 import { connectServers } from "./mcp-client.js";
 import type { ResolvedProvider } from "./providers.js";
+import { claudeError, claudeOption } from "./programs.js";
+import { TOOLS } from "../mcp/tools.js";
 
 const TOOL_NAME = `mcp__${PRODUCT.slug}__execute`;
 const BROWSER_TOOL_NAME = `mcp__${PRODUCT.slug}__browser`;
+const HIGHLIGHT_TOOL_NAME = `mcp__${PRODUCT.slug}__highlight`;
+/** The agents' highlight tool: the same as outside agents' (mcp/tools.ts), for this document. */
+const HIGHLIGHT_DESCRIPTION = TOOLS.highlight.description;
+const highlightSchema = z.object({ nodeIds: TOOLS.highlight.inputSchema.nodeIds, note: TOOLS.highlight.inputSchema.note });
 /** Where the numbers of the cards for an added server's tools start (apart from the canvas steps). */
 const SERVER_STEP_BASE = 100_000;
 /** A browser call's card in the chat (as in Pen). */
@@ -76,6 +82,8 @@ export type AgentEvent =
   | { type: "step-start"; index: number; title: string }
   | { type: "step-end"; step: StepRecord; detail: StepDetail; focus?: ExecuteResult["focus"]; frames: string[] }
   | { type: "text"; text: string; streamId?: string }
+  /** The agent points the person at elements (its highlight tool): the view goes to them. */
+  | { type: "highlight"; ids: string[]; note?: string }
   /** A design is done and the agent goes on to the next variation ("Let it cook"); `seconds` is how long the last one took. */
   | { type: "iterating"; seconds: number }
   | { type: "done"; stats: AgentStats }
@@ -452,6 +460,16 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
     lastActivity = performance.now();
     return { content: r.content, ...(r.ok ? {} : { isError: true }) };
   };
+  const highlightCall = async ({ nodeIds, note }: z.infer<typeof highlightSchema>) => {
+    const nodes = nodesOf(o.doc);
+    const ids = [...new Set(nodeIds)].filter((id) => nodes.has(id));
+    lastActivity = performance.now();
+    if (!ids.length) return { content: [{ type: "text" as const, text: `None of those ids are in the document: ${nodeIds.join(", ")}.` }], isError: true };
+    const text = note?.trim();
+    emit({ type: "highlight", ids, ...(text ? { note: text } : {}) });
+    const missing = nodeIds.filter((id) => !nodes.has(id));
+    return { content: [{ type: "text" as const, text: `Showing ${ids.length} element${ids.length === 1 ? "" : "s"} to the person.${missing.length ? ` Not found: ${missing.join(", ")}.` : ""}` }] };
+  };
   const abort = new AbortController();
   o.signal?.addEventListener("abort", () => abort.abort(), { once: true });
   const cwd = join(tmpdir(), `${PRODUCT.slug}-agent`);
@@ -538,6 +556,7 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
           ...(o.browser
             ? { browser: { description: BROWSER_DESCRIPTION, inputSchema: z.toJSONSchema(browserSchema), call: (input) => browserCall(browserSchema.parse(input)) } satisfies CodexTool }
             : {}),
+          highlight: { description: HIGHLIGHT_DESCRIPTION, inputSchema: z.toJSONSchema(highlightSchema), call: (input) => highlightCall(highlightSchema.parse(input)) },
         },
         onText: (text, streamId) => { emit({ type: "text", text, streamId }); lastActivity = performance.now(); },
         onServerTool: (e) => ("tool" in e ? serverToolStart(e.id, e.tool, e.input) : serverToolEnd(e.id, e.ok, e.content)),
@@ -570,6 +589,7 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
           ...(o.browser
             ? { browser: { description: BROWSER_DESCRIPTION, inputSchema: z.toJSONSchema(browserSchema), call: (input) => browserCall(browserSchema.parse(input)) } satisfies CodexTool }
             : {}),
+          highlight: { description: HIGHLIGHT_DESCRIPTION, inputSchema: z.toJSONSchema(highlightSchema), call: (input) => highlightCall(highlightSchema.parse(input)) },
         },
         serverTools: servers.tools,
         onServerTool: (e) => ("tool" in e ? serverToolStart(e.id, e.tool, e.input) : serverToolEnd(e.id, e.ok, e.content)),
@@ -588,7 +608,8 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
       const effort = o.effort === "low" || o.effort === "medium" || o.effort === "high" || o.effort === "xhigh" || o.effort === "max" ? o.effort : undefined;
       const executeTool = tool("execute", toolDescription, toolSchema.shape, executeCall);
       const browserTool = o.browser ? [tool("browser", BROWSER_DESCRIPTION, browserSchema.shape, browserCall)] : [];
-      const server = createSdkMcpServer({ name: PRODUCT.slug, version: "0.0.1", tools: [executeTool, ...browserTool] });
+      const highlightTool = tool("highlight", HIGHLIGHT_DESCRIPTION, highlightSchema.shape, highlightCall, { annotations: { readOnlyHint: true } });
+      const server = createSdkMcpServer({ name: PRODUCT.slug, version: "0.0.1", tools: [executeTool, ...browserTool, highlightTool] });
       // With variations to come, the conversation stays open and each next message is sent when the
       // design before it is done (undefined ends it). A turn can end before the conversation asks for
       // its next message, so what's sent waits in a queue. Attachments need a message of blocks, which
@@ -609,6 +630,7 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
       for await (const m of query({
         prompt: streamed ? turns() : message,
         options: {
+          ...claudeOption(),
           model: apiModel,
           ...(effort ? { effort } : {}),
           ...(o.provider ? { env: providerEnv(o.provider) } : {}),
@@ -617,7 +639,7 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
           // The person's servers from Settings → MCP, beside the canvas tools; every tool of theirs is allowed.
           mcpServers: { ...forClaude(personServers), [PRODUCT.slug]: server },
           strictMcpConfig: true, // ignore MCP servers configured on this machine
-          allowedTools: [TOOL_NAME, ...(o.browser ? [BROWSER_TOOL_NAME] : []), ...serverNames(personServers).map((n) => `mcp__${n}`)],
+          allowedTools: [TOOL_NAME, HIGHLIGHT_TOOL_NAME, ...(o.browser ? [BROWSER_TOOL_NAME] : []), ...serverNames(personServers).map((n) => `mcp__${n}`)],
           permissionMode: "dontAsk", // anything not allowed above is refused, never asked
           settingSources: [], // ignore the person's Claude settings and memory files
           persistSession: false,
@@ -634,7 +656,7 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
               thought();
               emit({ type: "text", text: block.text });
               lastActivity = performance.now();
-            } else if (block.type === "tool_use" && block.name.startsWith("mcp__") && block.name !== TOOL_NAME && block.name !== BROWSER_TOOL_NAME) {
+            } else if (block.type === "tool_use" && block.name.startsWith("mcp__") && block.name !== TOOL_NAME && block.name !== BROWSER_TOOL_NAME && block.name !== HIGHLIGHT_TOOL_NAME) {
               // mcp__<server>__<tool>: the card is titled with the tool's own name, as in Pen.
               serverToolStart(block.id, block.name.replace(/^mcp__.+?__/, ""), block.input);
             }
@@ -663,9 +685,10 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
         }
       }
     }
-  } catch (e) {
-    emit({ type: "error", message: e instanceof Error ? e.message : String(e) });
-    stats.reply = stats.reply || `Error: ${e instanceof Error ? e.message : String(e)}`;
+  } catch (caught) {
+    const e = claudeError(caught);
+    emit({ type: "error", message: e.message });
+    stats.reply = stats.reply || `Error: ${e.message}`;
   }
   // Steps whose call never came (the run stopped while the agent was writing): remove what landed.
   for (const run of live.values()) await run.cancel();
