@@ -4,6 +4,7 @@ import type { Bridge } from "../renderer/bridge.js";
 
 const bridge: Bridge = {
   docState: () => ipcRenderer.invoke("doc:state"),
+  measuredText: () => ipcRenderer.invoke("doc:measured-text"),
   onDocUpdate: (fn) => {
     ipcRenderer.on("doc:update", (_e, update: Uint8Array) => fn(update));
   },

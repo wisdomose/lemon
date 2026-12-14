@@ -50,14 +50,22 @@ export function edit(fn: () => void): void {
 /** Every font family the window can use (Google Fonts and the icon fonts), for the font picker. */
 export let fontFamilies: string[] = [];
 
+/** The longest the window waits, once it has the document, for the host's measurements of its text. */
+const MEASURED_WAIT_MS = 4000;
+
 export async function boot(): Promise<void> {
-  const catalogue = await bridge.fontCatalogue();
-  fontFamilies = Object.keys(catalogue).sort((a, b) => a.localeCompare(b));
-  engine = await createEngine({ styles: (f) => catalogue[f], load: (face) => bridge.loadFont(face) }, () => wasmUrl);
-  const [regular, semibold] = await Promise.all([selawik400, selawik600].map((u) => fetch(u).then((r) => r.arrayBuffer())));
-  engine.fonts.addLocal({ family: CANVAS_UI_FONT, weight: 400, italic: false }, regular!);
-  engine.fonts.addLocal({ family: CANVAS_UI_FONT, weight: 600, italic: false }, semibold!);
-  await engine.fonts.ensure([{ family: DEFAULT_FONT, weight: 400, italic: false }]);
+  // The document is asked for first: it travels, and is applied, while CanvasKit and the fonts start.
+  const state = bridge.docState();
+  const started = (async () => {
+    const catalogue = await bridge.fontCatalogue();
+    fontFamilies = Object.keys(catalogue).sort((a, b) => a.localeCompare(b));
+    engine = await createEngine({ styles: (f) => catalogue[f], load: (face) => bridge.loadFont(face) }, () => wasmUrl);
+    const [regular, semibold] = await Promise.all([selawik400, selawik600].map((u) => fetch(u).then((r) => r.arrayBuffer())));
+    engine.fonts.addLocal({ family: CANVAS_UI_FONT, weight: 400, italic: false }, regular!);
+    engine.fonts.addLocal({ family: CANVAS_UI_FONT, weight: 600, italic: false }, semibold!);
+    await engine.fonts.ensure([{ family: DEFAULT_FONT, weight: 400, italic: false }]);
+  })();
+  started.catch(() => undefined); // awaited below; not unhandled meanwhile
 
   // A script's new output is laid out and drawn again, as a change to the document is.
   onScriptOutput((id) => {
@@ -73,7 +81,16 @@ export async function boot(): Promise<void> {
     } else if (!changed.size) return;
     tree.mark(changed);
   });
-  Y.applyUpdate(doc, await bridge.docState(), LOAD_ORIGIN);
+  const loaded = await state;
+  // Asked for before the document is applied: the host has been measuring its text meanwhile.
+  // Not waited for long: whatever the host hasn't measured by then, this window measures itself.
+  const measured = bridge.measuredText
+    ? Promise.race([bridge.measuredText().catch(() => undefined), new Promise<undefined>((r) => setTimeout(r, MEASURED_WAIT_MS))])
+    : undefined;
+  Y.applyUpdate(doc, loaded, LOAD_ORIGIN);
+  await started;
+  const m = await measured;
+  if (m?.keys.length) engine.text.addMeasured(m);
   store.set({ file: await bridge.fileInfo() });
   bridge.onFileInfo((file) => store.set({ file }));
   // The host sends changes as they come (at most one merged update a frame); they are applied together

@@ -29,6 +29,10 @@ import { BrowserPages } from "./browser-pages.js";
 import { Scripts } from "./scripts.js";
 import { Comments } from "./comments.js";
 import { Debounced, UpdateBatcher } from "./coalesce.js";
+import { IncrementalTree } from "../doc/incremental.js";
+import { getVars } from "../doc/store.js";
+import { measureAhead } from "../text/measure-ahead.js";
+import type { MeasuredText } from "../text/paragraph.js";
 
 /** How long after a change the file is written. */
 const SAVE_AFTER_MS = 1000;
@@ -217,12 +221,57 @@ export class Editor implements FileTab {
     this.ready = this.loadInitial(path, seed, fromWindow).then(() => {
       if (this.closed) return;
       docLoaded = true;
+      // The window shapes the same text again unless it is measured here while it starts (big files).
+      this.measuring = this.measureText();
       if (pageLoaded) scheduleSyncPage();
       if (seed && this.path) {
         this.dirty = true;
         void this.flush();
       }
     });
+  }
+
+  /** Resolved once the window has been sent the document (see docState). */
+  private readonly stateSent = (() => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => (resolve = r));
+    return { promise, resolve };
+  })();
+
+  /** The document as an update, for the window to start from. */
+  async docState(): Promise<Uint8Array> {
+    await this.ready;
+    const state = Y.encodeStateAsUpdate(this.doc);
+    this.stateSent.resolve();
+    return state;
+  }
+
+  /** The document's text measured for the window as it starts (see text/measure-ahead.ts), until it takes it. */
+  private measuring: Promise<MeasuredText> | undefined;
+
+  private async measureText(): Promise<MeasuredText> {
+    const none: MeasuredText = { keys: [], sizes: new Float64Array() };
+    try {
+      // The window's document goes first: it waits for that, and only then for this (or up to a second,
+      // for a window that asks late).
+      await Promise.race([this.stateSent.promise, new Promise((r) => setTimeout(r, 1000))]);
+      await new Promise((r) => setTimeout(r, 16));
+      if (this.closed) return none;
+      const tree = new IncrementalTree(this.doc).build();
+      return await measureAhead(this.shared.engine, tree, getVars(this.doc), () => this.closed);
+    } catch (e) {
+      this.shared.log(`measuring text ahead failed: ${e instanceof Error ? e.message : String(e)}`);
+      return none;
+    }
+  }
+
+  /** The text measured for the window as it opens, once (later asks, a reloaded window, get none). */
+  async measuredText(): Promise<MeasuredText> {
+    const none: MeasuredText = { keys: [], sizes: new Float64Array() };
+    await this.ready.catch(() => undefined);
+    const m = this.measuring;
+    this.measuring = undefined;
+    return m ? await m : none;
   }
 
   private async loadInitial(path: string | undefined, seed: Seed | undefined, fromWindow: PersonChange): Promise<void> {
