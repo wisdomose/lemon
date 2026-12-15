@@ -8,7 +8,8 @@
 //
 // The 10,000-screen design (scripts/screens-design.ts), made in .cache/bench on the first run:
 //   npm run bench:10k                       (on Linux without a display: xvfb-run -a npm run bench:10k)
-//   tsx scripts/bench-design.ts --screens 2000   (any number of screens)
+//   npm run bench:10k-pages                 the same on 10 pages of 1,000 screens (the first page shown)
+//   tsx scripts/bench-design.ts --screens 2000 [--pages 4]   (any number of screens and pages)
 import { spawn } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -124,6 +125,7 @@ const { values } = parseArgs({
     files: { type: "string" },
     // The generated N-screen design instead of --dir/--files (made in .cache/bench if not there yet).
     screens: { type: "string" },
+    pages: { type: "string" },
   },
   strict: false,
 });
@@ -132,7 +134,7 @@ const { values } = parseArgs({
 const rawArgv = process.argv.slice(2);
 const bareJsonFlag = rawArgv.includes("--json") && (typeof values.json !== "string" || values.json.startsWith("--"));
 
-const screensFile = typeof values.screens === "string" ? ensureScreensDesign(Number(values.screens)) : undefined;
+const screensFile = typeof values.screens === "string" ? ensureScreensDesign({ screens: Number(values.screens), pages: Number(values.pages ?? 1) }) : undefined;
 if (screensFile) {
   values.dir = BENCH_DIR;
   values.files = basename(screensFile);
