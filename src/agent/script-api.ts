@@ -188,7 +188,7 @@ export class ScriptSession {
   private aimAt(id: string, created: boolean, keys: string[] = []): void {
     if (!created) {
       if (keys.length && keys.every((k) => k === "placeholder")) return;
-      for (let n = this.working?.id; n && n !== ROOT_ID; n = store.parentOf(this.doc, n)) if (n === id) return;
+      for (let n = this.working?.id; n && !store.isTopParent(this.doc, n); n = store.parentOf(this.doc, n)) if (n === id) return;
     }
     this.working = { id, created };
   }
@@ -235,7 +235,7 @@ export class ScriptSession {
 
   private topLevelOf(id: string): string {
     let cur = id;
-    for (let p = store.parentOf(this.doc, cur); p && p !== ROOT_ID; p = store.parentOf(this.doc, cur)) cur = p;
+    for (let p = store.parentOf(this.doc, cur); p && !store.isTopParent(this.doc, p); p = store.parentOf(this.doc, cur)) cur = p;
     return cur;
   }
 
@@ -271,6 +271,9 @@ export class ScriptSession {
     const maxDepth = visiting ? Infinity : typeof o.depth === "number" ? o.depth : 3;
     const { tree, boxes, vars } = this.measured();
     const doc = this.doc;
+    // The document reads as the page being worked on (the current page), as before pages.
+    const top = path === ROOT_ID;
+    if (top) path = tree.id;
     const start = findNode(tree, path);
     if (!start) throw new Error(`Get: no node "${path}".`);
     const resolveIn = (v: unknown, vs: Vars): unknown => {
@@ -287,7 +290,7 @@ export class ScriptSession {
     };
     const problems = (id: string, parent?: string) => {
       const b = boxes.get(id);
-      const p = parent && parent !== ROOT_ID ? boxes.get(parent) : undefined;
+      const p = parent && !store.isTopParent(doc, parent) ? boxes.get(parent) : undefined;
       if (!b || !p) return undefined;
       const fully = b.x >= p.x + p.w || b.y >= p.y + p.h || b.x + b.w <= p.x || b.y + b.h <= p.y;
       if (fully) return "fully clipped";
@@ -316,12 +319,14 @@ export class ScriptSession {
       if (pr) node.__problems = pr;
       return node;
     };
-    const parent = path === ROOT_ID ? undefined : store.parentOf(doc, path);
-    const startVars = path === ROOT_ID ? vars : themedAt(tree, path, vars);
+    const parent = top || start === tree ? undefined : store.parentOf(doc, path);
+    const startVars = top || start === tree ? vars : themedAt(tree, path, vars);
     const out = asPen(start, parent, startVars);
-    if (path === ROOT_ID) {
+    if (top) {
       out.type = "document";
+      out.id = ROOT_ID;
       delete out.layout;
+      delete out.name;
     }
     return out;
   }

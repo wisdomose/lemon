@@ -2,7 +2,7 @@
 // picker, and dropping picture files onto the canvas, where each becomes an image the size of the
 // picture (no wider than MAX_SIDE), in the frame it was dropped on.
 import { pictureUrl, putAsset } from "../doc/assets.js";
-import { ROOT_ID, type ImageFill, type PenNode } from "../doc/schema.js";
+import { isCanvasRoot, type ImageFill, type PenNode } from "../doc/schema.js";
 import * as docStore from "../doc/store.js";
 import type { PictureSource } from "./ui/ColourPicker.js";
 import { flowSlot, flows, frameAt } from "./canvas/place.js";
@@ -97,7 +97,7 @@ export async function placePictures(files: File[], x: number, y: number, centred
       const spec: PenNode = { type: "rectangle", name: p.name, ...fitted(p), fill: { type: "image", url: p.url, mode: "cover" } };
       if (flows(container)) ids.push(docStore.insert(doc, container.id, spec, flowSlot(s, container, x, y).index));
       else {
-        const cb = container.id === ROOT_ID ? { x: 0, y: 0 } : s.boxes.get(container.id)!;
+        const cb = isCanvasRoot(container) ? { x: 0, y: 0 } : s.boxes.get(container.id)!;
         ids.push(docStore.insert(doc, container.id, { ...spec, x: Math.round(left - cb.x), y: Math.round(y - cb.y) }));
         left += (spec.width as number) + 20;
       }

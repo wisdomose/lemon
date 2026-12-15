@@ -7,7 +7,7 @@
 import type * as Y from "yjs";
 import { ROOT_ID, type NodeProps, type NodeType, type TreeNode } from "./schema.js";
 import { LOAD_ORIGIN } from "./live.js";
-import { EMPTY_CHILDREN, expandInstance, nodesOf, toTree, type Overrides, type TreeIndex } from "./store.js";
+import { EMPTY_CHILDREN, currentPage, expandInstance, nodesOf, pickVariant, toTree, treeType, type Overrides, type TreeIndex } from "./store.js";
 
 const EMPTY_IDS: readonly string[] = [];
 
@@ -188,7 +188,7 @@ export class IncrementalTree {
         refData.set(id, { props: curProps as NodeProps, overrides: curOverrides, of });
       } else {
         if (curRef !== undefined) curProps.ref = curRef;
-        prebuilt.set(id, { id, type: curType!, props: curProps as NodeProps, children: EMPTY_CHILDREN });
+        prebuilt.set(id, { id, type: treeType(curType!), props: curProps as NodeProps, children: EMPTY_CHILDREN });
       }
     });
 
@@ -266,12 +266,12 @@ export class IncrementalTree {
       const main = mainTree(rd.of);
       const node = !main
         ? { id, type: "frame" as const, props: rd.props, children: EMPTY_CHILDREN, instance: rd.of }
-        : expandInstance(main, id, rd.props, rd.overrides, rd.of, fillIds.get(id), replacements.get(id), build);
+        : expandInstance(pickVariant(main, rd.props.variant), id, rd.props, rd.overrides, rd.of, fillIds.get(id), replacements.get(id), build);
       prev.set(id, node);
       return node;
     };
 
-    return build(ROOT_ID);
+    return build(currentPage(this.doc));
   }
 
   private patchIncremental(nodes: Y.Map<Y.Map<unknown>>, dirty: Set<string>): Set<string> {
@@ -446,7 +446,7 @@ export class IncrementalTree {
       tree = this.rebuildAndBuildFull(nodes);
     } else {
       const rebuild = this.patchIncremental(nodes, this.dirty as Set<string>);
-      tree = toTree(this.doc, ROOT_ID, {
+      tree = toTree(this.doc, currentPage(this.doc), {
         prev: this.prev,
         rebuild,
         made: this.prev,

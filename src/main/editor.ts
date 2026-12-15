@@ -10,6 +10,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import * as Y from "yjs";
 import { LOAD_ORIGIN, PersonChange, REPAIR, agentClientId, repairTree, touchesTree } from "../doc/live.js";
+import { onlyView } from "../doc/store.js";
 import { PRODUCT } from "../product.js";
 import type { Engine } from "../engine.js";
 import type { Sandbox } from "../sandbox/sandbox.js";
@@ -299,6 +300,8 @@ export class Editor implements FileTab {
       if (origin !== fromWindow) this.toWindow.push(update);
       // Saved pictures leaving the document: nothing to repair, follow or save.
       if (origin === PICTURES_SAVED) return;
+      // Showing another page changes nothing in the file.
+      if (onlyView(this.doc, tr)) return;
       // Concurrent edits can leave nodes inside a deleted frame, or two frames inside each other: only
       // a change that deleted, moved or added a node can.
       if (origin !== REPAIR && touchesTree(this.doc, tr)) repairTree(this.doc);

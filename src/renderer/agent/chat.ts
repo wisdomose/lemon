@@ -4,8 +4,7 @@ import type { TaggedEvent } from "../../agent/team.js";
 import { AGENTS, modelLabel } from "../../agent/models.js";
 import { hideCursor, highlight, moveCursor, schedule, zoomToFit } from "../canvas/canvas.js";
 import { bridge, currentScene, doc, laidOut } from "../scene.js";
-import { childIds } from "../../doc/store.js";
-import { ROOT_ID } from "../../doc/schema.js";
+import { childIds, currentPage } from "../../doc/store.js";
 import { targetPoint } from "./targets.js";
 import { aimPath } from "./aim.js";
 import { store, type ChatItem, type EditorState, type Session } from "../store.js";
@@ -77,7 +76,7 @@ const ITERATING = "Iterating more on the design…";
 
 /** The first time the agent adds a top-level frame, fits the view to it once it can be laid out (its fonts may still be loading). */
 function fitNewFrame(id: string, run: Run): void {
-  if (!run.framesBefore || childIds(doc, ROOT_ID).every((f) => run.framesBefore!.has(f))) return;
+  if (!run.framesBefore || childIds(doc, currentPage(doc)).every((f) => run.framesBefore!.has(f))) return;
   run.framesBefore = undefined;
   // A conversation running out of sight doesn't move the view.
   if (id === currentId) void laidOut().then(() => zoomToFit());
@@ -122,7 +121,7 @@ export function handleAgentEvent(e: TaggedEvent, runId: string = currentId): voi
   const who = { agent: agent ?? 0, ...AGENTS[agent ?? 0]! };
   switch (e.type) {
     case "team-started":
-      run.framesBefore = new Set(childIds(doc, ROOT_ID));
+      run.framesBefore = new Set(childIds(doc, currentPage(doc)));
       run.landed.clear();
       run.team = true;
       update(id, (s) => ({ agentStatus: "planning", session: s.session ?? e.prompt }));
@@ -142,10 +141,10 @@ export function handleAgentEvent(e: TaggedEvent, runId: string = currentId): voi
       // An agent of a team (its events carry its place), even if the team's own start went unseen.
       if (agent !== undefined && !run.team) {
         run.team = true;
-        run.framesBefore = new Set(childIds(doc, ROOT_ID));
+        run.framesBefore = new Set(childIds(doc, currentPage(doc)));
         update(id, (s) => ({ agentStatus: "planning", session: s.session ?? e.prompt }));
       } else if (!run.team) {
-        run.framesBefore = new Set(childIds(doc, ROOT_ID));
+        run.framesBefore = new Set(childIds(doc, currentPage(doc)));
         run.landed.clear();
         update(id, (s) => ({ agentStatus: "planning", session: s.session ?? e.prompt }));
       }

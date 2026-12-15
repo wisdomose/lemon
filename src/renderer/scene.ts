@@ -162,6 +162,8 @@ let cachedVars: Vars | undefined;
 let baseSpatial: { spatial: SpatialIndex<TreeNode>; tops: readonly TreeNode[]; boxes: Boxes } | undefined;
 /** Fonts arrived: lay out again, though the tree is the same. */
 let relayout = false;
+/** The last layout waited for fonts: the scene is still the one before (another page's, say). */
+let behind = false;
 let loadingFonts = false;
 const waiting = new Set<() => void>();
 
@@ -218,7 +220,11 @@ function resolveSpatial(root: TreeNode, boxes: Boxes): SpatialIndex<TreeNode> {
 
 /** The current scene, or the previous one while fonts for the new one load (`onReady` fires after). */
 export function currentScene(onReady?: () => void): Scene | undefined {
-  if (scene && !tree.stale && !relayout) return scene;
+  if (scene && !tree.stale && !relayout) {
+    // Still the scene from before, while fonts load for the new one: hear when they have.
+    if (behind && onReady) waiting.add(onReady);
+    return scene;
+  }
   const root = tree.build();
   const vars = (cachedVars ??= getVars(doc));
   try {
@@ -238,8 +244,10 @@ export function currentScene(onReady?: () => void): Scene | undefined {
       spatial,
     };
     relayout = false;
+    behind = false;
   } catch (e) {
     if (!(e instanceof FontsNeeded)) throw e;
+    behind = true;
     if (onReady) waiting.add(onReady);
     if (!loadingFonts) {
       loadingFonts = true;
@@ -264,7 +272,7 @@ export async function laidOut(): Promise<Scene> {
     let ready!: () => void;
     const fontsLoaded = new Promise<void>((r) => (ready = r));
     const s = currentScene(ready);
-    if (s && !tree.stale && !relayout) return s;
+    if (s && !tree.stale && !relayout && !behind) return s;
     await fontsLoaded;
   }
 }
