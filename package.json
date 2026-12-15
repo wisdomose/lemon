@@ -14,6 +14,8 @@
     "cli": "vite build -c cli.vite.config.ts --logLevel warn && cargo run -q --manifest-path cli/Cargo.toml --",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "design:10k": "tsx scripts/gen-screens.ts --screens 10000",
+    "bench:10k": "tsx scripts/bench-design.ts --screens 10000",
     "postinstall": "install-electron"
   },
   "dependencies": {

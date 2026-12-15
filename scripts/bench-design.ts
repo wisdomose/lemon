@@ -4,9 +4,11 @@
 // Usage:
 //   ./node_modules/.bin/tsx scripts/bench-design.ts --dir <design-dir> [--baseline <json-file>] [--json [<out-file>]] [--quick]
 //
-// Any design: --files a.pen,b.pen benchmarks those files of --dir (the edit suite on the first). For a
-// 10,000-screen design: tsx scripts/gen-screens.ts --out <dir>, then under xvfb-run on Linux
-//   tsx scripts/bench-design.ts --dir <dir> --files screens-10000.pen
+// Any design: --files a.pen,b.pen benchmarks those files of --dir (the edit suite on the first).
+//
+// The 10,000-screen design (scripts/screens-design.ts), made in .cache/bench on the first run:
+//   npm run bench:10k                       (on Linux without a display: xvfb-run -a npm run bench:10k)
+//   tsx scripts/bench-design.ts --screens 2000   (any number of screens)
 import { spawn } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,6 +27,7 @@ import * as layoutMod from "../src/layout/layout.js";
 import type { FontFace } from "../src/text/fonts.js";
 import { sceneBounds, type BoundsCache } from "../src/render/damage.js";
 import { screenshot } from "../src/render/screenshot.js";
+import { BENCH_DIR, ensureScreensDesign } from "./screens-design.js";
 
 interface FrameStats {
   frames: number;
@@ -119,6 +122,8 @@ const { values } = parseArgs({
     // Comma-separated .pen names in --dir: benchmarks only these (node and window), runs the edit suite
     // on the first, and exports a stratified sample instead of every frame.
     files: { type: "string" },
+    // The generated N-screen design instead of --dir/--files (made in .cache/bench if not there yet).
+    screens: { type: "string" },
   },
   strict: false,
 });
@@ -127,7 +132,12 @@ const { values } = parseArgs({
 const rawArgv = process.argv.slice(2);
 const bareJsonFlag = rawArgv.includes("--json") && (typeof values.json !== "string" || values.json.startsWith("--"));
 
-if (!values.dir || typeof values.dir !== "string") throw new Error("--dir <design-dir> is required");
+const screensFile = typeof values.screens === "string" ? ensureScreensDesign(Number(values.screens)) : undefined;
+if (screensFile) {
+  values.dir = BENCH_DIR;
+  values.files = basename(screensFile);
+}
+if (!values.dir || typeof values.dir !== "string") throw new Error("--dir <design-dir> or --screens <n> is required");
 
 const designDir = resolve(values.dir);
 const here = resolve(import.meta.dirname, "..");
