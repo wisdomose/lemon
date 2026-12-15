@@ -186,10 +186,11 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await page.evaluate(`(async () => {
       window.lemon = { scene: await import("/scene.ts"), store: await import("/store.ts"), canvas: await import("/canvas/canvas.ts"), present: await import("/present.ts") };
     })()`);
-    // The drawing engine starts after the page: wait for it, then for the document.
+    // The drawing engine starts after the page: wait for it, then for the document, then for the editor
+    // (mounted once the document is laid out, its key shortcuts listening only after that: data-ready).
     await page.waitForFunction(() => {
       const { scene } = (window as unknown as W).lemon;
-      return !!scene.engine && (scene.currentScene()?.tree.children.length ?? 0) > 0;
+      return !!scene.engine && (scene.currentScene()?.tree.children.length ?? 0) > 0 && document.body.dataset.ready === "1";
     });
     return async () => {
       await page.close();
