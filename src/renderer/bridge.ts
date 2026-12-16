@@ -32,6 +32,15 @@ export interface Bridge {
    * page at a time); null when it has them.
    */
   loadPage?(id: string): Promise<Uint8Array | null>;
+  /** A file too big to read whole (doc/on-demand.ts): its pages and what each one's nodes cover; null for others. */
+  huge?(): Promise<{ pages: { id: string; box: { x: number; y: number; w: number; h: number } | null }[] } | null>;
+  /**
+   * This window shows `rect` of page `page` (a huge file): what is there is read into the document.
+   * Resolves, once it is, to boxes (x, y, w, h each) standing for what the document still doesn't hold.
+   */
+  showPart?(page: string, rect: { x: number; y: number; w: number; h: number }): Promise<Float32Array>;
+  /** The boxes standing for what of `rect` the document doesn't hold, at once. */
+  ghosts?(page: string, rect: { x: number; y: number; w: number; h: number }): Promise<Float32Array>;
   onDocUpdate(fn: (update: Uint8Array) => void): void;
   /** Sends a change made in this window to the host's document. */
   pushDocUpdate(update: Uint8Array): void;

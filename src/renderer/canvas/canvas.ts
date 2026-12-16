@@ -36,6 +36,7 @@ import {
   pickMipScale,
 } from "./frame-cache.js";
 import { linksFrom } from "../prototype.js";
+import { drawGhosts, isHuge, pageBox, viewIs } from "../huge.js";
 
 // Overlay look, measured from the reference captures.
 const SELECT = "#3d99ff";
@@ -275,6 +276,9 @@ export function zoomToFit(animate = true, box?: Box, maxZoom = 1): void {
       if (!bx) continue;
       [l, t, r, b] = [Math.min(l, bx.x), Math.min(t, bx.y), Math.max(r, bx.x + bx.w), Math.max(b, bx.y + bx.h)];
     }
+    // A huge file's page: all of it, read or not.
+    const all = pageBox(s.tree.id);
+    if (all) [l, t, r, b] = [Math.min(l, all.x), Math.min(t, all.y), Math.max(r, all.x + all.w), Math.max(b, all.y + all.h)];
     if (l === Infinity) return;
     box = { x: l, y: t, w: r - l, h: b - t };
   }
@@ -539,7 +543,7 @@ function draw() {
   const bg = theme().bg;
   canvas.clear(ck.parseColorString(bg));
   const s = currentScene(schedule);
-  if (s && !fitted && s.tree.children.length) {
+  if (s && !fitted && (s.tree.children.length || pageBox(s.tree.id))) {
     fitted = true;
     zoomToFit(false);
     return draw();
@@ -551,6 +555,11 @@ function draw() {
     view.y = Math.round(view.y * scale) / scale;
     followers.forEach((place) => place());
     more = paintScene(s, scale, bg, t0);
+    // A huge file: boxes for what isn't read yet; the host hears what is in view.
+    if (isHuge()) {
+      drawGhosts(canvas, s.tree.id, scale, view.x, view.y);
+      viewIs(s.tree.id, pageInView(), ck, schedule);
+    }
     // Pictures decoded since the last frame become textures, a few milliseconds' worth.
     if (pictureStore?.pump()) more = true;
     const st = store.get();

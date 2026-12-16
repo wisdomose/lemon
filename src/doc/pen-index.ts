@@ -516,3 +516,122 @@ export function indexPen(bytes: Uint8Array, piece = 1 << 20): PenIndex {
     s.feed(bytes.subarray(at, at + piece));
   return s.done();
 }
+
+/** An index as plain data and its lists' buffers: to pass to another thread, or keep in a file. */
+export interface PackedIndex {
+  meta: {
+    size: number;
+    open: number;
+    close: number;
+    pageIds?: string[];
+    pages: {
+      start: number;
+      end: number;
+      open: number;
+      close: number;
+      length: number;
+      ranks: boolean;
+      keys?: [number, string][];
+    }[];
+  };
+  buffers: ArrayBuffer[];
+}
+
+export function packIndex(idx: PenIndex): PackedIndex {
+  const buffers: ArrayBuffer[] = [];
+  const own = (a: ArrayBufferView) => {
+    const b =
+      a.buffer.byteLength === a.byteLength
+        ? a.buffer
+        : a.buffer.slice(a.byteOffset, a.byteOffset + a.byteLength);
+    buffers.push(b as ArrayBuffer);
+  };
+  const pages = idx.pages.map((p) => {
+    const e = p.nodes.trim();
+    own(e.start);
+    own(e.end);
+    own(e.box);
+    own(e.flags);
+    if (e.ranks) own(e.ranks);
+    return {
+      start: p.start,
+      end: p.end,
+      open: p.open,
+      close: p.close,
+      length: e.length,
+      ranks: !!e.ranks,
+      ...(e.keys ? { keys: [...e.keys] } : {}),
+    };
+  });
+  return {
+    meta: {
+      size: idx.size,
+      open: idx.open,
+      close: idx.close,
+      ...(idx.pageIds ? { pageIds: idx.pageIds } : {}),
+      pages,
+    },
+    buffers,
+  };
+}
+
+export function unpackIndex({ meta, buffers }: PackedIndex): PenIndex {
+  let b = 0;
+  const pages = meta.pages.map((p) => {
+    const e = new Entries();
+    e.start = new Float64Array(buffers[b++]!);
+    e.end = new Float64Array(buffers[b++]!);
+    e.box = new Float32Array(buffers[b++]!);
+    e.flags = new Uint8Array(buffers[b++]!);
+    if (p.ranks) e.ranks = new Float64Array(buffers[b++]!);
+    if (p.keys) e.keys = new Map(p.keys);
+    e.length = p.length;
+    return {
+      start: p.start,
+      end: p.end,
+      open: p.open,
+      close: p.close,
+      nodes: e,
+    };
+  });
+  return {
+    size: meta.size,
+    open: meta.open,
+    close: meta.close,
+    pages,
+    ...(meta.pageIds ? { pageIds: meta.pageIds } : {}),
+  };
+}
+
+/** A packed index as one file's bytes: its meta's length, the meta (JSON), then each buffer's length and bytes. */
+export function indexBytes(p: PackedIndex): Uint8Array[] {
+  const meta = new TextEncoder().encode(JSON.stringify(p.meta));
+  const out: Uint8Array[] = [];
+  const head = new Float64Array([
+    meta.length,
+    p.buffers.length,
+    ...p.buffers.map((x) => x.byteLength),
+  ]);
+  out.push(new Uint8Array(head.buffer), meta);
+  for (const x of p.buffers) out.push(new Uint8Array(x));
+  return out;
+}
+
+export function indexFromBytes(bytes: Uint8Array): PackedIndex {
+  const f = (at: number) =>
+    new DataView(bytes.buffer, bytes.byteOffset + at, 8).getFloat64(0, true);
+  const metaLen = f(0);
+  const n = f(8);
+  const lens = Array.from({ length: n }, (_, i) => f(16 + i * 8));
+  let at = 16 + n * 8;
+  const meta = JSON.parse(
+    new TextDecoder().decode(bytes.subarray(at, at + metaLen)),
+  ) as PackedIndex["meta"];
+  at += metaLen;
+  const buffers = lens.map((len) => {
+    const b = bytes.slice(at, at + len).buffer;
+    at += len;
+    return b;
+  });
+  return { meta, buffers };
+}

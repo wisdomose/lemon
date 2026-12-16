@@ -6,6 +6,9 @@ const bridge: Bridge = {
   docState: () => ipcRenderer.invoke("doc:state"),
   measuredText: () => ipcRenderer.invoke("doc:measured-text"),
   loadPage: (id) => ipcRenderer.invoke("doc:load-page", id),
+  huge: () => ipcRenderer.invoke("doc:huge"),
+  showPart: (page, rect) => ipcRenderer.invoke("doc:show-part", page, rect),
+  ghosts: (page, rect) => ipcRenderer.invoke("doc:ghosts", page, rect),
   onDocUpdate: (fn) => {
     ipcRenderer.on("doc:update", (_e, update: Uint8Array) => fn(update));
   },

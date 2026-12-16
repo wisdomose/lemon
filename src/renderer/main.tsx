@@ -7,8 +7,9 @@ import type { TaggedEvent } from "../agent/team.js";
 import { App } from "./App.js";
 import { handleAgentEvent, loadHistory, sendPrompt } from "./agent/chat.js";
 import { canvasState, highlight, setView, zoomToFit } from "./canvas/canvas.js";
-import { boot, bridge, doc, laidOut } from "./scene.js";
-import { currentPage, pageIds } from "../doc/store.js";
+import { boot, bridge, doc, edit, laidOut } from "./scene.js";
+import { childIds, currentPage, pageIds, update } from "../doc/store.js";
+import { hugeState } from "./huge.js";
 import { showPage } from "./pages.js";
 import { store, type Tab } from "./store.js";
 import { applyTheme, setSetting } from "./settings.js";
@@ -41,6 +42,9 @@ store.subscribe(() => {
   canvasState,
   showPage,
   pages: () => ({ ids: pageIds(doc), current: currentPage(doc) }),
+  // A huge file: what stands in for what isn't read, what is, and a change to one of its nodes.
+  huge: () => ({ ...hugeState(), held: childIds(doc, currentPage(doc)).length }),
+  rename: (id: string, name: string) => edit(() => update(doc, id, { name })),
 };
 // Headless checks set up a state from the address: ?view=x,y,zoom&select=id&tab=layers&chat=events.jsonl
 const q = new URLSearchParams(location.search);

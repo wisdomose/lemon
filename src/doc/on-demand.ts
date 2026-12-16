@@ -287,7 +287,7 @@ export class OnDemand {
    */
   async show(id: string, view: Rect): Promise<void> {
     const gen = ++this.generation;
-    while (this.saving) await this.saving.catch(() => undefined);
+    while (this.saving) await this.saving;
     if (gen !== this.generation) return;
     const p = this.pageOf(id);
     const tick = ++this.views;
@@ -553,7 +553,7 @@ export class OnDemand {
   /** Top-level nodes changed while a save is under way (they are changed still once it is adopted). */
   private dirtyDuring: Set<string> | undefined;
   /** A save under way: nothing is read or let go meanwhile. */
-  private saving: Promise<unknown> | undefined;
+  private saving: Promise<void> | undefined;
 
   /** The top-level node a record is in (its own, for a page's node). */
   private topRecord(id: string): string | undefined {
@@ -573,15 +573,31 @@ export class OnDemand {
    * document. Returns the new file's index; `adopt` it once the new file is in the old one's place.
    */
   async save(sink: ByteSink): Promise<PenIndex> {
-    while (this.saving) await this.saving.catch(() => undefined);
+    while (this.saving) await this.saving;
     this.dirtyDuring = new Set();
-    const saving = this.write(sink);
-    this.saving = saving;
+    // Nothing is read or let go until the new file is adopted (or the save given up: abandon).
+    this.saving = new Promise<void>((r) => (this.saved_ = r));
     try {
-      return await saving;
-    } finally {
-      this.saving = undefined;
+      return await this.write(sink);
+    } catch (e) {
+      this.abandon();
+      throw e;
     }
+  }
+
+  /** A save that didn't make it to the file: the document goes on from the old one. */
+  abandon(): void {
+    for (const t of this.dirtyDuring ?? []) this.dirty.add(t);
+    this.dirtyDuring = undefined;
+    this.saved = new Map();
+    this.unlock();
+  }
+
+  private saved_: (() => void) | undefined;
+  private unlock(): void {
+    this.saving = undefined;
+    this.saved_?.();
+    this.saved_ = undefined;
   }
 
   private async write(sink: ByteSink): Promise<PenIndex> {
@@ -768,6 +784,7 @@ export class OnDemand {
     this.saved = new Map();
     this.dirty = this.dirtyDuring ?? new Set();
     this.dirtyDuring = undefined;
+    this.unlock();
   }
 }
 

@@ -126,8 +126,11 @@ export function writePen(path: string, doc: Y.Doc, options: { all?: boolean; kee
   if (!options.keep) releaseAssets(doc, carried.map((p) => p.url).filter((url) => existsSync(pictureFile(path, url))));
 }
 
-/** Non-blocking `writePen`: yields during large JSON serialization and writes via `fs.promises`. */
-export async function writePenAsync(path: string, doc: Y.Doc, options: { all?: boolean; keep?: boolean } = {}): Promise<void> {
+/**
+ * Non-blocking `writePen`: yields during large JSON serialization and writes via `fs.promises`. With
+ * `text`, that writes the file's text to the temporary file it is given (a huge file: main/huge-file.ts).
+ */
+export async function writePenAsync(path: string, doc: Y.Doc, options: { all?: boolean; keep?: boolean; text?: (temp: string) => Promise<void> } = {}): Promise<void> {
   const put = async (url: string, bytes: Uint8Array | undefined) => {
     const file = pictureFile(path, url);
     if (!bytes || existsSync(file)) return;
@@ -141,6 +144,10 @@ export async function writePenAsync(path: string, doc: Y.Doc, options: { all?: b
   } else {
     for (const { url, bytes } of carried) await put(url, bytes);
   }
-  await writeDocTextAsync(path, doc);
+  if (options.text) {
+    const temp = `${path}.saving`;
+    await options.text(temp);
+    await rename(temp, path);
+  } else await writeDocTextAsync(path, doc);
   if (!options.keep) releaseAssets(doc, carried.map((p) => p.url).filter((url) => existsSync(pictureFile(path, url))));
 }
