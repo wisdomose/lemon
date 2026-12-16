@@ -5,7 +5,7 @@ import type { TreeNode, Vars } from "../doc/schema.js";
 import type { Box, BoxLookup } from "../layout/layout.js";
 import type { TextEngine } from "../text/paragraph.js";
 import { paintedBounds, type Bounds } from "./damage.js";
-import { drawNode, type ShaderHost } from "./draw.js";
+import { drawNode, varsAt, type ShaderHost } from "./draw.js";
 import { LARGE_FRAME_CHILDREN, childSpatialIndex } from "../renderer/canvas/spatial.js";
 import type { SceneIndex } from "../renderer/scene-index.js";
 
@@ -149,6 +149,8 @@ export function screenshot(
   const { node, isTop } = lookupNode(page, id, opts.index);
   const box = boxes.get(id);
   if (!node || !box) throw new Error(`No node with id "${id}" to screenshot.`);
+  // The node is drawn on its own, so the themes the frames around it set (dark mode, a brand) come from here.
+  vars = isTop ? vars : opts.index ? opts.index.varsAt(id, vars) : varsAt(page, id, vars);
   const scale = Math.min(2, maxSide / Math.max(box.w, box.h, 1));
   const width = Math.max(1, Math.round(box.w * scale));
   const height = Math.max(1, Math.round(box.h * scale));

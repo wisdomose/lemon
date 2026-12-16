@@ -68,6 +68,20 @@ describe("pictures and icons", () => {
     for (const [x, y] of [[36, 36], [60, 60], [60, 36], [36, 60]]) expect(await pixel(pic.png, x!, y!)).toEqual([0, 0, 0]);
   });
 
+  it("draws a node inside a themed frame in that frame's theme", async () => {
+    const { engine } = await setup();
+    const doc = new Y.Doc();
+    store.setVariables(doc, { surface: { type: "color", value: [{ value: "#ffffff", theme: { Mode: "Light" } }, { value: "#000000", theme: { Mode: "Dark" } }] } });
+    const page = store.insert(doc, ROOT_ID, { type: "frame", x: 0, y: 0, width: 100, height: 100, theme: { Mode: "Dark" }, layout: "none" });
+    const card = store.insert(doc, page, { type: "frame", x: 10, y: 10, width: 50, height: 50, fill: "$surface" });
+    const tree = store.toTree(doc);
+    const vars = store.getVars(doc);
+    const boxes = layout(tree, vars, engine.text);
+    // Taken on its own, the card still has the dark surface its page's theme gives it.
+    const pic = screenshot(engine.ck, tree, boxes, vars, engine.text, assetLookup(doc), card, 50);
+    expect(await pixel(pic.png, 25, 25)).toEqual([0, 0, 0]);
+  });
+
   it("knows Lucide's names", () => {
     expect(hasIcon("arrow-right")).toBe(true);
     expect(hasIcon("circle-check")).toBe(true);
