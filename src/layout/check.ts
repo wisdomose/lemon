@@ -156,12 +156,8 @@ export function check(root: TreeNode, boxes: Boxes, vars: Vars, text: TextEngine
         if (literal.length) add(n, "hard-coded-colour", `uses ${literal.join(", ")} instead of a variable.`);
       }
     }
-<<<<<<< HEAD
-    const page = n.id === ROOT_ID;
+    const page = isCanvasRoot(n);
     for (const c of n.children) walk(c, page ? [] : [...ancestors, n], page ? [] : [...ancestorVars, vars], on, vars);
-=======
-    for (const c of n.children) walk(c, isCanvasRoot(n) ? [] : [...ancestors, n], on, vars);
->>>>>>> origin/dev
   };
   walk(root, [], [], false, vars);
   return issues;
