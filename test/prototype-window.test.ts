@@ -463,6 +463,27 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
   });
 
   // ---- Making links ----
+  it("pans by every bit of fine wheel steps, fractions of a pixel included", async () => {
+    // A trackpad's slow glide sends steps under a pixel. Each frame snaps the view to whole pixels:
+    // the steps must add up all the same, not be rounded away (or up) one by one.
+    const moved = await page.evaluate(async () => {
+      const { canvas } = (window as unknown as W).lemon;
+      canvas.setView(0, 0, 1);
+      const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await frame();
+      const el = document.querySelector("canvas")!;
+      let sent = 0;
+      for (let i = 0; i < 60; i++) {
+        const deltaY = 0.3 + (i % 3) * 0.2;
+        sent += deltaY;
+        el.dispatchEvent(new WheelEvent("wheel", { deltaY, clientX: 700, clientY: 450, bubbles: true, cancelable: true }));
+        await frame();
+      }
+      return { sent, moved: canvas.view.y, scale: canvas.view.zoom * devicePixelRatio };
+    });
+    expect(Math.abs(moved.moved - moved.sent)).toBeLessThanOrEqual(1 / moved.scale);
+  });
+
   it("links a node to a frame by dragging the link handle onto it", async () => {
     await select("Logo");
     const [hx, hy, tx, ty] = await page.evaluate(
