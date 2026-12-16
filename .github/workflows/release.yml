@@ -1,18 +1,26 @@
 name: Release
 
 # The app and the `lemon` command line, built from the same commit and put on one GitHub Release, so
-# the two always share an engine. Push a tag v* (for example v0.2.0; v0.2.0-beta.1 makes a pre-release),
-# or run it by hand (Actions > Release > Run workflow) and pick patch, minor or major: the version is
-# then the newest v* release with that part counted up (v0.2.0 → v0.2.1, v0.3.0 or v1.0.0; v0.1.0 when
-# there is none yet), unless you type an exact one. The version is written into package.json and
-# cli/Cargo.toml for the build; nothing is committed back.
+# the two always share an engine. Releases are made from main only:
+#
+# - Every push to main (every merged pull request) releases the next version: the version in
+#   package.json if it's higher than the newest v* release, so setting it in a pull request picks the
+#   version that merge releases (0.3.0 → v0.3.0); otherwise the newest release with its patch counted
+#   up (v0.2.0 → v0.2.1). With no release yet and no higher version in package.json, v0.1.0.
+# - Run by hand (Actions > Release > Run workflow, on main): the same, but pick patch, minor or major
+#   for the count, or type an exact version (with "pre-release" for one like 0.3.0-beta.1).
+# - Push a tag v* on a commit that's on main: that exact version (v0.3.0-beta.1 makes a pre-release).
+#   (The tags this workflow makes itself don't start it again: GitHub ignores pushes by its own token.)
+#
+# The version is written into package.json and cli/Cargo.toml for the build; nothing is committed back.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       bump:
-        description: "Part of the newest release's version to count up"
+        description: "Part of the newest release's version to count up (unless package.json is higher)"
         type: choice
         options: [patch, minor, major]
         default: patch
@@ -25,16 +33,16 @@ on:
         type: boolean
         default: false
 
+# One release at a time, whatever started it, so each one sees the tags of the one before.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  # The version, from the tag, the version typed in or the newest release counted up, checked once for
-  # both builds.
+  # The version, checked once for both builds.
   version:
     runs-on: ubuntu-latest
     outputs:
@@ -42,15 +50,26 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      # Only for the repo's tags: the newest release, and whether the version is already taken.
+      # For the repo's tags and package.json.
       - uses: actions/checkout@v7
       - id: version
         shell: bash
         env:
-          INPUT_BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ github.token }}
+          INPUT_BUMP: ${{ inputs.bump || 'patch' }}
           INPUT_VERSION: ${{ inputs.version }}
-          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease || false }}
         run: |
+          # Releases come from main only. A tag must be on a commit that's in main's history.
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+            if [[ "$status" != identical && "$status" != behind ]]; then
+              echo "::error::$GITHUB_REF_NAME is on a commit that isn't on main; releases are made from main only"; exit 1
+            fi
+          elif [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Releases are made from main only; run this on main, not $GITHUB_REF_NAME"; exit 1
+          fi
+
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             tag="$GITHUB_REF_NAME"
             # A tag with a suffix (v0.2.0-beta.1) is a pre-release.
@@ -63,8 +82,15 @@ jobs:
             else
               # The newest release without a suffix; pre-releases don't count.
               latest=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" | sort -V | tail -n1 || true)
-              if [[ -z "$latest" ]]; then
+              # package.json picks the version when it's higher than the newest release.
+              wanted=$(node -p 'require("./package.json").version')
+              higher=$(printf '%s\n' "${latest#v}" "$wanted" | sort -V | tail -n1)
+              if [[ "$wanted" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "v$wanted" != "$latest" && "$higher" == "$wanted" ]]; then
+                tag="v$wanted"
+                echo "Newest release: ${latest:-none}; package.json says $wanted → $tag"
+              elif [[ -z "$latest" ]]; then
                 tag="v0.1.0"
+                echo "No release yet → $tag"
               else
                 IFS=. read -r major minor patch <<< "${latest#v}"
                 case "$INPUT_BUMP" in
@@ -72,8 +98,8 @@ jobs:
                   minor) tag="v$major.$((minor + 1)).0" ;;
                   *) tag="v$major.$minor.$((patch + 1))" ;;
                 esac
+                echo "Newest release: $latest; $INPUT_BUMP → $tag"
               fi
-              echo "Newest release: ${latest:-none}; $INPUT_BUMP → $tag"
             fi
             if grep -qx "$tag" <<< "$tags"; then
               echo "::error::$tag is already released; pick another version"; exit 1
