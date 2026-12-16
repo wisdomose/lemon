@@ -51,6 +51,13 @@ describe("statements of a script being written", () => {
     expect(pieces.flatMap((p) => p.declares)).toEqual(["helper", "count"]);
   });
 
+  it("keeps a function's own return and var inside it", () => {
+    const text = `function card(t) { var made = doc.insert(page, { name: t }); return made; }\ncard("A");`;
+    const [fn, call] = statements(text, 0, true);
+    expect(fn).toMatchObject({ returns: false, declares: ["card"] });
+    expect(call).toMatchObject({ returns: false, declares: [] });
+  });
+
   it("reports a syntax error in the finished script with its line", () => {
     expect(() => statements(`doc.insert(page, {});\ndoc.insert(page, { type: "text" );`, 0, true)).toThrow(
       expect.objectContaining({ name: "SyntaxError", line: 2 }),

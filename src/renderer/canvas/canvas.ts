@@ -75,6 +75,29 @@ export const ZOOM_PRESETS = [0.02, 0.03, 0.05, 0.08, 0.125, 0.25, 0.5, 1, 2, 4, 
 
 /** Page coordinates at the canvas's top-left corner, and the zoom. */
 export const view = { x: 0, y: 0, zoom: 1 };
+
+/**
+ * The view before draw() snapped it to whole device pixels. Panning adds to this, not to the snapped
+ * view: rounding the view after every small wheel step dropped up to half a pixel each frame, so slow
+ * or fine scrolling (a trackpad's glide, its slow tail) moved in uneven 0/1/2-pixel steps and could stall.
+ */
+let unsnapped = { x: 0, y: 0, zoom: 1, snappedX: NaN, snappedY: NaN };
+function exactView(): { x: number; y: number } {
+  const same = view.zoom === unsnapped.zoom;
+  return {
+    x: same && view.x === unsnapped.snappedX ? unsnapped.x : view.x,
+    y: same && view.y === unsnapped.snappedY ? unsnapped.y : view.y,
+  };
+}
+
+/** Moves the view by (dx, dy) page units, keeping fractions of a device pixel for the next move. */
+export function panBy(dx: number, dy: number): void {
+  const at = exactView();
+  view.x = at.x + dx;
+  view.y = at.y + dy;
+  unsnapped.snappedX = NaN;
+  unsnapped.snappedY = NaN;
+}
 type Point = { x: number; y: number };
 /**
  * An agent's cursor (page coordinates): gliding from `from` to `to` over `ms` from `movedAt`, then the
@@ -551,8 +574,10 @@ function draw() {
   let more = false;
   if (s) {
     const scale = view.zoom * dpr;
-    view.x = Math.round(view.x * scale) / scale;
-    view.y = Math.round(view.y * scale) / scale;
+    const at = exactView();
+    view.x = Math.round(at.x * scale) / scale;
+    view.y = Math.round(at.y * scale) / scale;
+    unsnapped = { x: at.x, y: at.y, zoom: view.zoom, snappedX: view.x, snappedY: view.y };
     followers.forEach((place) => place());
     more = paintScene(s, scale, bg, t0);
     // A huge file: boxes for what isn't read yet; the host hears what is in view.
@@ -625,6 +650,7 @@ function draw() {
   // second show it as well as 60, at half the work.
   if (more || cursors.size || highlighted || overlay.editing || moving.ids.length) schedule();
   else if (s && hasAnyPlaceholder(s.tree)) scheduleSlow();
+  else if (prewarmLeft && prewarmFrames++ < PREWARM_FRAMES) scheduleSlow();
 }
 
 /** The next frame in about 33 ms rather than at the next screen refresh (a frame asked for meanwhile still comes at once). */
@@ -652,6 +678,12 @@ let zoomedAt = -Infinity;
 let pannedAt = -Infinity;
 const ZOOM_SETTLE_MS = 150;
 const PAN_SETTLE_MS = 150;
+/** How long into a settled frame building tiles around the view may start (they go on in later frames). */
+const PREWARM_MS = 4;
+/** Tiles around the view were left to build; at most so many frames, a little apart, go on building them. */
+let prewarmLeft = false;
+let prewarmFrames = 0;
+const PREWARM_FRAMES = 120;
 let settleTimer: ReturnType<typeof setTimeout> | undefined;
 function scheduleSettle(delay: number): void {
   if (settleTimer !== undefined) return;
@@ -1213,6 +1245,8 @@ function paintScene(s: Scene, scale: number, bg: string, t0: number): boolean {
   const moved = lastView && lastView.scale === scale ? { x: (view.x - lastView.x) * scale, y: (view.y - lastView.y) * scale } : { x: 0, y: 0 };
   const isPanning = !zooming && (Math.abs(moved.x) > 0.01 || Math.abs(moved.y) > 0.01);
   if (isPanning) pannedAt = t0;
+  if (isPanning || zooming) prewarmFrames = 0;
+  prewarmLeft = false;
   const recentlyPanning = !zooming && t0 - pannedAt < PAN_SETTLE_MS;
   if (recentlyPanning) scheduleSettle(Math.max(16, PAN_SETTLE_MS - (t0 - pannedAt) + 4));
   lastView = { x: view.x, y: view.y, scale, viewKey };
@@ -1596,24 +1630,32 @@ function paintScene(s: Scene, scale: number, bg: string, t0: number): boolean {
       }
     }
 
-    // Pre-warm immediate AROUND margin chunks on settle within 16ms budget without blocking settled (more = true).
-    if (!inViewUnfinished && !more && !zooming && !recentlyPanning && performance.now() < t0 + 16) {
+    // Pre-warm immediate AROUND margin chunks on settle, a few milliseconds a frame, without blocking settled.
+    const prewarmEnd = t0 + BUDGET_MS;
+    if (!inViewUnfinished && !more && !zooming && !recentlyPanning && performance.now() < prewarmEnd) {
       const pad = Math.min(AROUND / scale, pageSize);
       const ai0 = Math.floor((page.x - pad) / pageSize);
       const ai1 = Math.ceil((page.x + page.w + pad) / pageSize) - 1;
       const aj0 = Math.floor((page.y - pad) / pageSize);
       const aj1 = Math.ceil((page.y + page.h + pad) / pageSize) - 1;
-      for (let j = aj0; j <= aj1 && performance.now() < t0 + 16; j++) {
-        for (let i = ai0; i <= ai1 && performance.now() < t0 + 16; i++) {
+      prewarm: for (let j = aj0; j <= aj1; j++) {
+        for (let i = ai0; i <= ai1; i++) {
           if (i >= i0 && i <= i1 && j >= j0 && j <= j1) continue;
           if (frameCache.getChunk(chunkScale, i, j, chunkKey)) continue;
           const rect: Box = { x: i * pageSize, y: j * pageSize, w: pageSize, h: pageSize };
           const chunkFrames = reachSpatial.queryRect(rect);
           if (!chunkFrames.length) continue;
+          if (performance.now() >= prewarmEnd) {
+            prewarmLeft = true;
+            break prewarm;
+          }
           const hasBgBlur = chunkFrames.some((t) => readsBehindTops.has(t.id));
-          const res = frameCache.stepChunk(ck, makeOffscreen, chunkScale, i, j, chunkKey, chunkFrames, bounds, context, blitPaint, isChunkLiveFrame, t0 + 16, hasBgBlur ? bgColor : undefined, 32);
+          const res = frameCache.stepChunk(ck, makeOffscreen, chunkScale, i, j, chunkKey, chunkFrames, bounds, context, blitPaint, isChunkLiveFrame, prewarmEnd, hasBgBlur ? bgColor : undefined, 32);
           built++;
-          if (!res.done) break;
+          if (!res.done) {
+            prewarmLeft = true;
+            break prewarm;
+          }
         }
       }
     }
@@ -1812,8 +1854,11 @@ function paintScene(s: Scene, scale: number, bg: string, t0: number): boolean {
       for (const zl of zoomLive) drawNode(zoomFallbackCtx, surfaceCanvas, zl.top);
     }
 
-    // Pre-warm immediate adjacent frames on settle if budget remains (no background scheduleSlow contention).
-    if (!more && !zooming && !recentlyPanning && scale > 0.25 && tierScale !== undefined && performance.now() < t0 + 12) {
+    // Pre-warm adjacent frames on settle. A frame starts building them only in its first few
+    // milliseconds and leaves the rest to the next frames: building them all at once made the frame after
+    // a stop take 15-30 ms, a hitch when scrolling went on right then.
+    const prewarmEnd = t0 + PREWARM_MS;
+    if (!more && !zooming && !recentlyPanning && scale > 0.25 && tierScale !== undefined && performance.now() < prewarmEnd) {
       const pad = Math.min(AROUND_PAN / scale, Math.max(page.w, page.h));
       const aroundBox: Box = { x: page.x - pad, y: page.y - pad, w: page.w + 2 * pad, h: page.h + 2 * pad };
       const aroundFrames = reachSpatial.queryRect(aroundBox);
@@ -1827,7 +1872,6 @@ function paintScene(s: Scene, scale: number, bg: string, t0: number): boolean {
         return da - db;
       });
       for (const top of aroundFrames) {
-        if (performance.now() >= t0 + 12) break;
         const reach = bounds.reach.get(top.id);
         if (!reach || overlaps(reach, page) || isLiveFrame(top)) continue;
         if (descendantCount(top) > DENSE_FRAME_DESCENDANTS) continue;
@@ -1838,6 +1882,10 @@ function paintScene(s: Scene, scale: number, bg: string, t0: number): boolean {
         const picKey = `${hasShaders(top) ? shaders!.scale : 0}|${hasBrowser(top) ? pagesVersion : 0}|${hasPictures(top) ? imgKey : 0}`;
         const mipKey = `${picKey}|${dpr}`;
         if (frameCache.getMip(top, tierScale, mipKey)) continue;
+        if (performance.now() >= prewarmEnd) {
+          prewarmLeft = true;
+          break;
+        }
         frameCache.buildMip(ck, makeOffscreen, top, reach, tierScale, mipKey, picKey, context);
         built++;
       }
@@ -2468,36 +2516,48 @@ function drawHighlight(canvas: Canvas, s: Scene) {
 }
 
 // ---- Input ----------------------------------------------------------------------------------------
+function wheel(e: WheelEvent, offsetX: number, offsetY: number): void {
+  e.preventDefault();
+  // Over a page in use, the wheel scrolls the page.
+  const live = store.get().browserLive;
+  const box = live ? currentScene()?.boxes.get(live) : undefined;
+  if (live && box && !e.ctrlKey && !e.metaKey) {
+    const [px, py] = toPage(offsetX, offsetY);
+    if (px >= box.x && px <= box.x + box.w && py >= box.y && py <= box.y + box.h) {
+      bridge.browser.input(live, { type: "mouseWheel", x: Math.round(px - box.x), y: Math.round(py - box.y), deltaX: -e.deltaX, deltaY: -e.deltaY });
+      return;
+    }
+  }
+  const { wheelZooms, invertZoom } = getSettings();
+  // Ctrl/⌘ + wheel always zooms; the plain wheel zooms only when that setting is on.
+  if (e.ctrlKey || e.metaKey || wheelZooms) {
+    const dy = invertZoom ? -e.deltaY : e.deltaY;
+    setZoom(view.zoom * Math.exp(-dy * 0.01), offsetX, offsetY);
+  } else {
+    panBy((e.shiftKey ? e.deltaY : e.deltaX) / view.zoom, (e.shiftKey ? 0 : e.deltaY) / view.zoom);
+    pannedAt = performance.now();
+    settled = undefined;
+    schedule();
+  }
+}
+
+/**
+ * For things laid over the canvas that move with it (comment pins): a wheel over one pans or zooms the
+ * canvas as over the canvas itself. Without it, scrolling stalled for as long as a pin slid under the
+ * pointer.
+ */
+export function wheelOnCanvas(e: WheelEvent): void {
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  wheel(e, e.clientX - r.left, e.clientY - r.top);
+}
+
 export function attach(canvasEl: HTMLCanvasElement): () => void {
   el = canvasEl;
   makeSurface();
   startLivePages(schedule);
   const onResize = () => (makeSurface(), schedule());
-  const onWheel = (e: WheelEvent) => {
-    e.preventDefault();
-    // Over a page in use, the wheel scrolls the page.
-    const live = store.get().browserLive;
-    const box = live ? currentScene()?.boxes.get(live) : undefined;
-    if (live && box && !e.ctrlKey && !e.metaKey) {
-      const [px, py] = toPage(e.offsetX, e.offsetY);
-      if (px >= box.x && px <= box.x + box.w && py >= box.y && py <= box.y + box.h) {
-        bridge.browser.input(live, { type: "mouseWheel", x: Math.round(px - box.x), y: Math.round(py - box.y), deltaX: -e.deltaX, deltaY: -e.deltaY });
-        return;
-      }
-    }
-    const { wheelZooms, invertZoom } = getSettings();
-    // Ctrl/⌘ + wheel always zooms; the plain wheel zooms only when that setting is on.
-    if (e.ctrlKey || e.metaKey || wheelZooms) {
-      const dy = invertZoom ? -e.deltaY : e.deltaY;
-      setZoom(view.zoom * Math.exp(-dy * 0.01), e.offsetX, e.offsetY);
-    } else {
-      view.x += (e.shiftKey ? e.deltaY : e.deltaX) / view.zoom;
-      view.y += (e.shiftKey ? 0 : e.deltaY) / view.zoom;
-      pannedAt = performance.now();
-      settled = undefined;
-      schedule();
-    }
-  };
+  const onWheel = (e: WheelEvent) => wheel(e, e.offsetX, e.offsetY);
   addEventListener("resize", onResize);
   el.addEventListener("wheel", onWheel, { passive: false });
   const unsub = store.subscribe(schedule);

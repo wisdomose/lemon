@@ -25,7 +25,7 @@ import Yoga, {
   type Node as YogaNode,
 } from "yoga-layout";
 import type { NodeProps, Theme, TreeNode, Vars } from "../doc/schema.js";
-import { resolveOr, withTheme } from "../doc/values.js";
+import { contentText, resolveOr, withTheme } from "../doc/values.js";
 import { FontsNeeded, type FontFace } from "../text/fonts.js";
 import { resolveFaceParts, type TextEngine } from "../text/paragraph.js";
 import { iconFace } from "../text/icon-fonts.js";
@@ -680,7 +680,7 @@ function ownSignature(node: TreeNode, vars: Vars, parentKind: ParentKind, isRoot
   if (node.type === "text") {
     const g = p.textGrowth ?? "auto";
     if (g === "fixed-width-height") return `Twh|${lp}|${w}|${h}${xy}`;
-    const c = p.content === undefined ? "" : String(resolveOr(p.content, vars, p.content));
+    const c = contentText(p.content, vars);
     const ff = p.fontFamily === undefined ? "" : String(resolveOr(p.fontFamily, vars, ""));
     const fs = p.fontSize === undefined ? "" : String(resolveOr(p.fontSize, vars, ""));
     const fw = p.fontWeight === undefined ? "" : String(resolveOr(p.fontWeight, vars, ""));
@@ -1776,7 +1776,7 @@ function ownLayoutPropsSame(a: TreeNode, b: TreeNode, va: Vars, vb: Vars, abs: b
     if (ga !== gb) return false;
     if (ga !== "fixed-width-height") {
       if (
-        String(resolveOr(pa.content ?? "", va, pa.content ?? "")) !== String(resolveOr(pb.content ?? "", vb, pb.content ?? "")) ||
+        contentText(pa.content, va) !== contentText(pb.content, vb) ||
         resolveOr(pa.fontFamily, va, undefined) !== resolveOr(pb.fontFamily, vb, undefined) ||
         resolveOr(pa.fontSize, va, undefined) !== resolveOr(pb.fontSize, vb, undefined) ||
         resolveOr(pa.fontWeight, va, undefined) !== resolveOr(pb.fontWeight, vb, undefined) ||
