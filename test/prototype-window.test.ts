@@ -27,6 +27,9 @@ interface Locator {
   first(): Locator;
   last(): Locator;
   inputValue(): Promise<string>;
+  evaluateAll<R>(fn: (els: Element[]) => R): Promise<R>;
+  getByRole(role: string, options: { name: string; exact?: boolean }): Locator;
+  getByText(text: string, options?: { exact?: boolean }): Locator;
   fill(value: string): Promise<void>;
   press(key: string): Promise<void>;
 }
@@ -38,7 +41,7 @@ interface Page {
   waitForTimeout(ms: number): Promise<void>;
   on(event: "pageerror", listener: (e: Error) => void): void;
   locator(selector: string, options?: { hasText?: string | RegExp }): Locator;
-  getByRole(role: string, options: { name: string }): Locator;
+  getByRole(role: string, options: { name: string; exact?: boolean }): Locator;
   getByText(text: string, options?: { exact?: boolean }): Locator;
   keyboard: { press(key: string): Promise<void> };
   mouse: { move(x: number, y: number, options?: { steps?: number }): Promise<void>; down(): Promise<void>; up(): Promise<void>; click(x: number, y: number): Promise<void>; wheel(dx: number, dy: number): Promise<void> };
@@ -816,5 +819,76 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await select("Header");
     await page.getByText("Fixed while scrolling").click();
     await expect.poll(async () => (await props("Header")).fixed).toBeUndefined();
+  });
+
+  it("edits variables and their theme columns in the Variables panel", async () => {
+    const read = () =>
+      page.evaluate(async () => {
+        const { doc } = (window as unknown as W).lemon.scene;
+        return { variables: (doc.getMap("variables").toJSON() as Record<string, unknown>), themes: doc.getMap("meta").get("themes") };
+      });
+    await page.getByRole("button", { name: "Variables" }).click();
+    const panel = page.locator("[data-variables-panel]");
+    expect(await panel.count()).toBe(1);
+    // The document's two variables are rows.
+    expect(await panel.locator("[data-variable]").count()).toBe(2);
+    // Add a colour: it's named "color" and its name is ready to type over.
+    await panel.getByText("Add variable").click();
+    await page.getByRole("menuitem", { name: "Color" }).click();
+    await expect.poll(async () => (await read()).variables).toMatchObject({ color: { type: "color", value: "#000000" } });
+    await page.getByRole("textbox", { name: "Variable name" }).fill("brand");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => Object.keys((await read()).variables)).toEqual(["liked", "level", "brand"]);
+    // Its value, typed.
+    const value = panel.getByRole("textbox", { name: "brand", exact: true });
+    await value.fill("3366ff");
+    await value.press("Enter");
+    await expect.poll(async () => (await read()).variables.brand).toEqual({ type: "color", value: "#3366ff" });
+    // "+" beside the columns: Light and Dark, the old value in both; then Dark on its own.
+    await panel.getByRole("button", { name: "Add theme value" }).click();
+    await expect.poll(async () => (await read()).themes).toEqual({ Theme: ["Light", "Dark"] });
+    expect(await panel.locator("[data-column]").evaluateAll((els) => els.map((e) => e.getAttribute("data-column")))).toEqual(["Light", "Dark"]);
+    const dark = panel.getByRole("textbox", { name: "brand (Dark)" });
+    expect(await dark.inputValue()).toBe("#3366ff");
+    await dark.fill("#ffffff");
+    await dark.press("Enter");
+    await expect.poll(async () => (await read()).variables.brand).toEqual({
+      type: "color",
+      value: [
+        { value: "#3366ff", theme: { Theme: "Light" } },
+        { value: "#ffffff", theme: { Theme: "Dark" } },
+      ],
+    });
+    // A reference to a variable of another type is refused; a boolean is a checkbox.
+    const lightLevel = panel.getByRole("textbox", { name: "level (Light)" });
+    await lightLevel.fill("$brand");
+    await lightLevel.press("Enter");
+    await expect.poll(() => page.getByText('"brand" is a color, not a number.').count()).toBe(1);
+    expect(await lightLevel.inputValue()).toBe("0.2");
+    await panel.getByRole("checkbox", { name: "liked (Dark)" }).click();
+    await expect.poll(async () => (await read()).variables.liked).toMatchObject({ value: [{ value: false }, { value: true, theme: { Theme: "Dark" } }] });
+    // The layout: names and values on one line each, the panel inside the window.
+    const box = (await panel.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(1400);
+    for (const cell of ["brand", "liked", "level"]) expect((await panel.locator(`[data-variable="${cell}"]`).boundingBox())!.height).toBe(36);
+    mkdirSync(join(here, ".cache"), { recursive: true });
+    writeFileSync(join(here, ".cache", "variables-panel.png"), await page.screenshot({ clip: { x: box.x, y: box.y, width: box.width, height: box.height } }));
+    // Rename the Dark column; remove it: the values agree again and become one.
+    await panel.getByRole("button", { name: "Dark options" }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    await expect.poll(async () => (await read()).variables.brand).toEqual({ type: "color", value: "#3366ff" });
+    // Row menu: duplicate, then delete.
+    await panel.locator('[data-variable="brand"]').hover();
+    await panel.getByRole("button", { name: "brand options" }).click();
+    await page.getByRole("menuitem", { name: "Duplicate" }).click();
+    await expect.poll(async () => Object.keys((await read()).variables)).toContain("brand-copy");
+    await panel.locator('[data-variable="brand-copy"]').hover();
+    await panel.getByRole("button", { name: "brand-copy options" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await expect.poll(async () => Object.keys((await read()).variables)).toEqual(["liked", "level", "brand"]);
+    // Escape closes it; so does the rail button.
+    await page.mouse.click(1000, 800);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => panel.count()).toBe(0);
   });
 });

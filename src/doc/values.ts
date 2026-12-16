@@ -29,6 +29,11 @@ function pick(value: VariableDef["value"], active: Theme): VariableValue | undef
   return best ?? value[0]?.value;
 }
 
+/** A variable's value in `theme` (axes not given take their defaults), as layout reads it. */
+export function valueIn(def: VariableDef, themes: Themes, theme: Theme = {}): VariableValue | undefined {
+  return pick(def.value, { ...defaultTheme(themes), ...theme });
+}
+
 /** Each theme axis's default: its first value. */
 const defaultTheme = (themes: Themes): Theme =>
   Object.fromEntries(Object.entries(themes).flatMap(([axis, values]) => (Array.isArray(values) && values.length ? [[axis, String(values[0])]] : [])));
