@@ -2,13 +2,20 @@ name: Build
 
 # The app's executables, on pull requests into main only (tests for pull requests into dev are in
 # test.yml). The tests run here too, before packaging, so main never gets a build that fails them.
+# Releases are made by release.yml, which runs this workflow and the CLI's on the same commit.
 on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: "Version to build, e.g. 0.2.0; written into package.json (release.yml passes it)"
+        type: string
+        default: ""
 
 concurrency:
-  group: build-${{ github.event.pull_request.number || github.ref }}
+  group: build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -27,6 +34,13 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # A release stamps its version in, so the installers are named after it (lemon-<version>-win-x64.exe).
+      - name: Set the version
+        if: inputs.version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: npm pkg set version="$VERSION"
       - run: pnpm typecheck
       # The window tests (test/prototype-window.test.ts) drive the editor in headless Chromium:
       # Playwright and its browser, pinned so the browser matches the package.
@@ -71,34 +85,10 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: lemon-${{ matrix.os }}
+          name: app-${{ matrix.os }}
           path: |
             dist/*.exe
             dist/*.AppImage
             smoke.png
             smoke.log
           if-no-files-found: warn
-
-  # Run by hand (Actions > Build > Run workflow): put the executables on a public GitHub Release, which
-  # anyone can download without signing in (Actions artifacts need a GitHub sign-in).
-  release:
-    needs: build
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: lemon-*
-          merge-multiple: true
-          path: .
-      - uses: softprops/action-gh-release@v3
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: Lemon build ${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          files: |
-            dist/*.exe
-            dist/*.AppImage
-          fail_on_unmatched_files: true
