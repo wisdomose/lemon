@@ -1,5 +1,5 @@
 // The automatic layout check: problems a person would see, found by measuring instead of looking.
-import { ROOT_ID, type Fills, type TreeNode, type Vars } from "../doc/schema.js";
+import { isCanvasRoot, type Fills, type TreeNode, type Vars } from "../doc/schema.js";
 import { colorOf, contentText, contrast, isVarRef, over, resolveOr, withTheme, type RGBA } from "../doc/values.js";
 import type { TextEngine } from "../text/paragraph.js";
 import { faceOf, isEnabled, textColor, weightOf } from "../text/paragraph.js";
@@ -95,7 +95,7 @@ export function check(root: TreeNode, boxes: Boxes, vars: Vars, text: TextEngine
     const on = active || n.id === start || start === undefined;
     const box = boxes.get(n.id);
     if (isOff(n.props, vars)) return;
-    if (on && box && n.id !== ROOT_ID) {
+    if (on && box && !isCanvasRoot(n)) {
       const parent = ancestors[ancestors.length - 1];
       const pbox = parent ? boxes.get(parent.id) : undefined;
 
@@ -112,7 +112,7 @@ export function check(root: TreeNode, boxes: Boxes, vars: Vars, text: TextEngine
         const fully = box.x >= cb.x + cb.w || box.y >= cb.y + cb.h || box.x + box.w <= cb.x || box.y + box.h <= cb.y;
         if (fully) add(n, "clipped", `is fully hidden by "${clipper.props.name ?? clipper.id}", which clips its content.`);
         else if (describe(o)) add(n, "clipped", `is partly cut off by "${clipper.props.name ?? clipper.id}": ${describe(o)}.`);
-      } else if (parent && pbox && parent.id !== ROOT_ID && n.props.layoutPosition !== "absolute" && parent.type !== "group" && describe(outside(box, pbox))) {
+      } else if (parent && pbox && !isCanvasRoot(parent) && n.props.layoutPosition !== "absolute" && parent.type !== "group" && describe(outside(box, pbox))) {
         add(n, "overflow", `sticks out of "${parent.props.name ?? parent.id}": ${describe(outside(box, pbox))}.`);
       }
 
@@ -156,8 +156,12 @@ export function check(root: TreeNode, boxes: Boxes, vars: Vars, text: TextEngine
         if (literal.length) add(n, "hard-coded-colour", `uses ${literal.join(", ")} instead of a variable.`);
       }
     }
+<<<<<<< HEAD
     const page = n.id === ROOT_ID;
     for (const c of n.children) walk(c, page ? [] : [...ancestors, n], page ? [] : [...ancestorVars, vars], on, vars);
+=======
+    for (const c of n.children) walk(c, isCanvasRoot(n) ? [] : [...ancestors, n], on, vars);
+>>>>>>> origin/dev
   };
   walk(root, [], [], false, vars);
   return issues;

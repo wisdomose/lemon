@@ -1,0 +1,3109 @@
+{
+  "version": "2.28",
+  "children": [
+    {
+      "type": "page",
+      "id": "uSaUY",
+      "name": "Components",
+      "children": [
+        {
+          "type": "frame",
+          "id": "mNluk",
+          "x": 0,
+          "y": 0,
+          "name": "Button",
+          "fill": "#2563EB",
+          "cornerRadius": 8,
+          "reusable": true,
+          "padding": [
+            10,
+            20
+          ],
+          "children": [
+            {
+              "type": "text",
+              "id": "dJjwh",
+              "name": "Label",
+              "fill": "#FFFFFF",
+              "fontFamily": "Inter",
+              "fontSize": 14,
+              "fontWeight": "normal",
+              "content": "Button"
+            }
+          ]
+        },
+        {
+          "type": "variants",
+          "id": "d1Clc",
+          "x": 0,
+          "y": 120,
+          "name": "Chip",
+          "gap": 16,
+          "padding": 16,
+          "reusable": {
+            "size": [
+              "small",
+              "large"
+            ],
+            "state": [
+              "default",
+              "hover"
+            ]
+          },
+          "children": [
+            {
+              "type": "frame",
+              "id": "tmftQ",
+              "name": "Chip small default",
+              "fill": "#F3F4F6",
+              "cornerRadius": 99,
+              "reusable": {
+                "size": "small",
+                "state": "default"
+              },
+              "padding": [
+                4,
+                8
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "Nv5EV",
+                  "name": "Text",
+                  "fill": "#111111",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "normal",
+                  "content": "Chip"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "D6D9m",
+              "name": "Chip small hover",
+              "fill": "#DBEAFE",
+              "cornerRadius": 99,
+              "reusable": {
+                "size": "small",
+                "state": "hover"
+              },
+              "padding": [
+                4,
+                8
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "TqIFi",
+                  "name": "Text",
+                  "fill": "#111111",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "normal",
+                  "content": "Chip"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "Y3VZ0",
+              "name": "Chip large default",
+              "fill": "#F3F4F6",
+              "cornerRadius": 99,
+              "reusable": {
+                "size": "large",
+                "state": "default"
+              },
+              "padding": [
+                8,
+                16
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "FzrXz",
+                  "name": "Text",
+                  "fill": "#111111",
+                  "fontFamily": "Inter",
+                  "fontSize": 16,
+                  "fontWeight": "normal",
+                  "content": "Chip"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "W2p5LW",
+              "name": "Chip large hover",
+              "fill": "#DBEAFE",
+              "cornerRadius": 99,
+              "reusable": {
+                "size": "large",
+                "state": "hover"
+              },
+              "padding": [
+                8,
+                16
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "LZei0",
+                  "name": "Text",
+                  "fill": "#111111",
+                  "fontFamily": "Inter",
+                  "fontSize": 16,
+                  "fontWeight": "normal",
+                  "content": "Chip"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "page",
+      "id": "page",
+      "name": "Page 1",
+      "children": [
+        {
+          "type": "frame",
+          "id": "fiYFc",
+          "x": 0,
+          "y": 0,
+          "name": "AI Agency Landing Page",
+          "width": 1440,
+          "fill": "$bg",
+          "layout": "vertical",
+          "clip": true,
+          "children": [
+            {
+              "type": "frame",
+              "id": "hvGA3",
+              "name": "Nav",
+              "width": "fill_container",
+              "padding": [
+                24,
+                64
+              ],
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "x0gMja",
+                  "name": "Wordmark",
+                  "fill": "$ink",
+                  "fontFamily": "Space Grotesk",
+                  "fontSize": 20,
+                  "fontWeight": "700",
+                  "content": "Lumen Agents"
+                },
+                {
+                  "type": "frame",
+                  "id": "RnlWf",
+                  "name": "Nav Links",
+                  "gap": 32,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "HVkVw",
+                      "name": "Link Services",
+                      "fill": "$muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "normal",
+                      "content": "Services"
+                    },
+                    {
+                      "type": "text",
+                      "id": "sORSq",
+                      "name": "Link Work",
+                      "fill": "$muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "normal",
+                      "content": "Work"
+                    },
+                    {
+                      "type": "text",
+                      "id": "TgI3W",
+                      "name": "Link Process",
+                      "fill": "$muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "normal",
+                      "content": "Process"
+                    },
+                    {
+                      "type": "text",
+                      "id": "cW5eF",
+                      "name": "Link Team",
+                      "fill": "$muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "normal",
+                      "content": "Team"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cO8Go",
+                      "name": "Nav CTA",
+                      "fill": "$mint",
+                      "cornerRadius": 8,
+                      "padding": [
+                        10,
+                        18
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "l3QA3E",
+                          "name": "Nav CTA Label",
+                          "fill": "#0B0D12",
+                          "fontFamily": "Inter",
+                          "fontSize": 14,
+                          "fontWeight": "600",
+                          "content": "Book a build call"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "Vxd7Z",
+              "name": "Hero",
+              "width": "fill_container",
+              "gap": 64,
+              "padding": [
+                72,
+                64
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "snRy8",
+                  "name": "Hero Copy",
+                  "width": 620,
+                  "layout": "vertical",
+                  "gap": 28,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "bOzqd",
+                      "name": "Eyebrow",
+                      "fill": "$mint",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 13,
+                      "fontWeight": "500",
+                      "content": "AI AGENTS FOR OPERATIONS"
+                    },
+                    {
+                      "type": "text",
+                      "id": "ijrIi",
+                      "name": "Headline",
+                      "width": "fill_container",
+                      "fill": "$ink",
+                      "fontFamily": "Space Grotesk",
+                      "fontSize": 72,
+                      "fontWeight": "700",
+                      "letterSpacing": -2,
+                      "lineHeight": 0.98,
+                      "content": "Agents that finish the work. Humans who approve it.",
+                      "textGrowth": "fixed-width"
+                    },
+                    {
+                      "type": "text",
+                      "id": "bdVAb",
+                      "name": "Subhead",
+                      "width": "fill_container",
+                      "fill": "$muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 18,
+                      "fontWeight": "normal",
+                      "lineHeight": 1.5,
+                      "content": "We design, build and run AI agents for invoice matching, support triage and reporting, with an audit trail and a review step wherever money or customers are involved.",
+                      "textGrowth": "fixed-width"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "SHTPA",
+                      "name": "CTA Row",
+                      "gap": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "YNVDv",
+                          "name": "Primary CTA",
+                          "fill": "$mint",
+                          "cornerRadius": 10,
+                          "padding": [
+                            16,
+                            26
+                          ],
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "TXQm2",
+                              "name": "Primary CTA Label",
+                              "fill": "#0B0D12",
+                              "fontFamily": "Inter",
+                              "fontSize": 16,
+                              "fontWeight": "600",
+                              "content": "Scope an agent in 30 min"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "Vmyzv",
+                          "name": "Secondary CTA",
+                          "stroke": "$line",
+                          "strokeWidth": 1,
+                          "cornerRadius": 10,
+                          "padding": [
+                            16,
+                            26
+                          ],
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "PZAI5",
+                              "name": "Secondary CTA Label",
+                              "fill": "$ink",
+                              "fontFamily": "Inter",
+                              "fontSize": 16,
+                              "fontWeight": "500",
+                              "content": "See a live run"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "myiYL",
+                  "name": "Agent Run Panel",
+                  "width": "fill_container",
+                  "stroke": "$line",
+                  "strokeWidth": 1,
+                  "fill": "$surface",
+                  "cornerRadius": 16,
+                  "layout": "vertical",
+                  "gap": 18,
+                  "padding": 28,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "w6fU8u",
+                      "name": "Run Title",
+                      "fill": "$muted",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 13,
+                      "fontWeight": "normal",
+                      "content": "RUN #2041 · Invoice reconciliation · Acme Logistics"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "J8BED",
+                      "name": "Step Read 148 invoices ",
+                      "width": "fill_container",
+                      "fill": "#1A1F2B",
+                      "cornerRadius": 10,
+                      "gap": 14,
+                      "padding": [
+                        12,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "dyKJ1",
+                          "name": "Dot",
+                          "width": 10,
+                          "height": 10,
+                          "fill": "$mint",
+                          "cornerRadius": 5
+                        },
+                        {
+                          "type": "text",
+                          "id": "S5HFo5",
+                          "name": "Step Text",
+                          "width": "fill_container",
+                          "fill": "$ink",
+                          "fontFamily": "Inter",
+                          "fontSize": 14,
+                          "fontWeight": "normal",
+                          "content": "Read 148 invoices from inbox and ERP",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "text",
+                          "id": "O3YwV",
+                          "name": "Step Time",
+                          "fill": "$muted",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "2.1s"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rZNfa",
+                      "name": "Step Match to 132 purch",
+                      "width": "fill_container",
+                      "fill": "#1A1F2B",
+                      "cornerRadius": 10,
+                      "gap": 14,
+                      "padding": [
+                        12,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "nKt5o",
+                          "name": "Dot",
+                          "width": 10,
+                          "height": 10,
+                          "fill": "$mint",
+                          "cornerRadius": 5
+                        },
+                        {
+                          "type": "text",
+                          "id": "c2Zevq",
+                          "name": "Step Text",
+                          "width": "fill_container",
+                          "fill": "$ink",
+                          "fontFamily": "Inter",
+                          "fontSize": 14,
+                          "fontWeight": "normal",
+                          "content": "Match to 132 purchase orders (91 exact, 41 fuzzy)",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "text",
+                          "id": "ySlLh",
+                          "name": "Step Time",
+                          "fill": "$muted",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "4.8s"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "OEaE8",
+                      "name": "Step Flag 9 price misma",
+                      "width": "fill_container",
+                      "fill": "#1A1F2B",
+                      "cornerRadius": 10,
+                      "gap": 14,
+                      "padding": [
+                        12,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "kLddK",
+                          "name": "Dot",
+                          "width": 10,
+                          "height": 10,
+                          "fill": "$mint",
+                          "cornerRadius": 5
+                        },
+                        {
+                          "type": "text",
+                          "id": "ojC5E",
+                          "name": "Step Text",
+                          "width": "fill_container",
+                          "fill": "$ink",
+                          "fontFamily": "Inter",
+                          "fontSize": 14,
+                          "fontWeight": "normal",
+                          "content": "Flag 9 price mismatches above £50 tolerance",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "text",
+                          "id": "Dtm4X",
+                          "name": "Step Time",
+                          "fill": "$muted",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "1.2s"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "tcoUv",
+                      "name": "Step Draft credit-note ",
+                      "width": "fill_container",
+                      "fill": "#1A1F2B",
+                      "cornerRadius": 10,
+                      "gap": 14,
+                      "padding": [
+                        12,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "YwKqN",
+                          "name": "Dot",
+                          "width": 10,
+                          "height": 10,
+                          "fill": "$mint",
+                          "cornerRadius": 5
+                        },
+                        {
+                          "type": "text",
+                          "id": "oab6Q",
+                          "name": "Step Text",
+                          "width": "fill_container",
+                          "fill": "$ink",
+                          "fontFamily": "Inter",
+                          "fontSize": 14,
+                          "fontWeight": "normal",
+                          "content": "Draft credit-note requests for 6 suppliers",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "text",
+                          "id": "ZT8Nk",
+                          "name": "Step Time",
+                          "fill": "$muted",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "3.4s"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "HZaRU",
+                      "name": "Step Hold for human app",
+                      "width": "fill_container",
+                      "fill": "#2A2212",
+                      "cornerRadius": 10,
+                      "gap": 14,
+                      "padding": [
+                        12,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "D2MOF",
+                          "name": "Dot",
+                          "width": 10,
+                          "height": 10,
+                          "fill": "$amber",
+                          "cornerRadius": 5
+                        },
+                        {
+                          "type": "text",
+                          "id": "j3bL6A",
+                          "name": "Step Text",
+                          "width": "fill_container",
+                          "fill": "$ink",
+                          "fontFamily": "Inter",
+                          "fontSize": 14,
+                          "fontWeight": "normal",
+                          "content": "Hold for human approval: £6,870 total",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "text",
+                          "id": "UI9g2",
+                          "name": "Step Time",
+                          "fill": "$amber",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "waiting"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "l8gyRQ",
+                      "name": "Approval Bar",
+                      "width": "fill_container",
+                      "stroke": "$amber",
+                      "strokeWidth": 1,
+                      "cornerRadius": 12,
+                      "layout": "vertical",
+                      "gap": 12,
+                      "padding": 18,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "KFnCQ",
+                          "name": "Approval Label",
+                          "fill": "$amber",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "HUMAN REVIEW · OWNER: R. OKAFOR (FINANCE)"
+                        },
+                        {
+                          "type": "text",
+                          "id": "S4sYLM",
+                          "name": "Approval Text",
+                          "fill": "$ink",
+                          "fontFamily": "Inter",
+                          "fontSize": 14,
+                          "fontWeight": "normal",
+                          "content": "Approve 6 credit notes or send back with a comment. Nothing posts to the ledger until you do."
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "k8wL4a",
+              "name": "Services",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 32,
+              "padding": [
+                72,
+                64
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "J0xQv5",
+                  "name": "Eyebrow",
+                  "fill": "$mint",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 13,
+                  "fontWeight": "normal",
+                  "content": "WHAT WE BUILD"
+                },
+                {
+                  "type": "text",
+                  "id": "qCMMt",
+                  "name": "Section Title",
+                  "width": 720,
+                  "fill": "$ink",
+                  "fontFamily": "Space Grotesk",
+                  "fontSize": 44,
+                  "fontWeight": "700",
+                  "lineHeight": 1.05,
+                  "content": "Three kinds of agent, each with a named owner and a review rule",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "frame",
+                  "id": "TOV58",
+                  "name": "Service Grid",
+                  "width": "fill_container",
+                  "gap": 20,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "I6I1rC",
+                      "name": "Service Agent builds",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": 1,
+                      "fill": "$surface",
+                      "cornerRadius": 16,
+                      "layout": "vertical",
+                      "gap": 14,
+                      "padding": 28,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "w3VzLv",
+                          "name": "Service Title",
+                          "fill": "$ink",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 24,
+                          "fontWeight": "600",
+                          "content": "Agent builds"
+                        },
+                        {
+                          "type": "text",
+                          "id": "ZT38Z",
+                          "name": "Service Body",
+                          "width": "fill_container",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 15,
+                          "fontWeight": "normal",
+                          "lineHeight": 1.55,
+                          "content": "Task agents wired into your ERP, inbox and CRM, with tool permissions scoped per action.",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "text",
+                          "id": "YxsVH",
+                          "name": "Service Deliverables",
+                          "width": "fill_container",
+                          "fill": "$mint",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "lineHeight": 1.6,
+                          "content": "DELIVERABLES: Spec, tool list, evaluation set, go-live runbook",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "liTAT",
+                      "name": "Service Workflow automation",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": 1,
+                      "fill": "$surface",
+                      "cornerRadius": 16,
+                      "layout": "vertical",
+                      "gap": 14,
+                      "padding": 28,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "a9Jvu",
+                          "name": "Service Title",
+                          "fill": "$ink",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 24,
+                          "fontWeight": "600",
+                          "content": "Workflow automation"
+                        },
+                        {
+                          "type": "text",
+                          "id": "XExkV",
+                          "name": "Service Body",
+                          "width": "fill_container",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 15,
+                          "fontWeight": "normal",
+                          "lineHeight": 1.55,
+                          "content": "Multi-step processes where an agent does the routine steps and routes exceptions to a person.",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "text",
+                          "id": "OBcdu",
+                          "name": "Service Deliverables",
+                          "width": "fill_container",
+                          "fill": "$mint",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "lineHeight": 1.6,
+                          "content": "DELIVERABLES: Process map, exception queues, SLA dashboard",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "RddvR",
+                      "name": "Service Evaluation and governance",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": 1,
+                      "fill": "$surface",
+                      "cornerRadius": 16,
+                      "layout": "vertical",
+                      "gap": 14,
+                      "padding": 28,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "NB4in",
+                          "name": "Service Title",
+                          "fill": "$ink",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 24,
+                          "fontWeight": "600",
+                          "content": "Evaluation and governance"
+                        },
+                        {
+                          "type": "text",
+                          "id": "C46t7",
+                          "name": "Service Body",
+                          "width": "fill_container",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 15,
+                          "fontWeight": "normal",
+                          "lineHeight": 1.55,
+                          "content": "Measured accuracy on your own examples, red-team tests and a log of every decision the agent made.",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "text",
+                          "id": "eRTj0",
+                          "name": "Service Deliverables",
+                          "width": "fill_container",
+                          "fill": "$mint",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "lineHeight": 1.6,
+                          "content": "DELIVERABLES: Eval suite, monthly accuracy report, audit log export",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "uR33f",
+              "name": "Case Runs",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 32,
+              "padding": [
+                72,
+                64
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "RgmpW",
+                  "name": "Eyebrow",
+                  "fill": "$mint",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 13,
+                  "fontWeight": "normal",
+                  "content": "RESULTS FROM LIVE AGENTS"
+                },
+                {
+                  "type": "text",
+                  "id": "uHOVF",
+                  "name": "Section Title",
+                  "width": 720,
+                  "fill": "$ink",
+                  "fontFamily": "Space Grotesk",
+                  "fontSize": 44,
+                  "fontWeight": "700",
+                  "lineHeight": 1.05,
+                  "content": "Three client runs, measured after 90 days",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "frame",
+                  "id": "Y19uo7",
+                  "name": "Case Grid",
+                  "width": "fill_container",
+                  "gap": 20,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "ZenGx",
+                      "name": "Case Acme Logistics",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": 1,
+                      "fill": "$surface",
+                      "cornerRadius": 16,
+                      "layout": "vertical",
+                      "gap": 16,
+                      "padding": 24,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "y4qLV",
+                          "name": "Case Client",
+                          "fill": "$muted",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "ACME LOGISTICS"
+                        },
+                        {
+                          "type": "text",
+                          "id": "VhISD",
+                          "name": "Case Workflow",
+                          "fill": "$ink",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 22,
+                          "fontWeight": "600",
+                          "content": "Invoice reconciliation"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ByWfr",
+                          "name": "Case Trace",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 6,
+                          "padding": [
+                            12,
+                            0
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "T1gXLk",
+                              "name": "Trace Step 1",
+                              "width": "fill_container",
+                              "height": 8,
+                              "fill": "$mint",
+                              "cornerRadius": 4
+                            },
+                            {
+                              "type": "frame",
+                              "id": "SwhzO",
+                              "name": "Trace Step 2",
+                              "width": "fill_container",
+                              "height": 8,
+                              "fill": "$mint",
+                              "cornerRadius": 4
+                            },
+                            {
+                              "type": "frame",
+                              "id": "nBcxZ",
+                              "name": "Trace Step 3",
+                              "width": "fill_container",
+                              "height": 8,
+                              "fill": "$mint",
+                              "cornerRadius": 4
+                            },
+                            {
+                              "type": "frame",
+                              "id": "IUNRW",
+                              "name": "Trace Step 4",
+                              "width": "fill_container",
+                              "height": 8,
+                              "fill": "$amber",
+                              "cornerRadius": 4
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "dNsPN",
+                          "name": "Case Metric",
+                          "width": "fill_container",
+                          "fill": "$ink",
+                          "fontFamily": "Inter",
+                          "fontSize": 18,
+                          "fontWeight": "600",
+                          "content": "Close time down from 9 days to 2",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "text",
+                          "id": "AKvwu",
+                          "name": "Case Detail",
+                          "width": "fill_container",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 14,
+                          "fontWeight": "normal",
+                          "content": "212 hours saved per quarter",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "b0BAk",
+                      "name": "Case Halden Clinics",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": 1,
+                      "fill": "$surface",
+                      "cornerRadius": 16,
+                      "layout": "vertical",
+                      "gap": 16,
+                      "padding": 24,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "Io4bq",
+                          "name": "Case Client",
+                          "fill": "$muted",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "HALDEN CLINICS"
+                        },
+                        {
+                          "type": "text",
+                          "id": "o3NZ7l",
+                          "name": "Case Workflow",
+                          "fill": "$ink",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 22,
+                          "fontWeight": "600",
+                          "content": "Patient email triage"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ydd7v",
+                          "name": "Case Trace",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 6,
+                          "padding": [
+                            12,
+                            0
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "T7aqyl",
+                              "name": "Trace Step 1",
+                              "width": "fill_container",
+                              "height": 8,
+                              "fill": "$mint",
+                              "cornerRadius": 4
+                            },
+                            {
+                              "type": "frame",
+                              "id": "Q3JNJ5",
+                              "name": "Trace Step 2",
+                              "width": "fill_container",
+                              "height": 8,
+                              "fill": "$mint",
+                              "cornerRadius": 4
+                            },
+                            {
+                              "type": "frame",
+                              "id": "M7rhb4",
+                              "name": "Trace Step 3",
+                              "width": "fill_container",
+                              "height": 8,
+                              "fill": "$mint",
+                              "cornerRadius": 4
+                            },
+                            {
+                              "type": "frame",
+                              "id": "eD4PL",
+                              "name": "Trace Step 4",
+                              "width": "fill_container",
+                              "height": 8,
+                              "fill": "$amber",
+                              "cornerRadius": 4
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "ELgW1",
+                          "name": "Case Metric",
+                          "width": "fill_container",
+                          "fill": "$ink",
+                          "fontFamily": "Inter",
+                          "fontSize": 18,
+                          "fontWeight": "600",
+                          "content": "Inbox response time 38 min to 6 min",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "text",
+                          "id": "wKGuW",
+                          "name": "Case Detail",
+                          "width": "fill_container",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 14,
+                          "fontWeight": "normal",
+                          "content": "96% of routine emails drafted for approval",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "V650Vf",
+                      "name": "Case Brightwell Retail",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": 1,
+                      "fill": "$surface",
+                      "cornerRadius": 16,
+                      "layout": "vertical",
+                      "gap": 16,
+                      "padding": 24,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "xJQUi",
+                          "name": "Case Client",
+                          "fill": "$muted",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "BRIGHTWELL RETAIL"
+                        },
+                        {
+                          "type": "text",
+                          "id": "O5Q9z1",
+                          "name": "Case Workflow",
+                          "fill": "$ink",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 22,
+                          "fontWeight": "600",
+                          "content": "Supplier reporting"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "phzgm",
+                          "name": "Case Trace",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 6,
+                          "padding": [
+                            12,
+                            0
+                          ],
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "qN58R",
+                              "name": "Trace Step 1",
+                              "width": "fill_container",
+                              "height": 8,
+                              "fill": "$mint",
+                              "cornerRadius": 4
+                            },
+                            {
+                              "type": "frame",
+                              "id": "E5SOfQ",
+                              "name": "Trace Step 2",
+                              "width": "fill_container",
+                              "height": 8,
+                              "fill": "$mint",
+                              "cornerRadius": 4
+                            },
+                            {
+                              "type": "frame",
+                              "id": "lgcdY",
+                              "name": "Trace Step 3",
+                              "width": "fill_container",
+                              "height": 8,
+                              "fill": "$mint",
+                              "cornerRadius": 4
+                            },
+                            {
+                              "type": "frame",
+                              "id": "xumBD",
+                              "name": "Trace Step 4",
+                              "width": "fill_container",
+                              "height": 8,
+                              "fill": "$amber",
+                              "cornerRadius": 4
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "QklLx",
+                          "name": "Case Metric",
+                          "width": "fill_container",
+                          "fill": "$ink",
+                          "fontFamily": "Inter",
+                          "fontSize": 18,
+                          "fontWeight": "600",
+                          "content": "Weekly report produced in 25 min",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "text",
+                          "id": "WkSFx",
+                          "name": "Case Detail",
+                          "width": "fill_container",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 14,
+                          "fontWeight": "normal",
+                          "content": "Zero manual copy-paste steps left",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "azNyc",
+              "name": "Process",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 32,
+              "padding": [
+                72,
+                64
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "woh1s",
+                  "name": "Eyebrow",
+                  "fill": "$mint",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 13,
+                  "fontWeight": "normal",
+                  "content": "HOW A BUILD RUNS"
+                },
+                {
+                  "type": "text",
+                  "id": "hIRot",
+                  "name": "Section Title",
+                  "width": 720,
+                  "fill": "$ink",
+                  "fontFamily": "Space Grotesk",
+                  "fontSize": 44,
+                  "fontWeight": "700",
+                  "lineHeight": 1.05,
+                  "content": "Four phases, one human sign-off at every change of authority",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "frame",
+                  "id": "aZdWr",
+                  "name": "Timeline",
+                  "width": "fill_container",
+                  "gap": 24,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "oZ7wU",
+                      "name": "Phase Discovery",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": {
+                        "top": 1
+                      },
+                      "layout": "vertical",
+                      "gap": 12,
+                      "padding": [
+                        20,
+                        0
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "H1TLH",
+                          "name": "Phase Number",
+                          "fill": "$mint",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "01"
+                        },
+                        {
+                          "type": "text",
+                          "id": "dQ2B3",
+                          "name": "Phase Title",
+                          "fill": "$ink",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 22,
+                          "fontWeight": "600",
+                          "content": "Discovery"
+                        },
+                        {
+                          "type": "text",
+                          "id": "JH1v2",
+                          "name": "Phase Body",
+                          "width": "fill_container",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 15,
+                          "fontWeight": "normal",
+                          "lineHeight": 1.55,
+                          "content": "Map one workflow and its exceptions. Agree the success metric and review rule before any code.",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "FyiEk",
+                      "name": "Phase Build",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": {
+                        "top": 1
+                      },
+                      "layout": "vertical",
+                      "gap": 12,
+                      "padding": [
+                        20,
+                        0
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "vQhzv",
+                          "name": "Phase Number",
+                          "fill": "$mint",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "02"
+                        },
+                        {
+                          "type": "text",
+                          "id": "TIkSD",
+                          "name": "Phase Title",
+                          "fill": "$ink",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 22,
+                          "fontWeight": "600",
+                          "content": "Build"
+                        },
+                        {
+                          "type": "text",
+                          "id": "VvxU2",
+                          "name": "Phase Body",
+                          "width": "fill_container",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 15,
+                          "fontWeight": "normal",
+                          "lineHeight": 1.55,
+                          "content": "Wire the agent to read-only systems first, then add write access one action at a time.",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "EG6fW",
+                      "name": "Phase Evaluate",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": {
+                        "top": 1
+                      },
+                      "layout": "vertical",
+                      "gap": 12,
+                      "padding": [
+                        20,
+                        0
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "uqtH1",
+                          "name": "Phase Number",
+                          "fill": "$mint",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "03"
+                        },
+                        {
+                          "type": "text",
+                          "id": "qJwqG",
+                          "name": "Phase Title",
+                          "fill": "$ink",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 22,
+                          "fontWeight": "600",
+                          "content": "Evaluate"
+                        },
+                        {
+                          "type": "text",
+                          "id": "sZRek",
+                          "name": "Phase Body",
+                          "width": "fill_container",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 15,
+                          "fontWeight": "normal",
+                          "lineHeight": 1.55,
+                          "content": "Run it against past cases. Ship only when it meets the agreed accuracy on held-out examples.",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Nn64o",
+                      "name": "Phase Operate",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": {
+                        "top": 1
+                      },
+                      "layout": "vertical",
+                      "gap": 12,
+                      "padding": [
+                        20,
+                        0
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "pp7nK",
+                          "name": "Phase Number",
+                          "fill": "$mint",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "04"
+                        },
+                        {
+                          "type": "text",
+                          "id": "AYibW",
+                          "name": "Phase Title",
+                          "fill": "$ink",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 22,
+                          "fontWeight": "600",
+                          "content": "Operate"
+                        },
+                        {
+                          "type": "text",
+                          "id": "K90zQ1",
+                          "name": "Phase Body",
+                          "width": "fill_container",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 15,
+                          "fontWeight": "normal",
+                          "lineHeight": 1.55,
+                          "content": "We monitor drift, review flagged decisions weekly and hand the runbook to your team.",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "fkzn5",
+              "name": "Contact",
+              "width": "fill_container",
+              "layout": "vertical",
+              "padding": [
+                72,
+                64
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "nDjXh",
+                  "name": "Contact Band",
+                  "width": "fill_container",
+                  "fill": "$mint",
+                  "cornerRadius": 20,
+                  "layout": "vertical",
+                  "gap": 20,
+                  "padding": 56,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "O67UB",
+                      "name": "Contact Title",
+                      "fill": "#0B0D12",
+                      "fontFamily": "Space Grotesk",
+                      "fontSize": 40,
+                      "fontWeight": "700",
+                      "content": "Send us one workflow. We will tell you if an agent should run it."
+                    },
+                    {
+                      "type": "text",
+                      "id": "Q4z2fK",
+                      "name": "Contact Body",
+                      "width": 720,
+                      "fill": "#0B0D12",
+                      "fontFamily": "Inter",
+                      "fontSize": 16,
+                      "fontWeight": "normal",
+                      "content": "A 30-minute scoping call, a written plan with the review rules and a fixed-price pilot quote within five working days.",
+                      "textGrowth": "fixed-width"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "vEm3t",
+              "name": "Footer",
+              "width": "fill_container",
+              "padding": [
+                32,
+                64
+              ],
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "x4bJm",
+                  "name": "Footer Note",
+                  "fill": "$muted",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 12,
+                  "fontWeight": "normal",
+                  "content": "© 2026 Lumen Agents · Audit logs on request"
+                },
+                {
+                  "type": "text",
+                  "id": "LTn7s",
+                  "name": "Footer Links",
+                  "fill": "$muted",
+                  "fontFamily": "Inter",
+                  "fontSize": 13,
+                  "fontWeight": "normal",
+                  "content": "Security · Responsible AI policy · Careers"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "page",
+      "id": "kEFid",
+      "name": "Dashboard",
+      "children": [
+        {
+          "type": "frame",
+          "id": "wtfII",
+          "x": 0,
+          "y": 0,
+          "name": "Client Dashboard",
+          "width": 1440,
+          "height": 1000,
+          "fill": "$bg",
+          "clip": true,
+          "children": [
+            {
+              "type": "frame",
+              "id": "aQn9F",
+              "name": "Sidebar",
+              "width": 240,
+              "height": "fill_container",
+              "stroke": "$line",
+              "strokeWidth": {
+                "right": 1
+              },
+              "fill": "$surface",
+              "layout": "vertical",
+              "gap": 6,
+              "padding": [
+                28,
+                20
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "LhoPH",
+                  "name": "Sidebar Wordmark",
+                  "fill": "$ink",
+                  "fontFamily": "Space Grotesk",
+                  "fontSize": 20,
+                  "fontWeight": "700",
+                  "content": "Lumen Agents"
+                },
+                {
+                  "type": "frame",
+                  "id": "eC0Pu",
+                  "name": "Nav Overview",
+                  "width": "fill_container",
+                  "fill": "$surface",
+                  "cornerRadius": 8,
+                  "padding": [
+                    10,
+                    12
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "eJNL9",
+                      "name": "Nav Label",
+                      "fill": "$muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "400",
+                      "content": "Overview"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "ASMM3",
+                  "name": "Nav Clients",
+                  "width": "fill_container",
+                  "fill": "$surface2",
+                  "cornerRadius": 8,
+                  "padding": [
+                    10,
+                    12
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "hUnbp",
+                      "name": "Nav Label",
+                      "fill": "$mint",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "600",
+                      "content": "Clients"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "nsvj5",
+                  "name": "Nav Agents",
+                  "width": "fill_container",
+                  "fill": "$surface",
+                  "cornerRadius": 8,
+                  "padding": [
+                    10,
+                    12
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "KuqdZ",
+                      "name": "Nav Label",
+                      "fill": "$muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "400",
+                      "content": "Agents"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Zflwc",
+                  "name": "Nav Approvals",
+                  "width": "fill_container",
+                  "fill": "$surface",
+                  "cornerRadius": 8,
+                  "padding": [
+                    10,
+                    12
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "D0WQfB",
+                      "name": "Nav Label",
+                      "fill": "$muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "400",
+                      "content": "Approvals"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "vlIdG",
+                  "name": "Nav Reports",
+                  "width": "fill_container",
+                  "fill": "$surface",
+                  "cornerRadius": 8,
+                  "padding": [
+                    10,
+                    12
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "KXzAI",
+                      "name": "Nav Label",
+                      "fill": "$muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "400",
+                      "content": "Reports"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "FoOLs",
+                  "name": "Nav Billing",
+                  "width": "fill_container",
+                  "fill": "$surface",
+                  "cornerRadius": 8,
+                  "padding": [
+                    10,
+                    12
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "VazWN",
+                      "name": "Nav Label",
+                      "fill": "$muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "400",
+                      "content": "Billing"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "x8HHMV",
+                  "name": "Nav Settings",
+                  "width": "fill_container",
+                  "fill": "$surface",
+                  "cornerRadius": 8,
+                  "padding": [
+                    10,
+                    12
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "S3bArP",
+                      "name": "Nav Label",
+                      "fill": "$muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "400",
+                      "content": "Settings"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "c8ilX",
+              "name": "Main",
+              "width": 1200,
+              "height": "fill_container",
+              "layout": "vertical",
+              "gap": 28,
+              "padding": [
+                32,
+                40
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "xn3mu",
+                  "name": "Header",
+                  "width": "fill_container",
+                  "justifyContent": "space_between",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "g7a2da",
+                      "name": "Page Title",
+                      "fill": "$ink",
+                      "fontFamily": "Space Grotesk",
+                      "fontSize": 32,
+                      "fontWeight": "700",
+                      "content": "Clients"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Kq0zQ",
+                      "name": "Header Actions",
+                      "gap": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "BBFY9",
+                          "name": "Search",
+                          "width": 260,
+                          "stroke": "$line",
+                          "strokeWidth": 1,
+                          "fill": "$surface",
+                          "cornerRadius": 10,
+                          "padding": [
+                            10,
+                            14
+                          ],
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "UHTvQ",
+                              "name": "Search Placeholder",
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "normal",
+                              "content": "Search clients or agents"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "XfdmR",
+                          "name": "Add Client Button",
+                          "fill": "$mint",
+                          "cornerRadius": 10,
+                          "padding": [
+                            10,
+                            18
+                          ],
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "KuXzy",
+                              "name": "Add Client Label",
+                              "fill": "#0B0D12",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "+ Add client"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Glysd",
+                  "name": "KPI Row",
+                  "width": "fill_container",
+                  "gap": 16,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "ivqQ3",
+                      "name": "KPI Active clients",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": 1,
+                      "fill": "$surface",
+                      "cornerRadius": 14,
+                      "layout": "vertical",
+                      "gap": 8,
+                      "padding": 20,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "MxrFt",
+                          "name": "KPI Label",
+                          "fill": "$muted",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "ACTIVE CLIENTS"
+                        },
+                        {
+                          "type": "text",
+                          "id": "BaNHH",
+                          "name": "KPI Value",
+                          "fill": "$mint",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 34,
+                          "fontWeight": "700",
+                          "content": "38"
+                        },
+                        {
+                          "type": "text",
+                          "id": "YzCNu",
+                          "name": "KPI Delta",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "+4 this month"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Nw9it",
+                      "name": "KPI Monthly recurring",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": 1,
+                      "fill": "$surface",
+                      "cornerRadius": 14,
+                      "layout": "vertical",
+                      "gap": 8,
+                      "padding": 20,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "PhCK1",
+                          "name": "KPI Label",
+                          "fill": "$muted",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "MONTHLY RECURRING"
+                        },
+                        {
+                          "type": "text",
+                          "id": "BxXg5",
+                          "name": "KPI Value",
+                          "fill": "$mint",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 34,
+                          "fontWeight": "700",
+                          "content": "£84,200"
+                        },
+                        {
+                          "type": "text",
+                          "id": "Cvqcq",
+                          "name": "KPI Delta",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "+12.4% vs last quarter"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "aErm5",
+                      "name": "KPI Agents running",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": 1,
+                      "fill": "$surface",
+                      "cornerRadius": 14,
+                      "layout": "vertical",
+                      "gap": 8,
+                      "padding": 20,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "J4Z5Pz",
+                          "name": "KPI Label",
+                          "fill": "$muted",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "AGENTS RUNNING"
+                        },
+                        {
+                          "type": "text",
+                          "id": "c0vaa",
+                          "name": "KPI Value",
+                          "fill": "$ink",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 34,
+                          "fontWeight": "700",
+                          "content": "27"
+                        },
+                        {
+                          "type": "text",
+                          "id": "Gjcpx",
+                          "name": "KPI Delta",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "3 paused for review"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "w4S15H",
+                      "name": "KPI Awaiting approval",
+                      "width": "fill_container",
+                      "stroke": "$line",
+                      "strokeWidth": 1,
+                      "fill": "$surface",
+                      "cornerRadius": 14,
+                      "layout": "vertical",
+                      "gap": 8,
+                      "padding": 20,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "Njx06",
+                          "name": "KPI Label",
+                          "fill": "$muted",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "AWAITING APPROVAL"
+                        },
+                        {
+                          "type": "text",
+                          "id": "DmkaZ",
+                          "name": "KPI Value",
+                          "fill": "$amber",
+                          "fontFamily": "Space Grotesk",
+                          "fontSize": 34,
+                          "fontWeight": "700",
+                          "content": "9"
+                        },
+                        {
+                          "type": "text",
+                          "id": "J8BKdF",
+                          "name": "KPI Delta",
+                          "fill": "$muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "£6,870 held"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "b6G3Np",
+                  "name": "Body",
+                  "width": "fill_container",
+                  "height": "fill_container",
+                  "gap": 20,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "Km5ud",
+                      "name": "Client Table",
+                      "width": "fill_container",
+                      "height": 368,
+                      "stroke": "$line",
+                      "strokeWidth": 1,
+                      "fill": "$surface",
+                      "cornerRadius": 14,
+                      "layout": "vertical",
+                      "clip": true,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "uNkCN",
+                          "name": "Table Head",
+                          "width": "fill_container",
+                          "stroke": "$line",
+                          "strokeWidth": {
+                            "bottom": 1
+                          },
+                          "fill": "#10141C",
+                          "gap": 6,
+                          "padding": [
+                            14,
+                            16
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "KsdkJ",
+                              "name": "Client Head",
+                              "width": 190,
+                              "fill": "$muted",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 11,
+                              "fontWeight": "400",
+                              "content": "CLIENT",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "P58wGD",
+                              "name": "Agents Head",
+                              "width": 64,
+                              "fill": "$muted",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 11,
+                              "fontWeight": "400",
+                              "content": "AGENTS",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "q2UJw",
+                              "name": "Status Head",
+                              "width": 100,
+                              "fill": "$muted",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 11,
+                              "fontWeight": "400",
+                              "content": "STATUS",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Xt3gu",
+                              "name": "MRR Head",
+                              "width": 96,
+                              "fill": "$muted",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 11,
+                              "fontWeight": "400",
+                              "content": "MRR",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "ZG0VM",
+                              "name": "Health Head",
+                              "width": 84,
+                              "fill": "$muted",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 11,
+                              "fontWeight": "400",
+                              "content": "HEALTH",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "QJGeC",
+                              "name": "Next step Head",
+                              "width": 180,
+                              "fill": "$muted",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 11,
+                              "fontWeight": "400",
+                              "content": "NEXT STEP",
+                              "textGrowth": "fixed-width"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "nbsqk",
+                          "name": "Client Acme Logistics",
+                          "width": "fill_container",
+                          "stroke": "#00000000",
+                          "strokeWidth": {
+                            "bottom": 1
+                          },
+                          "fill": "#00000000",
+                          "gap": 6,
+                          "padding": [
+                            14,
+                            16
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "n59LWc",
+                              "name": "Client Cell",
+                              "width": 190,
+                              "fill": "$ink",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Acme Logistics",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "ENwqK",
+                              "name": "Agents Cell",
+                              "width": 64,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "4",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "MtREf",
+                              "name": "Status Cell",
+                              "width": 100,
+                              "fill": "#7CF3C8",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Live",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Fs20f",
+                              "name": "MRR Cell",
+                              "width": 96,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "£12,400",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Qxiex",
+                              "name": "Health Cell",
+                              "width": 84,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "92%",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "FPfOd",
+                              "name": "Next step Cell",
+                              "width": 180,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "Approve 3 credit notes",
+                              "textGrowth": "fixed-width"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "vkBL0",
+                          "name": "Client Halden Clinics",
+                          "width": "fill_container",
+                          "stroke": "#00000000",
+                          "strokeWidth": {
+                            "bottom": 1
+                          },
+                          "fill": "#00000000",
+                          "gap": 6,
+                          "padding": [
+                            14,
+                            16
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "e4z6w",
+                              "name": "Client Cell",
+                              "width": 190,
+                              "fill": "$ink",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Halden Clinics",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "u60kV",
+                              "name": "Agents Cell",
+                              "width": 64,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "3",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "xRBhG",
+                              "name": "Status Cell",
+                              "width": 100,
+                              "fill": "#7CF3C8",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Live",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "H7zX7",
+                              "name": "MRR Cell",
+                              "width": 96,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "£9,800",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "bcgNp",
+                              "name": "Health Cell",
+                              "width": 84,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "88%",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "yp688",
+                              "name": "Next step Cell",
+                              "width": 180,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "Review triage replies",
+                              "textGrowth": "fixed-width"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "JrUXV",
+                          "name": "Client Brightwell Retail",
+                          "width": "fill_container",
+                          "stroke": "#00000000",
+                          "strokeWidth": {
+                            "bottom": 1
+                          },
+                          "fill": "#00000000",
+                          "gap": 6,
+                          "padding": [
+                            14,
+                            16
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "c8A3yr",
+                              "name": "Client Cell",
+                              "width": 190,
+                              "fill": "$ink",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Brightwell Retail",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "cUF5R",
+                              "name": "Agents Cell",
+                              "width": 64,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "2",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "LtwCl",
+                              "name": "Status Cell",
+                              "width": 100,
+                              "fill": "#F5B942",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Paused",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "dqTqa",
+                              "name": "MRR Cell",
+                              "width": 96,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "£6,150",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "hPnqg",
+                              "name": "Health Cell",
+                              "width": 84,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "61%",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "QRQdG",
+                              "name": "Next step Cell",
+                              "width": 180,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "Resume after data fix",
+                              "textGrowth": "fixed-width"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "k0dNbv",
+                          "name": "Client Northfield Legal",
+                          "width": "fill_container",
+                          "stroke": "#00000000",
+                          "strokeWidth": {
+                            "bottom": 1
+                          },
+                          "fill": "#00000000",
+                          "gap": 6,
+                          "padding": [
+                            14,
+                            16
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "gxP8W",
+                              "name": "Client Cell",
+                              "width": 190,
+                              "fill": "$ink",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Northfield Legal",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Obb2C",
+                              "name": "Agents Cell",
+                              "width": 64,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "5",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "nCIbb",
+                              "name": "Status Cell",
+                              "width": 100,
+                              "fill": "#9AA3B2",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Onboarding",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "G5Dqb",
+                              "name": "MRR Cell",
+                              "width": 96,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "£14,600",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "xx1af",
+                              "name": "Health Cell",
+                              "width": 84,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "74%",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "wfQLl",
+                              "name": "Next step Cell",
+                              "width": 180,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "Connect document store",
+                              "textGrowth": "fixed-width"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "gCmrW",
+                          "name": "Client Kestrel Energy",
+                          "width": "fill_container",
+                          "stroke": "#00000000",
+                          "strokeWidth": {
+                            "bottom": 1
+                          },
+                          "fill": "#00000000",
+                          "gap": 6,
+                          "padding": [
+                            14,
+                            16
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "e2HRV",
+                              "name": "Client Cell",
+                              "width": 190,
+                              "fill": "$ink",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Kestrel Energy",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "ZaLwl",
+                              "name": "Agents Cell",
+                              "width": 64,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "6",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "c0jsHB",
+                              "name": "Status Cell",
+                              "width": 100,
+                              "fill": "#7CF3C8",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Live",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "ih64y",
+                              "name": "MRR Cell",
+                              "width": 96,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "£18,900",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Xek7T",
+                              "name": "Health Cell",
+                              "width": 84,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "95%",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Y7UfO2",
+                              "name": "Next step Cell",
+                              "width": 180,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "None this week",
+                              "textGrowth": "fixed-width"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "WpeeZ",
+                          "name": "Client Orbit Dental",
+                          "width": "fill_container",
+                          "stroke": "#00000000",
+                          "strokeWidth": {
+                            "bottom": 1
+                          },
+                          "fill": "#00000000",
+                          "gap": 6,
+                          "padding": [
+                            14,
+                            16
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "ogWSa",
+                              "name": "Client Cell",
+                              "width": 190,
+                              "fill": "$ink",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Orbit Dental",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "WeQSs",
+                              "name": "Agents Cell",
+                              "width": 64,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "3",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "be5pd",
+                              "name": "Status Cell",
+                              "width": 100,
+                              "fill": "#FF7A7A",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "At risk",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Z4vft0",
+                              "name": "MRR Cell",
+                              "width": 96,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "£4,300",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "o0KIbg",
+                              "name": "Health Cell",
+                              "width": 84,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "42%",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "ZQu4f",
+                              "name": "Next step Cell",
+                              "width": 180,
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "400",
+                              "content": "Call about failed runs",
+                              "textGrowth": "fixed-width"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "z1zvi",
+                          "name": "Table Footer",
+                          "width": "fill_container",
+                          "padding": [
+                            14,
+                            16
+                          ],
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "Pv70G",
+                              "name": "Pagination Summary",
+                              "fill": "#9AA3B2",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "normal",
+                              "content": "Showing 6 of 38 clients"
+                            },
+                            {
+                              "type": "text",
+                              "id": "m0nQc9",
+                              "name": "Pagination Controls",
+                              "fill": "#9AA3B2",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal",
+                              "content": "PREV  ·  1 2 3 4  ·  NEXT"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Pi5oW",
+                      "name": "Approval Queue",
+                      "width": 300,
+                      "height": 372,
+                      "stroke": "#F5B942",
+                      "strokeWidth": 1,
+                      "fill": "$surface",
+                      "cornerRadius": 14,
+                      "layout": "vertical",
+                      "gap": 14,
+                      "padding": 20,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "l8e9Aa",
+                          "name": "Queue Label",
+                          "fill": "#F5B942",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "AWAITING APPROVAL · 9"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "g1TBYM",
+                          "name": "Queue Acme Logistics",
+                          "width": "fill_container",
+                          "fill": "#1A1F2B",
+                          "cornerRadius": 10,
+                          "layout": "vertical",
+                          "gap": 6,
+                          "padding": 14,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "ndiQY",
+                              "name": "Queue Client",
+                              "fill": "$ink",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Acme Logistics"
+                            },
+                            {
+                              "type": "text",
+                              "id": "oBqlZ",
+                              "name": "Queue Action",
+                              "width": "fill_container",
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "normal",
+                              "content": "Credit note · 3 price mismatches",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "YOGCO",
+                              "name": "Queue Amount",
+                              "fill": "#F5B942",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal",
+                              "content": "£2,140"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "eiXFt",
+                          "name": "Queue Kestrel Energy",
+                          "width": "fill_container",
+                          "fill": "#1A1F2B",
+                          "cornerRadius": 10,
+                          "layout": "vertical",
+                          "gap": 6,
+                          "padding": 14,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "m6FQn",
+                              "name": "Queue Client",
+                              "fill": "$ink",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Kestrel Energy"
+                            },
+                            {
+                              "type": "text",
+                              "id": "kzX9o",
+                              "name": "Queue Action",
+                              "width": "fill_container",
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "normal",
+                              "content": "Agent send: renewal reminder",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "tsnU1",
+                              "name": "Queue Amount",
+                              "fill": "#F5B942",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal",
+                              "content": "£0"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "zCcGp",
+                          "name": "Queue Orbit Dental",
+                          "width": "fill_container",
+                          "fill": "#1A1F2B",
+                          "cornerRadius": 10,
+                          "layout": "vertical",
+                          "gap": 6,
+                          "padding": 14,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "FZC77",
+                              "name": "Queue Client",
+                              "fill": "$ink",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600",
+                              "content": "Orbit Dental"
+                            },
+                            {
+                              "type": "text",
+                              "id": "KoJnZ",
+                              "name": "Queue Action",
+                              "width": "fill_container",
+                              "fill": "$muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "normal",
+                              "content": "Retry failed run #1187",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "text",
+                              "id": "ZTFv9",
+                              "name": "Queue Amount",
+                              "fill": "#F5B942",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal",
+                              "content": "£0"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "m0UFd",
+          "x": 1560,
+          "y": 0,
+          "name": "Pages test",
+          "width": 600,
+          "fill": "$tone-bg",
+          "layout": "vertical",
+          "gap": 16,
+          "padding": 24,
+          "children": [
+            {
+              "id": "BLzlh",
+              "type": "ref",
+              "ref": "mNluk",
+              "name": "Save button",
+              "descendants": {
+                "dJjwh": {
+                  "content": "Save changes"
+                }
+              }
+            },
+            {
+              "id": "zL62k",
+              "type": "ref",
+              "ref": "d1Clc",
+              "name": "Large hover chip",
+              "variant": {
+                "size": "large",
+                "state": "hover"
+              }
+            },
+            {
+              "type": "frame",
+              "id": "LZmNY",
+              "name": "Dark card",
+              "theme": {
+                "mode": "dark"
+              },
+              "fill": "$tone-bg",
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "ltfY5",
+                  "name": "Dark text",
+                  "fill": "$tone-text",
+                  "fontFamily": "Inter",
+                  "fontSize": 16,
+                  "fontWeight": "normal",
+                  "content": "Dark theme"
+                }
+              ]
+            },
+            {
+              "type": "rectangle",
+              "id": "PoLNk",
+              "name": "Image",
+              "width": 128,
+              "height": 128,
+              "fill": {
+                "type": "image",
+                "enabled": true,
+                "url": "images/gradient.png",
+                "mode": "cover"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "page",
+      "id": "a39v3",
+      "name": "Empty"
+    }
+  ],
+  "themes": {
+    "mode": [
+      "light",
+      "dark"
+    ]
+  },
+  "variables": {
+    "bg": {
+      "type": "color",
+      "value": "#0B0D12"
+    },
+    "surface": {
+      "type": "color",
+      "value": "#141821"
+    },
+    "line": {
+      "type": "color",
+      "value": "#252B38"
+    },
+    "ink": {
+      "type": "color",
+      "value": "#F2F4F8"
+    },
+    "muted": {
+      "type": "color",
+      "value": "#9AA3B2"
+    },
+    "mint": {
+      "type": "color",
+      "value": "#7CF3C8"
+    },
+    "amber": {
+      "type": "color",
+      "value": "#F5B942"
+    },
+    "surface2": {
+      "type": "color",
+      "value": "#1A1F2B"
+    },
+    "red": {
+      "type": "color",
+      "value": "#FF7A7A"
+    },
+    "tone-bg": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#FFFFFF",
+          "theme": {
+            "mode": "light"
+          }
+        },
+        {
+          "value": "#111111",
+          "theme": {
+            "mode": "dark"
+          }
+        }
+      ]
+    },
+    "tone-text": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#111111",
+          "theme": {
+            "mode": "light"
+          }
+        },
+        {
+          "value": "#FFFFFF",
+          "theme": {
+            "mode": "dark"
+          }
+        }
+      ]
+    }
+  },
+  "fileToken": "bea926e3-53b4-4ee4-91be-cc62e70b6c48"
+}

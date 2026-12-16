@@ -4,7 +4,6 @@ import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import * as store from "../src/doc/store.js";
 import { nodeAsPen } from "../src/doc/file.js";
-import { ROOT_ID } from "../src/doc/schema.js";
 import { layout, facesUsed } from "../src/layout/layout.js";
 import { copyInPlace, copyNodes, duplicateNodes, groupNodes, pasteAt, pasteNodes, pasteReplacing, readClip, ungroupNodes } from "../src/renderer/arrange.js";
 import type { Laid } from "../src/renderer/canvas/pick.js";
@@ -103,7 +102,7 @@ describe("ungroup", () => {
   it("lifts a column frame's children onto the page at their laid-out places", async () => {
     const doc = sample();
     ungroupNodes(doc, await laid(doc), ["Stack"]);
-    expect(store.childIds(doc, ROOT_ID)).toEqual(["Board", "C", "D", "E"]);
+    expect(store.childIds(doc, store.currentPage(doc))).toEqual(["Board", "C", "D", "E"]);
     expect(pen(doc, "E")).toMatchObject({ x: 10, y: 350 });
   });
 });
@@ -112,7 +111,7 @@ describe("duplicate", () => {
   it("puts the copy right after the node, in the same spot", async () => {
     const doc = sample();
     const [c] = duplicateNodes(doc, await laid(doc), ["C"]);
-    expect(store.childIds(doc, ROOT_ID)).toEqual(["Board", "C", c, "Stack"]);
+    expect(store.childIds(doc, store.currentPage(doc))).toEqual(["Board", "C", c, "Stack"]);
     expect(pen(doc, c!)).toEqual(pen(doc, "C"));
     const [d] = duplicateNodes(doc, await laid(doc), ["D"]);
     expect(store.childIds(doc, "Stack")).toEqual(["D", d, "E"]);
@@ -145,7 +144,7 @@ describe("copy and paste", () => {
     const doc = sample();
     const clip = readClip(copyNodes(doc, ["C"], "me")!.html)!;
     const [p] = pasteNodes(doc, await laid(doc), clip, [], VIEW, true);
-    expect(store.childIds(doc, ROOT_ID).at(-1)).toBe(p);
+    expect(store.childIds(doc, store.currentPage(doc)).at(-1)).toBe(p);
     expect(pen(doc, p!)).toEqual(pen(doc, "C"));
   });
 
@@ -180,7 +179,7 @@ describe("copy and paste", () => {
     const doc = sample();
     const clip = readClip(copyNodes(doc, ["Board"], "me")!.html)!;
     const [p] = pasteNodes(doc, await laid(doc), clip, ["Board"], VIEW, true);
-    expect(store.childIds(doc, ROOT_ID).at(-1)).toBe(p);
+    expect(store.childIds(doc, store.currentPage(doc)).at(-1)).toBe(p);
     expect(pen(doc, p!)).toMatchObject({ name: "Board", x: 0, y: 0 });
     expect(store.childIds(doc, p!)).toHaveLength(2);
   });
@@ -195,7 +194,7 @@ describe("paste here, paste to replace and Alt-drag's copy", () => {
     expect(store.childIds(doc, "Card")).toEqual([p]);
     expect(pen(doc, p!)).toMatchObject({ x: 20.5, y: 139, width: 60, height: 40 });
     const [q] = pasteAt(doc, await laid(doc), clip, { x: 900, y: 900 }, true);
-    expect(store.parentOf(doc, q!)).toBe(ROOT_ID);
+    expect(store.parentOf(doc, q!)).toBe(store.currentPage(doc));
   });
 
   it("puts the copy in the replaced node's slot and top-left, keeping its own size", async () => {
@@ -203,7 +202,7 @@ describe("paste here, paste to replace and Alt-drag's copy", () => {
     const clip = readClip(copyNodes(doc, ["A"], "me")!.html)!;
     const [p] = pasteReplacing(doc, await laid(doc), clip, ["C"], true);
     expect(store.exists(doc, "C")).toBe(false);
-    expect(store.childIds(doc, ROOT_ID)).toEqual(["Board", p, "Stack"]);
+    expect(store.childIds(doc, store.currentPage(doc))).toEqual(["Board", p, "Stack"]);
     expect(pen(doc, p!)).toMatchObject({ name: "A", x: 400, y: 0, width: 60, height: 40 });
     const [q] = pasteReplacing(doc, await laid(doc), clip, ["D"], true);
     expect(store.childIds(doc, "Stack")).toEqual([q, "E"]);

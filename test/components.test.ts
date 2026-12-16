@@ -131,7 +131,7 @@ describe("components", () => {
     const { doc, button, label, page } = setup();
     const copy = store.insert(doc, page, { type: "ref", ref: button, descendants: { [label]: { content: "Sell" } } });
     const text = fileText(doc);
-    expect(JSON.parse(text).children[1].children[0]).toMatchObject({ type: "ref", id: copy, ref: button, descendants: { [label]: { content: "Sell" } } });
+    expect(JSON.parse(text).children[0].children[1].children[0]).toMatchObject({ type: "ref", id: copy, ref: button, descendants: { [label]: { content: "Sell" } } });
     const back = new Y.Doc();
     readFile(text, back);
     expect(store.toTree(back)).toEqual(store.toTree(doc));

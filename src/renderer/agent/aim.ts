@@ -2,8 +2,8 @@
 // would: just after the first word of a text (as if typing it), and for a box it has just made,
 // from its top-left corner to its bottom-right (as if drawing it).
 import type { Focus } from "../../agent/execute.js";
-import { DEFAULTS, ROOT_ID } from "../../doc/schema.js";
-import { parentOf, propsOf, typeOf } from "../../doc/store.js";
+import { DEFAULTS } from "../../doc/schema.js";
+import { isTopParent, parentOf, propsOf, typeOf } from "../../doc/store.js";
 import { currentScene, doc } from "../scene.js";
 
 /** Rough width of a character, as a share of the font size (enough to find the end of a word). */
@@ -16,7 +16,7 @@ type Point = { x: number; y: number };
 /** The path, kept inside the top-level frame the element is in (what sticks out of it is hidden). */
 export function aimPath(f: Focus): Point[] {
   let top = f.id;
-  for (let p = parentOf(doc, top); p && p !== ROOT_ID; p = parentOf(doc, p)) top = p;
+  for (let p = parentOf(doc, top); p && !isTopParent(doc, p); p = parentOf(doc, p)) top = p;
   const frame = currentScene()?.boxes.get(top);
   const path = aim(f);
   if (!frame) return path;

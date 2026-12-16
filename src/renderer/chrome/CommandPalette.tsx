@@ -84,7 +84,7 @@ import {
   MousePointerClick,
 } from "lucide-react";
 import * as docStore from "../../doc/store.js";
-import { ROOT_ID, type TreeNode } from "../../doc/schema.js";
+import { isCanvasRoot, type TreeNode } from "../../doc/schema.js";
 import { bridge, currentScene, doc, edit, history } from "../scene.js";
 import { store, useEditor, type Tool } from "../store.js";
 import { getSettings, setSetting, useSettings, type Settings } from "../settings.js";
@@ -136,7 +136,7 @@ function align(side: "left" | "centerX" | "right" | "top" | "centerY" | "bottom"
   if (!s) return;
   const up = s.index.parentOf;
   const list = nodes().filter((n) => up.get(n.id) && placedFreely(n, up.get(n.id)!));
-  const target = sel().length > 1 ? unionBox(s.boxes, sel()) : up.get(sel()[0]!)?.id !== ROOT_ID ? s.boxes.get(up.get(sel()[0]!)!.id) : undefined;
+  const target = sel().length > 1 ? unionBox(s.boxes, sel()) : !isCanvasRoot(up.get(sel()[0]!)) ? s.boxes.get(up.get(sel()[0]!)!.id) : undefined;
   if (!target) return;
   edit(() => {
     for (const n of list) {

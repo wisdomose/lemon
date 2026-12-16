@@ -27,6 +27,11 @@ export interface Bridge {
   docState(): Promise<Uint8Array>;
   /** The document's text as the host measured it while this window started (empty for small files). */
   measuredText?(): Promise<MeasuredText>;
+  /**
+   * Page `id`'s records, as an update, when this window doesn't have them yet (a big document comes a
+   * page at a time); null when it has them.
+   */
+  loadPage?(id: string): Promise<Uint8Array | null>;
   onDocUpdate(fn: (update: Uint8Array) => void): void;
   /** Sends a change made in this window to the host's document. */
   pushDocUpdate(update: Uint8Array): void;

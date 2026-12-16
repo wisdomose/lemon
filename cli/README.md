@@ -2,7 +2,7 @@
 
 Lemon without the window. Same engine, same agents, same MCP tools.
 
-**Install:** download the archive for your computer from the repo's Releases (`lemon-cli-v…`), unpack
+**Install:** download the archive for your computer from the repo's Releases (`v…`, with the app, or CLI-only `lemon-cli-v…`), unpack
 it and run `lemon` inside it (keep the `engine` folder beside it). Node comes with it. Agents use the
 Claude Code (`claude`) or Codex (`codex`) already installed and signed in on the computer
 (`LEMON_CLAUDE` / `LEMON_CODEX` to point at others); `lemon status` checks.
