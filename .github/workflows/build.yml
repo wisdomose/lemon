@@ -8,6 +8,11 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      version:
+        description: "Version to build, e.g. 0.2.0; written into package.json (release.yml passes it)"
+        type: string
+        default: ""
 
 concurrency:
   group: build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -29,6 +34,13 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # A release stamps its version in, so the installers are named after it (lemon-<version>-win-x64.exe).
+      - name: Set the version
+        if: inputs.version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: npm pkg set version="$VERSION"
       - run: pnpm typecheck
       # The window tests (test/prototype-window.test.ts) drive the editor in headless Chromium:
       # Playwright and its browser, pinned so the browser matches the package.

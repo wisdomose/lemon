@@ -2,7 +2,8 @@ name: Release
 
 # The app and the `lemon` command line, built from the same commit and put on one GitHub Release, so
 # the two always share an engine. Push a tag v* (for example v0.2.0; v0.2.0-beta.1 makes a pre-release),
-# or run it by hand (Actions > Release > Run workflow) with the version to release.
+# or run it by hand (Actions > Release > Run workflow) with the version to release. The version is
+# written into package.json and cli/Cargo.toml for the build; nothing is committed back.
 on:
   push:
     tags: ["v*"]
@@ -24,22 +25,13 @@ permissions:
   contents: read
 
 jobs:
-  # The app's tests, executables and smoke tests (build.yml).
-  app:
-    uses: ./.github/workflows/build.yml
-
-  # The CLI for every platform, with its smoke tests (cli-release.yml). Its own release job only runs
-  # for lemon-cli-v* tags, so it's skipped here, but a called job can't ask for more than it is given.
-  cli:
-    uses: ./.github/workflows/cli-release.yml
-    permissions:
-      contents: write
-
-  release:
-    needs: [app, cli]
+  # The version, from the tag or from the version typed in, checked once for both builds.
+  version:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - id: version
         shell: bash
@@ -59,7 +51,33 @@ jobs:
             echo "::error::'$tag' is not a version like v0.2.0 or v0.2.0-beta.1"; exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  # The app's tests, executables and smoke tests (build.yml), with the version in package.json.
+  app:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  # The CLI for every platform, with its smoke tests (cli-release.yml), with the version in Cargo.toml.
+  # Its own release job only runs for lemon-cli-v* tags, so it's skipped here, but a called job can't
+  # ask for more than it is given.
+  cli:
+    needs: version
+    uses: ./.github/workflows/cli-release.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    permissions:
+      contents: write
+
+  release:
+    needs: [version, app, cli]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
       - uses: actions/download-artifact@v7
         with:
           pattern: app-*
@@ -72,10 +90,10 @@ jobs:
           path: cli
       - uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: Lemon ${{ steps.version.outputs.tag }}
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: Lemon ${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          prerelease: ${{ steps.version.outputs.prerelease }}
+          prerelease: ${{ needs.version.outputs.prerelease }}
           body: |
             **The app:** the installer for Windows (`.exe`) or the AppImage for Linux.
 

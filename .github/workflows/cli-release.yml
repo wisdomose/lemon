@@ -9,6 +9,11 @@ on:
     tags: ["lemon-cli-v*"]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      version:
+        description: "Version to build, e.g. 0.2.0; written into cli/Cargo.toml (release.yml passes it)"
+        type: string
+        default: ""
 
 concurrency:
   group: cli-release-${{ github.workflow }}-${{ github.ref }}
@@ -41,6 +46,22 @@ jobs:
         with:
           workspaces: cli
       - run: pnpm install --frozen-lockfile
+      # The version comes from release.yml, or from a lemon-cli-v* tag; `lemon --version` reports it.
+      - name: Set the version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="$INPUT_VERSION"
+          if [[ -z "$version" && "$GITHUB_REF" == refs/tags/lemon-cli-v* ]]; then version="${GITHUB_REF_NAME#lemon-cli-v}"; fi
+          if [[ -z "$version" ]]; then exit 0; fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$version' is not a version like 0.2.0 or 0.2.0-beta.1"; exit 1
+          fi
+          node -e 'const fs = require("fs"); const f = "cli/Cargo.toml";
+            fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/^version = ".*"$/m, `version = "${process.argv[1]}"`));' "$version"
+          npm pkg set version="$version"
+          echo "LEMON_VERSION=$version" >> "$GITHUB_ENV"
       - run: pnpm build:cli
       - run: cargo test --release --manifest-path cli/Cargo.toml
       - run: node scripts/package-cli.mjs ${{ matrix.target }}
@@ -54,6 +75,7 @@ jobs:
           LEMON_NO_BROWSER: "1"
         run: |
           cd dist-cli/lemon-${{ matrix.target }}
+          if [[ -n "$LEMON_VERSION" ]]; then ./lemon --version | grep -qx "lemon $LEMON_VERSION"; fi
           ./lemon status
           ./lemon new smoke.pen --style citrus
           ./lemon inspect smoke.pen --depth 1
