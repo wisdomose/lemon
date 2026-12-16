@@ -126,9 +126,6 @@ const PAUSE = Symbol("pause");
  * changed meanwhile (the pieces still to come would read it as it is now).
  */
 function* fileParts(doc: Y.Doc): Generator<string | typeof PAUSE> {
-  const meta = metaOf(doc);
-  const read = meta.get("version");
-  const version = typeof read === "string" ? newer(read, PEN_VERSION) : PEN_VERSION;
   // Built with pauses: on a huge board, reading every record at once would stall for seconds.
   const steps = childIndexSteps(doc);
   let step = steps.next();
@@ -145,9 +142,7 @@ function* fileParts(doc: Y.Doc): Generator<string | typeof PAUSE> {
     yield fileText(doc);
     return;
   }
-  const KIDS = "\u0000children";
-  const marker = `        ${JSON.stringify(KIDS)}`;
-  yield `{\n  "version": ${JSON.stringify(version)},\n  "children": [\n`;
+  yield headText(doc);
   for (let pi = 0; pi < pages.length; pi++) {
     const p = pages[pi]!;
     if (pi) yield ",\n";
@@ -158,16 +153,28 @@ function* fileParts(doc: Y.Doc): Generator<string | typeof PAUSE> {
       yield "    " + JSON.stringify(head, null, 2).replaceAll("\n", "\n    ");
       continue;
     }
-    const shell = "    " + JSON.stringify({ ...head, children: [KIDS] }, null, 2).replaceAll("\n", "\n    ");
-    const at = shell.indexOf(marker);
-    yield shell.slice(0, at);
+    const [before, after] = pageShell(head);
+    yield before;
     for (let i = 0; i < kids.length; i++) {
       if (i) yield ",\n";
-      yield "        " + JSON.stringify(nodeAsPen(doc, kids[i]!, index, nodes), null, 2).replaceAll("\n", "\n        ");
+      yield nodeText(doc, kids[i]!, index, nodes);
       yield PAUSE;
     }
-    yield shell.slice(at + marker.length);
+    yield after;
   }
+  yield tailText(doc);
+}
+
+/** The start of the file's text, to its pages' list (as fileText writes it). */
+export function headText(doc: Y.Doc): string {
+  const read = metaOf(doc).get("version");
+  const version = typeof read === "string" ? newer(read, PEN_VERSION) : PEN_VERSION;
+  return `{\n  "version": ${JSON.stringify(version)},\n  "children": [\n`;
+}
+
+/** The end of the file's text, from the end of its pages' list (as fileText writes it). */
+export function tailText(doc: Y.Doc): string {
+  const meta = metaOf(doc);
   const tail: Record<string, unknown> = {};
   const themes = meta.get("themes") as Themes | undefined;
   if (themes && Object.keys(themes).length) tail.themes = themes;
@@ -177,7 +184,26 @@ function* fileParts(doc: Y.Doc): Generator<string | typeof PAUSE> {
   const varsMap = variablesOf(doc);
   if (varsMap.size) tail.variables = Object.fromEntries(varsMap.entries()) as Variables;
   const tailJson = JSON.stringify(tail, null, 2);
-  yield `\n  ]${tailJson.length > 2 ? `,\n${tailJson.slice(2, -2)}\n}\n` : "\n}\n"}`;
+  return `\n  ]${tailJson.length > 2 ? `,\n${tailJson.slice(2, -2)}\n}\n` : "\n}\n"}`;
+}
+
+/** A page's text around its nodes (`head`: the page's own properties), as fileText writes it: what goes before its first node, and after its last. */
+export function pageShell(head: PenNode): [string, string] {
+  const KIDS = "\u0000children";
+  const marker = `        ${JSON.stringify(KIDS)}`;
+  const shell = "    " + JSON.stringify({ ...head, children: [KIDS] }, null, 2).replaceAll("\n", "\n    ");
+  const at = shell.indexOf(marker);
+  return [shell.slice(0, at), shell.slice(at + marker.length)];
+}
+
+/** A page's own properties, without its nodes. */
+export function pageHead(doc: Y.Doc, id: string, nodes: Y.Map<Y.Map<unknown>> = nodesOf(doc)): PenNode {
+  return nodeAsPen(doc, id, NO_CHILDREN, nodes);
+}
+
+/** A page's top-level node's text, as fileText writes it. */
+export function nodeText(doc: Y.Doc, id: string, index: ChildIndex, nodes: Y.Map<Y.Map<unknown>> = nodesOf(doc)): string {
+  return "        " + JSON.stringify(nodeAsPen(doc, id, index, nodes), null, 2).replaceAll("\n", "\n        ");
 }
 
 /** The file's text in pieces (see fileParts), for writing a file of any size at once. */
@@ -307,6 +333,11 @@ function scanFills(v: unknown, urls: Set<string>): boolean {
 }
 
 /** Single-pass validation, lazy 2.21 migration (zero-clone when clean), and image URL collection. */
+/** A node read from a file, checked and brought up to date as parsePen reads it; the pictures it uses go in `urls`. */
+export function readNode(raw: unknown, where: string, urls: Set<string>): PenNode {
+  return prepareNode(raw, where, urls);
+}
+
 function prepareNode(raw: unknown, where: string, urls: Set<string>): PenNode {
   if (!isObject(raw)) throw new FileError(`Node ${where} isn't an object.`);
   const rawType = raw.type;
