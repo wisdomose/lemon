@@ -24,6 +24,9 @@ const bridge: Bridge = {
   onHighlight: (fn) => {
     ipcRenderer.on("canvas:highlight", (_e, h) => fn(h));
   },
+  onOpening: (fn) => {
+    ipcRenderer.on("doc:opening", (_e, what: string) => fn(what));
+  },
   canRunAgent: true,
   claudeStatus: () => ipcRenderer.invoke("claude:status"),
   codexModels: (fresh) => ipcRenderer.invoke("codex:models", fresh),

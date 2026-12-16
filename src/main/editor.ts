@@ -396,6 +396,7 @@ export class Editor implements FileTab {
       worker: join(import.meta.dirname, "index-worker.js"),
       log,
       progress: (done) => {
+        if (reachable(this.page)) this.page.send("doc:opening", `Opening a ${(statSync(path).size / 2 ** 30).toFixed(1)} GB file: looking through it, ${Math.round(done * 100)}%. The next time it opens at once.`);
         if (done - told < 0.1) return;
         told = done;
         log(`indexing ${Math.round(done * 100)}%`);

@@ -45,10 +45,10 @@ export function isHuge(size: number): boolean {
   return size >= HUGE_FILE_BYTES || size * WHOLE_PER_BYTE > memoryCap().cap;
 }
 
-// What holding a file's bytes costs, measured (scripts/bench-huge.ts): in the main process's document,
+// What holding a file's bytes costs, measured (main: scripts/bench-huge.ts; the window: in the app): in the main process's document,
 // and in the window's (its document, its layout and what it draws), per byte of the file held.
-const MAIN_PER_BYTE = 12;
-const WINDOW_PER_BYTE = 30;
+const MAIN_PER_BYTE = 20;
+const WINDOW_PER_BYTE = 40;
 /** What the app takes whatever it holds (both processes, the renderer's GPU caches). */
 const BASE_BYTES = 1.2 * 2 ** 30;
 /** A window's heap can't grow past about this (Electron's V8 cage). */

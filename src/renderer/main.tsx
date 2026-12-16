@@ -23,7 +23,13 @@ if (historyUrl) {
   localStorage.setItem("agent-history", await (await fetch(historyUrl)).text());
   loadHistory();
 }
+// A huge file's first opening is a scan of all of it (minutes): what it has got to, until it opens.
+const opening = document.createElement("div");
+opening.style.cssText = "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font:13px system-ui;color:#888;pointer-events:none";
+document.body.append(opening);
+bridge.onOpening?.((what) => (opening.textContent = what));
 await boot();
+opening.remove();
 const firstScene = await laidOut();
 bridge.onAgentEvent(handleAgentEvent);
 bridge.onHighlight((h) => highlight(h.ids, h.note, h.who));

@@ -58,6 +58,8 @@ export interface Bridge {
   onAgentEvent(fn: (e: TaggedEvent, runId?: string) => void): void;
   /** An outside agent points the person at elements (its MCP highlight tool). */
   onHighlight(fn: (h: { ids: string[]; note?: string; who: string }) => void): void;
+  /** How opening the file is going, while the window waits for it (a huge file's first opening takes minutes). */
+  onOpening?(fn: (what: string) => void): void;
   canRunAgent: boolean;
   /** Whether Claude Code is signed in on this computer, and as whom. */
   claudeStatus(): Promise<{ loggedIn: boolean; email?: string; plan?: string }>;
