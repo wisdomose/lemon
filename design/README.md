@@ -33,11 +33,29 @@ tile is ringed in its cursor colour, so you can match an avatar to its cursor on
 | Home & settings | Home — dark, Home — light, Settings — agents |
 | Popovers & menus | command palette, model picker + effort, tool menu, context menu, colour picker, app menu, comment, export, toast, tooltip — dark and light |
 | Components & tokens | `G/*` components (every screen is built from instances), tokens dark/light, type, shape, controls |
+| Interaction states | every control in every state: buttons, fields, pickers, toggles, menu rows, layer rows, file tabs, chips, tooltips, busy — dark and light |
+| Canvas interactions | hover, select, marquee, multi-select, resize, move with guides, measure, Alt-duplicate, draw, edit text, pen, rotate, notes / prompts / context / live pages, dropping files, zoom menu, pixel grid — dark and light |
+| Inspector & panels | inspector for nothing selected, text, image, instance, several layers; font / effect / variable pickers, export; Components, Libraries, Slides tabs; variables & themes editor |
+| Modes & surfaces | Prototype mode (links + interactions panel), Present (prototype and slides), comments mode, browser picker, code mode, reviewing an agent's changes |
+| Agent flows | add context, @ mention, run options, queued ask, plan to agree, working, asks a question, stopped, error, finished, thread, link menu, history, empty, style gallery, shaders, workspace files, skills |
+| Settings | General, Appearance, Agents, Images, MCP, Skills, Shortcuts, custom provider form |
+| Home variants | list view + file menu, rename, empty design systems, first run, drop to open |
+| Dialogs & feedback | confirmations, toasts, save states, opening, missing fonts, empty canvas, offline |
 | Explorations | the four directions that were compared: A Citrus warm, B Graphite pro, C Soft glass, D Bold playful |
 
 Colours, fonts and modes are variables themed on two axes, `dir` (citrus / graphite / glass / bold) and
 `mode` (dark / light): a frame with `theme: { dir: "graphite", mode: "light" }` shows the light values.
 PNGs of every frame are in `exports/`.
+
+## Clicking through it
+
+The screens are wired with Lemon's own prototype links, so **Present** walks through the main flows:
+Home → click a file → editor; the Design / Prototype / Code switch; the comment and browser tools;
+play → Present → Exit; the command bar → composing → Send → finished → Review changes → Keep all;
+Home's gear → every settings tab, the custom-provider form and back; grid ↔ list, the file menu →
+Rename; the logo → Home.
+
+State tokens added for interactions: `primaryHover`, `primaryPress`, `hover`, `press`, `guide`, `onGuide`.
 
 ## Rebuilding it
 
