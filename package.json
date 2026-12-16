@@ -16,8 +16,8 @@
     "test": "vitest run",
     "design:10k": "tsx scripts/gen-screens.ts --screens 10000",
     "bench:10k": "tsx scripts/bench-design.ts --screens 10000",
-    "design:10k-pages": "tsx scripts/gen-screens.ts --screens 10000 --pages 10",
-    "bench:10k-pages": "tsx scripts/bench-design.ts --screens 10000 --pages 10",
+    "design:10k-pages": "tsx scripts/gen-screens.ts --screens 100000 --pages 10",
+    "bench:10k-pages": "tsx scripts/bench-design.ts --screens 100000 --pages 10",
     "postinstall": "install-electron"
   },
   "dependencies": {

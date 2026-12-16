@@ -1,7 +1,7 @@
 // Writes the large benchmark design (scripts/screens-design.ts): N phone screens, default 10,000.
 //
 //   npm run design:10k                      on one page, in .cache/bench (if not there yet); prints its path
-//   npm run design:10k-pages                the same on 10 pages of 1,000 screens
+//   npm run design:10k-pages                10 pages of 10,000 screens each (100,000 in all)
 //   npx tsx scripts/gen-screens.ts [--screens 10000] [--pages 1] [--columns n] [--out <dir>]
 import { join, resolve } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";

@@ -8,7 +8,7 @@
 //
 // The 10,000-screen design (scripts/screens-design.ts), made in .cache/bench on the first run:
 //   npm run bench:10k                       (on Linux without a display: xvfb-run -a npm run bench:10k)
-//   npm run bench:10k-pages                 the same on 10 pages of 1,000 screens (the first page shown)
+//   npm run bench:10k-pages                 10 pages of 10,000 screens each (the first page shown)
 //   tsx scripts/bench-design.ts --screens 2000 [--pages 4]   (any number of screens and pages)
 import { spawn } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
