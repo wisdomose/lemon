@@ -106,6 +106,8 @@ export async function boot(): Promise<void> {
   });
 }
 
+/** The origin of a page's nodes arriving from the host. */
+const PAGE_ARRIVED = "page-arrived";
 /** Pages whose every node this window has (a big document comes a page at a time: doc/window-copy.ts). */
 const pagesHere = new Set<string>();
 
@@ -118,7 +120,8 @@ export async function loadPage(id: string): Promise<void> {
   const update = await bridge.loadPage!(id);
   // What the host sent before its answer goes first.
   applyIncoming();
-  if (update) Y.applyUpdate(doc, update, LOAD_ORIGIN);
+  // Not as a load (which rebuilds and lays out everything): the page shown stays as it is.
+  if (update) Y.applyUpdate(doc, update, PAGE_ARRIVED);
   pagesHere.add(id);
 }
 

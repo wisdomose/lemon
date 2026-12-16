@@ -7,7 +7,7 @@
 import type * as Y from "yjs";
 import { ROOT_ID, type NodeProps, type NodeType, type TreeNode } from "./schema.js";
 import { LOAD_ORIGIN } from "./live.js";
-import { EMPTY_CHILDREN, currentPage, expandInstance, nodesOf, pickVariant, toTree, treeType, type Overrides, type TreeIndex } from "./store.js";
+import { EMPTY_CHILDREN, currentPage, expandInstance, nodesOf, pickVariant, toTree, treeType, viewOf, type Overrides, type TreeIndex } from "./store.js";
 
 const EMPTY_IDS: readonly string[] = [];
 
@@ -24,15 +24,21 @@ function removeFromList(list: string[], id: string): void {
  * The records a transaction changed (added, removed or edited), or "all" when something every node may
  * read changed (variables, themes). Comments change nothing drawn; nor does a picture the document
  * starts or stops carrying (its bytes are the same wherever they are; whoever draws pictures watches
- * for them itself).
+ * for them itself). Showing another page changes that page's record (the tree's root): the nodes on
+ * it are the ones built when it last showed, where nothing in them changed since.
  */
 export function changedRecords(doc: Y.Doc, tr: Y.Transaction): Set<string> | "all" {
   if (tr.origin === LOAD_ORIGIN) return "all";
   const nodes = nodesOf(doc) as unknown;
   const comments = doc.getMap("comments") as unknown;
   const assets = doc.getMap("assets") as unknown;
+  const view = viewOf(doc) as unknown;
   const out = new Set<string>();
   for (const [type, keys] of tr.changed) {
+    if ((type as unknown) === view) {
+      out.add(currentPage(doc));
+      continue;
+    }
     if ((type as unknown) === nodes) {
       for (const k of keys) if (k !== null) out.add(k);
       continue;
@@ -446,6 +452,9 @@ export class IncrementalTree {
       tree = this.rebuildAndBuildFull(nodes);
     } else {
       const rebuild = this.patchIncremental(nodes, this.dirty as Set<string>);
+      // Nodes kept from other pages (shown before) are given back when their page shows again: not
+      // those that changed meanwhile, nor anything above them.
+      for (const id of rebuild) this.prev.delete(id);
       tree = toTree(this.doc, currentPage(this.doc), {
         prev: this.prev,
         rebuild,
