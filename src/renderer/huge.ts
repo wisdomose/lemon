@@ -92,7 +92,7 @@ function tell(): void {
   void host.ghosts?.(ask.page, ask.rect).then(take, () => undefined);
   reading++;
   void host
-    .showPart(ask.page, ask.rect)
+    .showPart(ask.page, ask.rect, ask.view)
     .then(take, () => undefined)
     .finally(() => reading--);
 }

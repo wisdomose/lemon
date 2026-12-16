@@ -335,3 +335,44 @@ describe("at random", () => {
     });
   }
 });
+
+describe("keeping an index", () => {
+  it("comes back as it was, from bytes", async () => {
+    const { packIndex, unpackIndex, indexBytes, indexFromBytes } =
+      await import("../src/doc/pen-index.js");
+    const od = await partOf(b0());
+    await od.show(pages[0]!, { x: 0, y: 0, w: 1100, h: 1000 });
+    store.insertAsIs(
+      od.doc,
+      pages[0]!,
+      { type: "rectangle", id: "kept", x: 1, y: 2, width: 3, height: 4 },
+      keyAt(3) + "V",
+    );
+    await saveOf(od);
+    for (const idx of [indexPen(b0()), od.index]) {
+      const parts = indexBytes(packIndex(idx));
+      const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+      let at = 0;
+      for (const p of parts) (all.set(p, at), (at += p.length));
+      const back = unpackIndex(indexFromBytes(all));
+      expect(back.size).toBe(idx.size);
+      expect(back.pageIds).toEqual(idx.pageIds);
+      back.pages.forEach((p, i) => {
+        const q = idx.pages[i]!;
+        expect([p.start, p.end, p.open, p.close]).toEqual([
+          q.start,
+          q.end,
+          q.open,
+          q.close,
+        ]);
+        expect([...p.nodes.start]).toEqual([
+          ...q.nodes.start.subarray(0, q.nodes.length),
+        ]);
+        expect([...p.nodes.box]).toEqual([
+          ...q.nodes.box.subarray(0, q.nodes.length * 4),
+        ]);
+        expect(p.nodes.keys).toEqual(q.nodes.keys);
+      });
+    }
+  });
+});

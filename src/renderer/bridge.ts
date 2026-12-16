@@ -35,10 +35,11 @@ export interface Bridge {
   /** A file too big to read whole (doc/on-demand.ts): its pages and what each one's nodes cover; null for others. */
   huge?(): Promise<{ pages: { id: string; box: { x: number; y: number; w: number; h: number } | null }[] } | null>;
   /**
-   * This window shows `rect` of page `page` (a huge file): what is there is read into the document.
-   * Resolves, once it is, to boxes (x, y, w, h each) standing for what the document still doesn't hold.
+   * This window shows `view` of page `page` (a huge file): what is there, and around it in `rect`, is
+   * read into the document. Resolves, once it is, to boxes (x, y, w, h each) standing for what of
+   * `rect` the document still doesn't hold.
    */
-  showPart?(page: string, rect: { x: number; y: number; w: number; h: number }): Promise<Float32Array>;
+  showPart?(page: string, rect: { x: number; y: number; w: number; h: number }, view?: { x: number; y: number; w: number; h: number }): Promise<Float32Array>;
   /** The boxes standing for what of `rect` the document doesn't hold, at once. */
   ghosts?(page: string, rect: { x: number; y: number; w: number; h: number }): Promise<Float32Array>;
   onDocUpdate(fn: (update: Uint8Array) => void): void;

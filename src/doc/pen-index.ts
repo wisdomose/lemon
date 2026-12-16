@@ -534,10 +534,13 @@ export interface PackedIndex {
       keys?: [number, string][];
     }[];
   };
-  buffers: ArrayBuffer[];
+  /** Buffers, or views of them (read in place: indexFromBytes). */
+  buffers: (ArrayBuffer | Uint8Array)[];
 }
 
-export function packIndex(idx: PenIndex): PackedIndex {
+export function packIndex(
+  idx: PenIndex,
+): PackedIndex & { buffers: ArrayBuffer[] } {
   const buffers: ArrayBuffer[] = [];
   const own = (a: ArrayBufferView) => {
     const b =
@@ -551,7 +554,10 @@ export function packIndex(idx: PenIndex): PackedIndex {
     own(e.start);
     own(e.end);
     own(e.box);
-    own(e.flags);
+    // Padded to eight bytes, so the buffers after it stay aligned.
+    const flags = new Uint8Array(Math.ceil(e.length / 8) * 8);
+    flags.set(e.flags.subarray(0, e.length));
+    buffers.push(flags.buffer);
     if (e.ranks) own(e.ranks);
     return {
       start: p.start,
@@ -577,13 +583,23 @@ export function packIndex(idx: PenIndex): PackedIndex {
 
 export function unpackIndex({ meta, buffers }: PackedIndex): PenIndex {
   let b = 0;
+  const view = <T>(
+    of: new (buffer: ArrayBufferLike, offset: number, length: number) => T,
+    size: number,
+    count?: number,
+  ): T => {
+    const x = buffers[b++]!;
+    return x instanceof Uint8Array
+      ? new of(x.buffer, x.byteOffset, count ?? x.byteLength / size)
+      : new of(x, 0, count ?? x.byteLength / size);
+  };
   const pages = meta.pages.map((p) => {
     const e = new Entries();
-    e.start = new Float64Array(buffers[b++]!);
-    e.end = new Float64Array(buffers[b++]!);
-    e.box = new Float32Array(buffers[b++]!);
-    e.flags = new Uint8Array(buffers[b++]!);
-    if (p.ranks) e.ranks = new Float64Array(buffers[b++]!);
+    e.start = view(Float64Array, 8);
+    e.end = view(Float64Array, 8);
+    e.box = view(Float32Array, 4);
+    e.flags = view(Uint8Array, 1, p.length);
+    if (p.ranks) e.ranks = view(Float64Array, 8);
     if (p.keys) e.keys = new Map(p.keys);
     e.length = p.length;
     return {
@@ -605,7 +621,10 @@ export function unpackIndex({ meta, buffers }: PackedIndex): PenIndex {
 
 /** A packed index as one file's bytes: its meta's length, the meta (JSON), then each buffer's length and bytes. */
 export function indexBytes(p: PackedIndex): Uint8Array[] {
-  const meta = new TextEncoder().encode(JSON.stringify(p.meta));
+  // The meta padded to eight bytes: the buffers after it can be read in place (indexFromBytes).
+  let json = JSON.stringify(p.meta);
+  json += " ".repeat((8 - (new TextEncoder().encode(json).length % 8)) % 8);
+  const meta = new TextEncoder().encode(json);
   const out: Uint8Array[] = [];
   const head = new Float64Array([
     meta.length,
@@ -613,7 +632,8 @@ export function indexBytes(p: PackedIndex): Uint8Array[] {
     ...p.buffers.map((x) => x.byteLength),
   ]);
   out.push(new Uint8Array(head.buffer), meta);
-  for (const x of p.buffers) out.push(new Uint8Array(x));
+  for (const x of p.buffers)
+    out.push(x instanceof Uint8Array ? x : new Uint8Array(x));
   return out;
 }
 
@@ -628,8 +648,12 @@ export function indexFromBytes(bytes: Uint8Array): PackedIndex {
     new TextDecoder().decode(bytes.subarray(at, at + metaLen)),
   ) as PackedIndex["meta"];
   at += metaLen;
+  // Read in place where they are aligned (no second copy of a big index), else copied.
   const buffers = lens.map((len) => {
-    const b = bytes.slice(at, at + len).buffer;
+    const b =
+      (bytes.byteOffset + at) % 8 === 0
+        ? bytes.subarray(at, at + len)
+        : bytes.slice(at, at + len);
     at += len;
     return b;
   });

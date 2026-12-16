@@ -285,7 +285,7 @@ export class OnDemand {
    * see), and the document lets go of others while it holds more than its budget. Resolves once they
    * are read; a later view stops this one's reading.
    */
-  async show(id: string, view: Rect): Promise<void> {
+  async show(id: string, view: Rect, around?: Rect): Promise<void> {
     const gen = ++this.generation;
     while (this.saving) await this.saving;
     if (gen !== this.generation) return;
@@ -295,23 +295,28 @@ export class OnDemand {
     const e = this.index.pages[p]!.nodes;
     const held = this.held[p]!;
     const removed = this.removed[p]!;
+    // What is in view, then (`around` it: read ahead) what is near, while they aren't too many.
     const inView: number[] = [];
-    const missing: number[] = [];
+    const near: number[] = [];
+    const outer = around ?? view;
     let tooMany = false;
     for (let i = 0; i < e.length; i++) {
-      if (!overlaps(e, i, view)) continue;
+      if (!overlaps(e, i, outer)) continue;
       const h = held.get(i);
       if (h) {
         h.seen = tick;
         continue;
       }
       if (removed.has(i)) continue;
-      inView.push(i);
-      if (inView.length > this.maxInView) {
-        tooMany = true;
-        break;
-      }
+      if (overlaps(e, i, view)) {
+        inView.push(i);
+        if (inView.length > this.maxInView) {
+          tooMany = true;
+          break;
+        }
+      } else near.push(i);
     }
+    const missing: number[] = [];
     if (!tooMany) {
       // Nearest the middle first.
       const cx = view.x + view.w / 2;
@@ -321,6 +326,8 @@ export class OnDemand {
         return (x + w / 2 - cx) ** 2 + (y + h / 2 - cy) ** 2;
       };
       missing.push(...inView.sort((a, b) => d(a) - d(b)));
+      if (inView.length + near.length <= this.maxInView)
+        missing.push(...near.sort((a, b) => d(a) - d(b)));
     }
     for (let at = 0; at < missing.length; at += this.batch) {
       if (gen !== this.generation) return;

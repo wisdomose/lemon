@@ -148,8 +148,10 @@ export class Editor implements FileTab {
   private od: OnDemand | undefined;
   private odSource: FileSource | undefined;
   /** The part of a page the window shows (a huge file reads what is there). */
-  private odView: { page: string; rect: Rect } | undefined;
+  private odView: { page: string; rect: Rect; view?: Rect | undefined } | undefined;
   private memoryTimer: NodeJS.Timeout | undefined;
+  /** A huge file's index being kept after a save. */
+  private keeping: Promise<void> | undefined;
   /** Following the document once its changes pause: live pages, scripts, saving. */
   private readonly settled: Debounced;
   path: string | null;
@@ -392,6 +394,7 @@ export class Editor implements FileTab {
     const { index, kept } = await indexFile(path, {
       cacheDir: this.indexDir,
       worker: join(import.meta.dirname, "index-worker.js"),
+      log,
       progress: (done) => {
         if (done - told < 0.1) return;
         told = done;
@@ -421,7 +424,7 @@ export class Editor implements FileTab {
       if (used > cap) {
         od.budget = Math.max(4 << 20, Math.floor(od.budget * 0.75));
         this.shared.log(`memory ${(used / 2 ** 30).toFixed(2)} GB is over the cap (${(cap / 2 ** 30).toFixed(1)} GB): holds up to ${(od.budget / 2 ** 20).toFixed(0)} MB of the file now`);
-        if (this.odView) void this.showPart(this.odView.page, this.odView.rect);
+        if (this.odView) void this.showPart(this.odView.page, this.odView.rect, this.odView.view);
       } else if (used < cap * 0.6 && od.budget < budget) od.budget = Math.min(budget, Math.ceil(od.budget * 1.25));
     }, MEMORY_EVERY_MS);
   }
@@ -435,12 +438,12 @@ export class Editor implements FileTab {
   }
 
   /** The window shows `rect` of page `page`: what is there is read. Resolves to boxes for what isn't, once read. */
-  async showPart(page: string, rect: Rect): Promise<Float32Array> {
+  async showPart(page: string, rect: Rect, view?: Rect): Promise<Float32Array> {
     await this.ready;
     const od = this.od;
     if (!od || this.closed) return new Float32Array();
-    this.odView = { page, rect };
-    await od.show(page, rect);
+    this.odView = { page, rect, view };
+    await od.show(page, view ?? rect, view ? rect : undefined);
     // What was read goes to the window before the boxes standing for it leave.
     this.toWindow.flush();
     return od.ghosts(page, rect);
@@ -468,7 +471,8 @@ export class Editor implements FileTab {
     this.odSource = source;
     od.adopt(index!, source);
     await old?.close();
-    void keepIndex(this.indexDir, target, index!);
+    // Kept for the next opening (closing waits for it).
+    this.keeping = keepIndex(this.indexDir, target, index!);
     this.shared.log(`saved ${(index!.size / 2 ** 30).toFixed(2)} GB in ${Math.round(performance.now() - began)} ms`);
   }
 
@@ -539,6 +543,7 @@ export class Editor implements FileTab {
           }
         }
         od.dispose();
+        await this.keeping;
         await this.odSource?.close();
       })();
       closeSaves.add(last);

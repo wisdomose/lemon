@@ -245,7 +245,7 @@ async function main() {
   ipcMain.handle("doc:load-page", async (e, id: string) => (await editorOf(e)?.loadPage(id)) ?? null);
   // A file too big to read whole (doc/on-demand.ts): its pages' extents; what is in view is read as it is shown.
   ipcMain.handle("doc:huge", async (e) => (await editorOf(e)?.hugeInfo()) ?? null);
-  ipcMain.handle("doc:show-part", async (e, page: string, rect: Rect) => (await editorOf(e)?.showPart(page, rect)) ?? new Float32Array());
+  ipcMain.handle("doc:show-part", async (e, page: string, rect: Rect, view?: Rect) => (await editorOf(e)?.showPart(page, rect, view)) ?? new Float32Array());
   ipcMain.handle("doc:ghosts", async (e, page: string, rect: Rect) => (await editorOf(e)?.ghosts(page, rect)) ?? new Float32Array());
   // The document's text, measured while the window started (text/measure-ahead.ts).
   ipcMain.handle("doc:measured-text", async (e) => (await editorOf(e)?.measuredText()) ?? { keys: [], sizes: new Float64Array() });

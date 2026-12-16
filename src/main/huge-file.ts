@@ -27,15 +27,22 @@ import {
 import { FileError } from "../doc/file.js";
 import type { ByteSource, OnDemand } from "../doc/on-demand.js";
 
-/** Files this big or bigger are read a part at a time. LEMON_ON_DEMAND=always|never, or a size in MB, overrides. */
+/** Files this big or bigger are read a part at a time, whatever the machine (the main process's heap can't hold much more read whole). */
 export const HUGE_FILE_BYTES = 192 << 20;
+/** What reading a file whole takes (both processes; measured on the 100,000-screen design), per byte of it. */
+const WHOLE_PER_BYTE = 25;
 
+/**
+ * Whether a file is read a part at a time: one of HUGE_FILE_BYTES or more, or one that read whole
+ * would take more than the memory cap. LEMON_ON_DEMAND=always|never, or a size in MB, overrides.
+ */
 export function isHuge(size: number): boolean {
   const mode = process.env.LEMON_ON_DEMAND;
   if (mode === "always") return true;
   if (mode === "never") return false;
   const mb = mode ? Number(mode) : NaN;
-  return size >= (Number.isFinite(mb) ? mb * 2 ** 20 : HUGE_FILE_BYTES);
+  if (Number.isFinite(mb)) return size >= mb * 2 ** 20;
+  return size >= HUGE_FILE_BYTES || size * WHOLE_PER_BYTE > memoryCap().cap;
 }
 
 // What holding a file's bytes costs, measured (scripts/bench-huge.ts): in the main process's document,
@@ -142,23 +149,28 @@ export async function indexFile(
     cacheDir?: string;
     worker?: string;
     progress?: (done: number) => void;
+    log?: (msg: string) => void;
   } = {},
 ): Promise<{ index: PenIndex; kept: boolean }> {
-  const { cacheDir, worker, progress } = options;
+  const { cacheDir, worker, progress, log } = options;
   if (cacheDir) {
     const kept = cachePath(cacheDir, path);
     if (existsSync(kept)) {
       try {
         const bytes = await readFile(kept);
-        if (
-          new TextDecoder().decode(bytes.subarray(0, 64)).trim() === stamp(path)
-        )
+        const was = new TextDecoder().decode(bytes.subarray(0, 64)).trim();
+        if (was === stamp(path))
           return {
             index: unpackIndex(indexFromBytes(bytes.subarray(64))),
             kept: true,
           };
-      } catch {
-        // Made afresh.
+        log?.(
+          `the index kept is of the file as it was (${was}; now ${stamp(path)})`,
+        );
+      } catch (e) {
+        log?.(
+          `the index kept couldn't be read: ${e instanceof Error ? e.message : String(e)}`,
+        );
       }
     }
   }
