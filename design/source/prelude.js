@@ -74,7 +74,7 @@ const gBtn = (icon, o = {}, io = {}) => H({ name: "Btn " + icon, width: 28, heig
 const gCap = (t, o = {}) => M(t, { fontSize: 10, fill: "$ink3", letterSpacing: 1.2, ...o });
 const gKbd = (t) => H({ name: "Kbd " + t, height: 20, padding: [0, 6], cornerRadius: 4, stroke: "$line", strokeWidth: 1, fill: "$island2" }, [M(t, { fontSize: 10.5, fill: "$ink2" })]);
 const gChip = (t, o = {}) => H({ name: "Chip " + t, height: 22, padding: [0, 7], gap: 5, cornerRadius: 4, stroke: "$line", strokeWidth: 1, ...o }, [M(t, { fontSize: 11, fill: o.ink ?? "$ink2" })]);
-const gPrimary = (t, icon) => H({ name: "Primary " + t, height: 28, padding: [0, 12], gap: 6, cornerRadius: 6, fill: "$accent" }, [...(icon ? [Ic(icon, { width: 14, height: 14, fill: "$onAccent" })] : []), T(t, { fontSize: 12.5, fontWeight: "600", fill: "$onAccent" })]);
+const gPrimary = (t, icon) => H({ name: "Primary " + t, height: 28, padding: [0, 12], gap: 6, cornerRadius: 6, fill: "$primary" }, [...(icon ? [Ic(icon, { width: 14, height: 14, fill: "$onPrimary" })] : []), T(t, { fontSize: 12.5, fontWeight: "600", fill: "$onPrimary" })]);
 const gGhost = (t, icon) => H({ name: "Ghost " + t, height: 28, padding: [0, 12], gap: 6, cornerRadius: 6, stroke: "$line", strokeWidth: 1, fill: "$island2" }, [...(icon ? [Ic(icon, { width: 14, height: 14, fill: "$ink2" })] : []), T(t, { fontSize: 12.5, fontWeight: "600" })]);
 const gCursor = (win, x, y, color, who, what) => N(win, Fr({ name: "Cursor " + who, x, y, layout: "none", width: 260, height: 50 }, [Cur({ x: 0, y: 0, fill: color }), H({ name: "Tag", x: 14, y: 18, padding: [4, 9], gap: 6, cornerRadius: 3, fill: color }, [T(who, { fontSize: 11.5, fontWeight: "700", fill: "$onAccent" }), T(what, { fontSize: 11.5, fill: "$onAccent" })])]));
 const gBar = (o = {}) => gIsl({ name: "Command bar (focused)", x: 465, y: 834, width: 560, height: 52, layout: "horizontal", alignItems: "center", padding: [0, 8, 0, 14], gap: 8, stroke: "$accent", ...o }, [
@@ -82,17 +82,17 @@ const gBar = (o = {}) => gIsl({ name: "Command bar (focused)", x: 465, y: 834, w
   H({ name: "Ctx", padding: [2, 6], cornerRadius: 4, fill: "$accentSoft" }, [M("@Order", { fontSize: 11, fill: "$accent" })]),
   H({ name: "Model", padding: [2, 6], gap: 3, cornerRadius: 4, stroke: "$line", strokeWidth: 1 }, [M("opus-5.5", { fontSize: 11, fill: "$ink2" }), Ic("chevron-down", { width: 11, height: 11, fill: "$ink3" })]),
   H({ name: "Agents", padding: [2, 6], cornerRadius: 4, stroke: "$line", strokeWidth: 1 }, [M(o.agents ?? "×1", { fontSize: 11, fill: "$ink2" })]),
-  Fr({ name: "Send", width: 32, height: 32, cornerRadius: 7, fill: "$accent", layout: "horizontal", justifyContent: "center", alignItems: "center" }, [Ic("arrow-up", { width: 15, height: 15, fill: "$onAccent" })]),
+  Fr({ name: "Send", width: 32, height: 32, cornerRadius: 7, fill: "$primary", layout: "horizontal", justifyContent: "center", alignItems: "center" }, [Ic("arrow-up", { width: 15, height: 15, fill: "$onPrimary" })]),
 ]);
 const childId = (compName, childName) => byName(childName, gComp(compName));
 const inst = (win, name) => byName(name, win);
 const gMenu = (o, kids) => gIsl({ layout: "vertical", padding: [5, 5], gap: 1, cornerRadius: 9, ...o }, kids);
 const gItem = (label, keys, o = {}) => H({ name: "Item " + label, width: "fill_container", height: 28, padding: [0, 8], gap: 8, cornerRadius: 5, fill: o.on ? "$island3" : undefined }, [
   ...(o.check !== undefined ? [Fr({ name: "Tick", width: 12, height: 12, layout: "horizontal", justifyContent: "center", alignItems: "center" }, o.check ? [Ic("check", { width: 12, height: 12, fill: "$ink" })] : [])] : []),
-  ...(o.icon ? [Ic(o.icon, { width: 14, height: 14, fill: o.danger ? "$danger" : o.accent ? "$accent" : "$ink2" })] : []),
-  T(label, { fontSize: 12.5, fill: o.danger ? "$danger" : o.accent ? "$accent" : o.dim ? "$ink3" : "$ink" }), Sp(),
+  ...(o.icon ? [Ic(o.icon, { width: 14, height: 14, fill: o.danger ? "$danger" : o.accent ? "$ink" : "$ink2" })] : []),
+  T(label, { fontSize: 12.5, fill: o.danger ? "$danger" : o.accent ? "$ink" : o.dim ? "$ink3" : "$ink" }), Sp(),
   ...(o.right ?? []), ...(keys ? [M(keys, { fontSize: 10.5, fill: "$ink3" })] : []), ...(o.sub ? [Ic("chevron-right", { width: 12, height: 12, fill: "$ink3" })] : []),
 ]);
 const gSep = () => R({ name: "Sep", width: "fill_container", height: 1, fill: "$line2" });
 const gGroup = (t) => H({ name: "Group " + t, padding: [6, 8, 3, 8] }, [gCap(t)]);
-const gSwitch = (on) => Fr({ name: "Switch", width: 26, height: 15, cornerRadius: 8, fill: on ? "$accent" : "$island3", layout: "horizontal", justifyContent: on ? "end" : "start", alignItems: "center", padding: 2 }, [E({ name: "Knob", width: 11, height: 11, fill: on ? "$onAccent" : "$ink2" })]);
+const gSwitch = (on) => Fr({ name: "Switch", width: 26, height: 15, cornerRadius: 8, fill: on ? "$primary" : "$island3", layout: "horizontal", justifyContent: on ? "end" : "start", alignItems: "center", padding: 2 }, [E({ name: "Knob", width: 11, height: 11, fill: on ? "$onPrimary" : "$ink2" })]);
