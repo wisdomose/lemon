@@ -1,16 +1,16 @@
 // Where moved or newly drawn nodes go: into the deepest frame under the pointer (or onto the page),
 // and in a frame with a row or column layout, at the place in the row or column the pointer points to.
-import { ROOT_ID, type TreeNode } from "../../doc/schema.js";
+import { isCanvasRoot, type TreeNode } from "../../doc/schema.js";
 import { kindOf, type Box } from "../../layout/layout.js";
 import type { Laid } from "./pick.js";
 import type { Line } from "./overlay.js";
 import { LARGE_FRAME_CHILDREN, childSpatialIndex, sceneSpatialIndex, type SpatialIndex } from "./spatial.js";
 
 /** A frame lays its children out in a row or column (Pen's flex layout). */
-export const flows = (n: TreeNode) => n.type === "frame" && n.id !== ROOT_ID && kindOf(n) !== "free";
+export const flows = (n: TreeNode) => n.type === "frame" && !isCanvasRoot(n) && kindOf(n) !== "free";
 
 /** A node placed by its own x and y: on the page, in a frame without layout or a group, or set apart (`layoutPosition: "absolute"`). */
-export const placedFreely = (n: TreeNode, parent: TreeNode) => parent.id === ROOT_ID || !flows(parent) || n.props.layoutPosition === "absolute";
+export const placedFreely = (n: TreeNode, parent: TreeNode) => isCanvasRoot(parent) || !flows(parent) || n.props.layoutPosition === "absolute";
 
 const contains = (b: Box | undefined, x: number, y: number) => !!b && x >= b.x && y >= b.y && x <= b.x + b.w && y <= b.y + b.h;
 
@@ -68,7 +68,7 @@ export function frameAt(
  * corner, or a group's own x/y (its box starts where its children do, which may be elsewhere).
  */
 export function originIn(s: Laid, parent: TreeNode): { x: number; y: number } {
-  if (parent.id === ROOT_ID) return { x: 0, y: 0 };
+  if (isCanvasRoot(parent)) return { x: 0, y: 0 };
   const box = s.boxes.get(parent.id) ?? { x: 0, y: 0 };
   if (parent.type !== "group") return { x: box.x, y: box.y };
   for (const c of parent.children) {

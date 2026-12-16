@@ -2,7 +2,7 @@
 // (Ctrl+Alt+X), stop a main being a component, go to a copy's main, and place a copy from the
 // Components panel. The rules (what a copy is, what can change in one) are in doc/store.ts.
 import * as docStore from "../doc/store.js";
-import { ROOT_ID, type TreeNode } from "../doc/schema.js";
+import { isCanvasRoot, type TreeNode } from "../doc/schema.js";
 import { zoomToFit } from "./canvas/canvas.js";
 import { flowSlot, flows, frameAt } from "./canvas/place.js";
 import { currentScene, doc, edit } from "./scene.js";
@@ -85,7 +85,7 @@ export function placeCopy(main: string, x: number, y: number): void {
     edit(() => {
       if (flows(container)) id = docStore.insert(doc, container.id, { type: "ref", ref: main }, flowSlot(s, container, x, y).index);
       else {
-        const cb = container.id === ROOT_ID ? { x: 0, y: 0 } : s.boxes.get(container.id)!;
+        const cb = isCanvasRoot(container) ? { x: 0, y: 0 } : s.boxes.get(container.id)!;
         id = docStore.insert(doc, container.id, { type: "ref", ref: main, x: Math.round(x - cb.x), y: Math.round(y - cb.y) });
       }
     });

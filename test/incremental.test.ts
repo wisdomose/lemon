@@ -54,6 +54,32 @@ describe("the tree, rebuilt where it changed", () => {
     expect(tree.build()).toEqual(store.toTree(doc));
   });
 
+  it("keeps a page's nodes while another page shows, and rebuilds what changed on it meanwhile", () => {
+    const doc = new Y.Doc();
+    const p1 = store.insert(doc, ROOT_ID, { type: "page", name: "One" });
+    const p2 = store.insert(doc, ROOT_ID, { type: "page", name: "Two" });
+    const a = store.insert(doc, p1, { type: "frame", name: "A" });
+    const b = store.insert(doc, p1, { type: "frame", name: "B" });
+    const bLeaf = store.insert(doc, b, { type: "rectangle", name: "Leaf" });
+    store.insert(doc, p2, { type: "frame", name: "C" });
+    store.setCurrentPage(doc, p1);
+    const tree = tracked(doc);
+    const t1 = tree.build();
+    doc.transact(() => store.setCurrentPage(doc, p2));
+    const t2 = tree.build();
+    expect(t2).toEqual(store.toTree(doc));
+    expect(t2.id).toBe(p2);
+    // Changed while it isn't shown.
+    doc.transact(() => store.update(doc, bLeaf, { fill: "#00ff00" }));
+    tree.build();
+    doc.transact(() => store.setCurrentPage(doc, p1));
+    const t3 = tree.build();
+    expect(t3).toEqual(store.toTree(doc));
+    expect(t3.children[0]).toBe(t1.children[0]); // A: as it was
+    expect(t3.children[1]).not.toBe(t1.children[1]); // B: its leaf changed
+    void a;
+  });
+
   it("matches a fresh tree after many random changes, from this copy and another", () => {
     let seed = 7;
     const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), seed % n);
