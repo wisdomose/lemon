@@ -968,4 +968,71 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await page.keyboard.press("Escape");
     await expect.poll(() => panel.count()).toBe(0);
   });
+
+  it("applies variables to properties and sets a frame's theme in the Properties panel", async () => {
+    const props = async (name: string) => {
+      const node = await id(name);
+      return page.evaluate(async (node: string) => {
+        const { currentScene } = (window as unknown as W).lemon.scene;
+        type N = { id: string; props: Record<string, unknown>; children: N[] };
+        const find = (n: N): N | undefined => (n.id === node ? n : n.children.map(find).find(Boolean));
+        return find(currentScene()!.tree as unknown as N)!.props;
+      }, node);
+    };
+    // A colour that is blue in Light and white in Dark.
+    await page.evaluate(() => {
+      const { doc } = (window as unknown as W).lemon.scene;
+      doc.transact(() => {
+        doc.getMap("variables").set("brand", { type: "color", value: [{ value: "#3366ff", theme: { Theme: "Light" } }, { value: "#ffffff", theme: { Theme: "Dark" } }] });
+        doc.getMap("meta").set("themes", { Theme: ["Light", "Dark"] });
+      });
+    });
+    const section = (title: string) => page.locator(`[data-props] [data-section="${title}"]`);
+    const apply = async (field: Locator, variable: string) => {
+      await field.hover();
+      await field.locator('button[aria-label="Apply variable"]').click();
+      await page.getByRole("menuitem", { name: variable }).click();
+    };
+    await select("Hero");
+    // The fill follows "brand": the row shows its name and its colour.
+    await apply(section("Fill").locator(".group").first(), "brand");
+    await expect.poll(async () => (await props("Hero")).fill).toBe("$brand");
+    expect(await section("Fill").locator('[data-variable-chip="brand"]').count()).toBe(1);
+    const swatch = () => section("Fill").getByRole("button", { name: "Edit colour" }).evaluate((e) => getComputedStyle(e).backgroundColor);
+    expect(await swatch()).toBe("rgb(51, 102, 255)");
+    // Opacity follows "level"; detached, it keeps the value it had.
+    const opacity = page.locator('[data-props] label[title="Opacity"]');
+    await apply(opacity, "level");
+    await expect.poll(async () => (await props("Hero")).opacity).toBe("$level");
+    const chip = page.locator('[data-props] [data-variable-chip="level"]');
+    await chip.hover();
+    await chip.locator('button[aria-label="Detach variable"]').click();
+    await expect.poll(async () => (await props("Hero")).opacity).toBe(0.2);
+    // Visible while "liked" (false: hidden), from beside the eye.
+    await apply(section("Appearance").locator(".group\\/vis"), "liked");
+    await expect.poll(async () => (await props("Hero")).enabled).toBe("$liked");
+    // Only variables of the field's type are offered.
+    await opacity.hover();
+    await opacity.locator('button[aria-label="Apply variable"]').click();
+    expect(await page.getByRole("menuitem", { name: "brand" }).count()).toBe(0);
+    await page.keyboard.press("Escape");
+    // Home in Dark: the fill inside it is white.
+    await select("Home");
+    await section("Theme").getByRole("button", { name: "Add theme" }).click();
+    await page.getByRole("menuitem", { name: "Theme" }).click();
+    await expect.poll(async () => (await props("Home")).theme).toEqual({ Theme: "Dark" });
+    await select("Hero");
+    await expect.poll(swatch).toBe("rgb(255, 255, 255)");
+    // Back to Light, then no theme of its own.
+    await select("Home");
+    await section("Theme").locator("[data-theme-axis='Theme'] button", { hasText: "Dark" }).click();
+    await page.getByRole("menuitem", { name: "Light" }).click();
+    await expect.poll(async () => (await props("Home")).theme).toEqual({ Theme: "Light" });
+    await section("Theme").getByRole("button", { name: "Remove Theme theme" }).click();
+    await expect.poll(async () => (await props("Home")).theme).toBeUndefined();
+    const box = (await page.locator("[data-props]").boundingBox())!;
+    await select("Hero");
+    await page.waitForTimeout(100);
+    writeFileSync(join(here, ".cache", "apply-variable.png"), await page.screenshot({ clip: { x: box.x, y: box.y, width: box.width, height: Math.min(box.height, 760) } }));
+  });
 });
