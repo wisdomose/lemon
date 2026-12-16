@@ -94,6 +94,8 @@ export function panBy(dx: number, dy: number): void {
   const at = exactView();
   view.x = at.x + dx;
   view.y = at.y + dy;
+  unsnapped.snappedX = NaN;
+  unsnapped.snappedY = NaN;
 }
 type Point = { x: number; y: number };
 /**
