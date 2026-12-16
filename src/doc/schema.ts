@@ -284,8 +284,8 @@ export type PropName = keyof NodeProps;
  * or until pressed again; "back" (closes the top overlay, else returns to the frame shown before);
  * "url" opens `url` in the browser.
  *
- * `transition` animates navigate, back and overlay over `duration` ms: "slide-*" moves the new frame in
- * over the old, "push-*" moves both.
+ * `transition` animates navigate, back, overlay and swap over `duration` ms: "slide-*" moves the new frame
+ * in over the old, "push-*" moves both. A swap dissolves or smart-animates from one node to the other.
  */
 export interface Interaction {
   trigger: "click" | "hover" | "delay";

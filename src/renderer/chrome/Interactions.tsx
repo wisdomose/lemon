@@ -27,6 +27,10 @@ const TRANSITIONS: { value: Transition; label: string }[] = [
   { value: "push-up", label: "Push ↑" },
   { value: "push-down", label: "Push ↓" },
 ];
+/** The links that move with a transition. */
+const ANIMATED = new Set<Interaction["action"]>(["navigate", "back", "overlay", "swap"]);
+/** A swap changes one node into another in place: nothing to slide in or push. */
+const SWAP_TRANSITIONS = TRANSITIONS.slice(0, 3);
 
 const POSITIONS: { value: OverlayPosition; label: string }[] = [
   { value: "center", label: "Centre" },
@@ -181,9 +185,9 @@ export function InteractionsSection({ node }: { node: TreeNode }) {
               )}
             </>
           )}
-          {(link.action === "navigate" || link.action === "back" || link.action === "overlay") && (
+          {ANIMATED.has(link.action) && (
             <div className="flex items-center gap-[6px] [&>*:first-child]:min-w-0 [&>*:first-child]:flex-1">
-              <Dropdown value={link.transition ?? "instant"} onChange={(transition) => change(i, { transition })} options={TRANSITIONS} />
+              <Dropdown value={link.transition ?? "instant"} onChange={(transition) => change(i, { transition })} options={link.action === "swap" ? SWAP_TRANSITIONS : TRANSITIONS} />
               {(link.transition ?? "instant") !== "instant" && (
                 <NumberField lead="" title="Duration" suffix="ms" className="w-[84px] shrink-0" value={link.duration ?? 300} onCommit={(duration) => change(i, { duration: Math.max(0, Math.round(duration)) })} />
               )}
@@ -212,8 +216,9 @@ function tidy(l: Interaction): Interaction {
     if (l.dim === false) out.dim = false;
     if (l.closeOutside === false) out.closeOutside = false;
   }
-  if (l.action === "navigate" || l.action === "back" || l.action === "overlay") {
-    out.transition = l.transition ?? "instant";
+  if (ANIMATED.has(l.action)) {
+    // A swap keeps only its own kinds (a slide chosen before it became a swap dissolves).
+    out.transition = l.action === "swap" && !SWAP_TRANSITIONS.some((t) => t.value === l.transition) ? (l.transition ? "dissolve" : "instant") : (l.transition ?? "instant");
     if (out.transition !== "instant") out.duration = l.duration ?? 300;
   }
   return out;

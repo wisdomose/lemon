@@ -41,7 +41,7 @@ interface Page {
   waitForTimeout(ms: number): Promise<void>;
   on(event: "pageerror", listener: (e: Error) => void): void;
   locator(selector: string, options?: { hasText?: string | RegExp }): Locator;
-  getByRole(role: string, options: { name: string; exact?: boolean }): Locator;
+  getByRole(role: string, options?: { name: string; exact?: boolean }): Locator;
   getByText(text: string, options?: { exact?: boolean }): Locator;
   keyboard: { press(key: string): Promise<void> };
   mouse: { move(x: number, y: number, options?: { steps?: number }): Promise<void>; down(): Promise<void>; up(): Promise<void>; click(x: number, y: number): Promise<void>; wheel(dx: number, dy: number): Promise<void> };
@@ -114,6 +114,12 @@ function app(): Uint8Array {
   // A browser on the page (Present browser shows it), and one inside a screen (used live in Present).
   add(ROOT_ID, { type: "browser", name: "Site", x: 4200, y: 0, width: 800, height: 600, url: "https://example.com" });
   const likeOn = add(ROOT_ID, { type: "rectangle", name: "Like on", reusable: true, x: 4000, y: 0, width: 120, height: 44, fill: "#e5534b" });
+  // Swaps that move: one dissolves, one smart-animates its dot from left to right as it widens.
+  const fadeOn = add(ROOT_ID, { type: "rectangle", name: "Fade on", reusable: true, x: 4000, y: 100, width: 120, height: 44, fill: "#2da44e" });
+  // (A group: a top-level frame would be a slide.)
+  const morphOn = add(ROOT_ID, { type: "group", name: "Morph on", reusable: true, x: 4000, y: 200 });
+  add(morphOn, { type: "rectangle", name: "Pill", x: 0, y: 0, width: 160, height: 44, fill: "#dddddd" });
+  add(morphOn, { type: "rectangle", name: "Dot", x: 120, y: 4, width: 36, height: 36, fill: "#1f6feb" });
 
   doc.transact(() => {
     add(detail, { type: "browser", name: "Web", x: 20, y: 300, width: 350, height: 300, url: "https://example.org" });
@@ -125,6 +131,10 @@ function app(): Uint8Array {
     button(home, "Tip button", 16, 16, [{ trigger: "hover", action: "overlay", destination: tip, position: "below" }], 40, 40);
     button(home, "Like", 16, 300, [{ trigger: "hover", action: "swap", destination: likeOn }]);
     button(home, "Toggle", 16, 400, [{ trigger: "click", action: "swap", destination: likeOn }]);
+    button(home, "Fade", 200, 300, [{ trigger: "click", action: "swap", destination: fadeOn, transition: "dissolve", duration: 600 }]);
+    const morph = add(home, { type: "frame", name: "Morph", x: 200, y: 400, width: 80, height: 44, fill: "#dddddd", layout: "none", interactions: [{ trigger: "click", action: "swap", destination: morphOn, transition: "smart-animate", duration: 1500 }] });
+    add(morph, { type: "rectangle", name: "Pill", x: 0, y: 0, width: 80, height: 44, fill: "#dddddd" });
+    add(morph, { type: "rectangle", name: "Dot", x: 4, y: 4, width: 36, height: 36, fill: "#1f6feb" });
     button(home, "Feed button", 260, 600, [{ trigger: "click", action: "navigate", destination: feed }], 114);
     // A carousel: a row of five cards and a linked one (950 wide) in a 358-wide frame that scrolls sideways.
     const carousel = add(home, { type: "frame", name: "Carousel", x: 16, y: 470, width: 358, height: 100, layout: "horizontal", gap: 10, clip: true, scroll: "horizontal" });
@@ -392,6 +402,55 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(() => toggle.locator("img").count()).toBe(1);
     await toggle.click();
     await expect.poll(() => toggle.locator("img").count()).toBe(0);
+  });
+
+  it("dissolves a swap in and back out with its transition", async () => {
+    await present("Home");
+    const fade = await spot("Fade");
+    const moving = fade.locator("[data-swap-moving='dissolve']");
+    const pictures = () => moving.locator("img").evaluateAll((els) => els.map((e) => [(e as HTMLElement).dataset.swapPicture, Number(getComputedStyle(e).opacity)] as const));
+    await fade.click();
+    // Both show while it moves: the node, and the one coming in over it, part way there.
+    expect(await moving.count()).toBe(1);
+    await page.waitForTimeout(150);
+    const [from, to] = await pictures();
+    expect(from![0]).toBe("from");
+    expect(to![0]).toBe("to");
+    expect(to![1]).toBeGreaterThan(0);
+    expect(to![1]).toBeLessThan(1);
+    // Then only the swapped-in node.
+    await expect.poll(() => moving.count()).toBe(0);
+    expect(await fade.locator("img").count()).toBe(1);
+    // Pressed again, it dissolves back the other way.
+    await fade.click();
+    expect(await moving.count()).toBe(1);
+    await expect.poll(() => moving.count()).toBe(0);
+    expect(await fade.locator("img").count()).toBe(0);
+  });
+
+  it("smart-animates a swap: the layers both nodes share move to their new places", async () => {
+    await present("Home");
+    const morph = await spot("Morph");
+    const [dotA, dotB] = await Promise.all([id("Dot"), page.evaluate(async () => {
+      const { currentScene } = (window as unknown as W).lemon.scene;
+      return currentScene()!.tree.children.find((n) => n.props.name === "Morph on")!.children[1]!.id;
+    })]);
+    const start = (await morph.boundingBox())!;
+    await morph.click();
+    const dot = morph.locator(`[data-smart-part="${dotA}>${dotB}"]`);
+    expect(await dot.count()).toBe(1);
+    // Part way, the dot is between where it was (4) and where it goes (120), in the screen's units.
+    await page.waitForTimeout(500);
+    const k = start.width / 80;
+    const at = ((await dot.boundingBox())!.x - start.x) / k;
+    expect(at).toBeGreaterThan(10);
+    expect(at).toBeLessThan(115);
+    // It ends as the node swapped in, and back again on a second press.
+    await expect.poll(() => morph.locator("[data-smart]").count(), { timeout: 4000 }).toBe(0);
+    expect(await morph.locator("img").count()).toBe(1);
+    await morph.click();
+    expect(await morph.locator(`[data-smart-part="${dotB}>${dotA}"]`).count()).toBe(1);
+    await expect.poll(() => morph.locator("img").count(), { timeout: 4000 }).toBe(0);
   });
 
   // ---- Scrolling ----
@@ -698,7 +757,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect(saved.ext).toBe("html");
     const file = join(dirname(DOC), "prototype-window.html");
     writeFileSync(file, saved.text);
-    const ids = Object.fromEntries(await Promise.all(["Home", "Detail", "Feed", "Sheet", "Like", "Open", "Sheet button", "Feed button", "Carousel", "Plain", "Go if liked"].map(async (n) => [n, await id(n)] as const)));
+    const ids = Object.fromEntries(await Promise.all(["Home", "Detail", "Feed", "Sheet", "Like", "Like on", "Fade", "Fade on", "Morph", "Morph on", "Open", "Sheet button", "Feed button", "Carousel", "Plain", "Go if liked"].map(async (n) => [n, await id(n)] as const)));
 
     // A page of its own: no Lemon, no server.
     const shared = await browser.newPage({ viewport: { width: 1000, height: 800 } });
@@ -719,11 +778,23 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(() => shared.locator(`[data-overlay="${ids.Sheet}"]`).count()).toBe(1);
     await shared.locator("[data-backdrop]").click({ position: { x: 10, y: 10 } });
     await expect.poll(() => shared.locator("[data-overlay]").count()).toBe(0);
-    // A hover swap.
+    // A hover swap: the node, drawn on its own, gives way to what it swaps with (not drawn over it).
+    const swapShown = () => hot("Like").locator("img").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.swapPicture));
+    expect(await swapShown()).toEqual([ids.Like]);
     await hot("Like").hover();
-    await expect.poll(() => hot("Like").locator("img").count()).toBe(1);
+    await expect.poll(swapShown).toEqual([ids["Like on"]]);
     await shared.mouse.move(2, 2);
-    await expect.poll(() => hot("Like").locator("img").count()).toBe(0);
+    await expect.poll(swapShown).toEqual([ids.Like]);
+    // Swaps that move: a dissolve, and a smart animate whose dot moves on its own.
+    await hot("Fade").click();
+    expect(await hot("Fade").locator("[data-swap-moving='dissolve'] img").count()).toBe(2);
+    await expect.poll(() => hot("Fade").locator("[data-swap-moving]").count()).toBe(0);
+    expect(await hot("Fade").locator("img").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.swapPicture))).toEqual([ids["Fade on"]]);
+    await hot("Morph").click();
+    // The node, its pill and its dot: matched, they move as parts.
+    expect(await hot("Morph").locator("[data-swap-moving='smart-animate'] > div").count()).toBe(3);
+    await expect.poll(() => hot("Morph").locator("[data-swap-moving]").count(), { timeout: 4000 }).toBe(0);
+    expect(await hot("Morph").locator("img").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.swapPicture))).toEqual([ids["Morph on"]]);
     // A carousel that scrolls sideways.
     const carousel = shared.locator(`[data-scroll-area="${ids.Carousel}"]`);
     expect(await carousel.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
@@ -812,6 +883,12 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(async () => (await props("Logo")).interactions).toEqual([{ trigger: "click", action: "set", variable: "level", add: 1, when: { variable: "liked", equals: false } }]);
     await page.getByRole("button", { name: "Remove interaction" }).click();
     await expect.poll(async () => (await props("Logo")).interactions).toBeUndefined();
+    // A swap moves in place: it dissolves or smart-animates, nothing slides.
+    await select("Fade");
+    await page.locator("[data-interaction='0'] button", { hasText: "Dissolve" }).click();
+    expect(await page.getByRole("menuitem").evaluateAll((els) => els.map((e) => e.textContent))).toEqual(["Instant", "Dissolve", "Smart animate"]);
+    await page.getByRole("menuitem", { name: "Smart animate" }).click();
+    await expect.poll(async () => (await props("Fade")).interactions).toMatchObject([{ action: "swap", transition: "smart-animate", duration: 600 }]);
     // A top-level frame scrolls; its children can be fixed.
     await select("Plain");
     await page.getByText("Scroll", { exact: true }).click();
