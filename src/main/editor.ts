@@ -474,7 +474,8 @@ export class Editor implements FileTab {
     await old?.close();
     // Kept for the next opening (closing waits for it).
     this.keeping = keepIndex(this.indexDir, target, index!);
-    this.shared.log(`saved ${(index!.size / 2 ** 30).toFixed(2)} GB in ${Math.round(performance.now() - began)} ms`);
+    this.lastSaveMs = performance.now() - began;
+    this.shared.log(`saved ${(index!.size / 2 ** 30).toFixed(2)} GB in ${Math.round(this.lastSaveMs)} ms`);
   }
 
   /** Whether the window gets the document a page at a time (doc/window-copy.ts). LEMON_WINDOW_COPY=always|never overrides. */
@@ -635,15 +636,22 @@ export class Editor implements FileTab {
     }
     this.dirty = true;
     if (this.state !== "saving") ((this.state = "saving"), this.tell());
-    this.timer ??= setTimeout(() => void this.autoFlush(), this.od ? HUGE_SAVE_AFTER_MS : SAVE_AFTER_MS);
+    this.timer ??= setTimeout(() => void this.autoFlush(), this.saveAfter());
   }
+
+  /** How long after a change the file is written: a huge one's saves take minutes, so at most a tenth of the time goes to saving. */
+  private saveAfter(): number {
+    return this.od ? Math.max(HUGE_SAVE_AFTER_MS, this.lastSaveMs * 10) : SAVE_AFTER_MS;
+  }
+  /** How long the last save of a huge file took. */
+  private lastSaveMs = 0;
 
   /** Auto-save timer: defers briefly if edits are actively streaming, with a 5s max deferral cap. */
   private autoFlush(): Promise<void> {
     this.timer = undefined;
     if (!this.dirty || !this.path || this.closed) return Promise.resolve();
     const now = performance.now();
-    if (now - this.lastEditAt < 250 && now - this.firstUnflushedAt < (this.od ? HUGE_SAVE_AFTER_MS : 5000)) {
+    if (now - this.lastEditAt < 250 && now - this.firstUnflushedAt < (this.od ? this.saveAfter() : 5000)) {
       this.timer = setTimeout(() => void this.autoFlush(), 250);
       return Promise.resolve();
     }
