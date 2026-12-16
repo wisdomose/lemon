@@ -59,3 +59,32 @@ scripts while their arguments stream. Codex subscription runs report tokens, wit
 The integration uses the local [Codex app server](https://learn.chatgpt.com/docs/app-server) and its
 experimental dynamic-tool API. Start-up, authentication, model-access, and rate-limit errors appear
 in chat. Team planning follows the selected provider.
+
+## Releases
+
+The app (Windows installer, Linux AppImage) and the `lemon` command line (six platforms, see
+`cli/README.md`) are built from the same commit and published together on one GitHub Release, tagged
+`v…`. Releases are made from `main` only (`.github/workflows/release.yml`).
+
+**Every merge into `main` releases a new version.** Which one depends on `version` in `package.json`:
+
+| `package.json` | What each merge into `main` releases |
+|---|---|
+| no higher than the newest release | the next patch: `v0.3.0` → `v0.3.1` → `v0.3.2` … |
+| a higher version, e.g. `0.4.0` | `v0.4.0`, then patches from there |
+| a pre-release of a higher version, e.g. `0.4.0-beta` | `v0.4.0-beta.1`, `v0.4.0-beta.2` … (marked as pre-releases) |
+
+So to choose the next version, set it in `package.json` in the pull request: it's reviewed with the
+change and released when that merges. A beta counts up on its own, so it doesn't need changing on
+every merge; move it on to `0.4.0-rc.1` for release candidates and to `0.4.0` for the final release.
+The version is written into the app and the CLI at build time only; nothing is committed back.
+
+- **Skip a release:** put `[skip release]` in the pull request's title (with a rebase merge, in the
+  last commit's message).
+- **Release by hand:** Actions › Release › Run workflow, on `main`. Pick patch, minor or major to
+  count up from the newest release, or type an exact version.
+- **Release a tag:** push a `v…` tag on a commit that's on `main`, for that exact version.
+
+A run on another branch, a tag on a commit that isn't on `main`, or a version that's already released
+stops before anything is built. Pull requests into `main` build and test the app (`build.yml`) without
+releasing; a `lemon-cli-v…` tag still makes a CLI-only release (`cli-release.yml`).
