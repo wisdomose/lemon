@@ -17,6 +17,10 @@ Main buttons (Send, Export, Review changes, Sign in, Apply, the export button) u
 with dark text in dark mode, black with white text in light. Everything else — links, active tabs,
 menu checks, switches, hovered rows — is neutral ink and greys.
 
+**Provider logos** are the real marks (Claude, Claude Code, Codex, OpenAI, DeepSeek, Kimi, Together),
+taken from `@lobehub/icons-static-svg` and kept in their brand colours on a neutral tile. An agent's
+tile is ringed in its cursor colour, so you can match an avatar to its cursor on the canvas.
+
 ## What's in the file
 
 | Row | Frames |
