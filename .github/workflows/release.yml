@@ -2,16 +2,24 @@ name: Release
 
 # The app and the `lemon` command line, built from the same commit and put on one GitHub Release, so
 # the two always share an engine. Push a tag v* (for example v0.2.0; v0.2.0-beta.1 makes a pre-release),
-# or run it by hand (Actions > Release > Run workflow) with the version to release. The version is
-# written into package.json and cli/Cargo.toml for the build; nothing is committed back.
+# or run it by hand (Actions > Release > Run workflow) and pick patch, minor or major: the version is
+# then the newest v* release with that part counted up (v0.2.0 → v0.2.1, v0.3.0 or v1.0.0; v0.1.0 when
+# there is none yet), unless you type an exact one. The version is written into package.json and
+# cli/Cargo.toml for the build; nothing is committed back.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
+      bump:
+        description: "Part of the newest release's version to count up"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
       version:
-        description: "Version to release, e.g. 0.2.0 (the tag becomes v0.2.0)"
-        required: true
+        description: "Or an exact version, e.g. 0.2.0 (leave empty to use the choice above)"
+        required: false
+        default: ""
       prerelease:
         description: "Mark it as a pre-release"
         type: boolean
@@ -25,7 +33,8 @@ permissions:
   contents: read
 
 jobs:
-  # The version, from the tag or from the version typed in, checked once for both builds.
+  # The version, from the tag, the version typed in or the newest release counted up, checked once for
+  # both builds.
   version:
     runs-on: ubuntu-latest
     outputs:
@@ -33,9 +42,12 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
+      # Only for the repo's tags: the newest release, and whether the version is already taken.
+      - uses: actions/checkout@v7
       - id: version
         shell: bash
         env:
+          INPUT_BUMP: ${{ inputs.bump }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
@@ -44,8 +56,28 @@ jobs:
             # A tag with a suffix (v0.2.0-beta.1) is a pre-release.
             if [[ "$tag" == *-* ]]; then prerelease=true; else prerelease=false; fi
           else
-            tag="v${INPUT_VERSION#v}"
             prerelease="$INPUT_PRERELEASE"
+            tags=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||')
+            if [[ -n "$INPUT_VERSION" ]]; then
+              tag="v${INPUT_VERSION#v}"
+            else
+              # The newest release without a suffix; pre-releases don't count.
+              latest=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" | sort -V | tail -n1 || true)
+              if [[ -z "$latest" ]]; then
+                tag="v0.1.0"
+              else
+                IFS=. read -r major minor patch <<< "${latest#v}"
+                case "$INPUT_BUMP" in
+                  major) tag="v$((major + 1)).0.0" ;;
+                  minor) tag="v$major.$((minor + 1)).0" ;;
+                  *) tag="v$major.$minor.$((patch + 1))" ;;
+                esac
+              fi
+              echo "Newest release: ${latest:-none}; $INPUT_BUMP → $tag"
+            fi
+            if grep -qx "$tag" <<< "$tags"; then
+              echo "::error::$tag is already released; pick another version"; exit 1
+            fi
           fi
           if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::'$tag' is not a version like v0.2.0 or v0.2.0-beta.1"; exit 1
