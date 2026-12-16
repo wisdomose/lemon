@@ -22,15 +22,19 @@ const OPTIONS = { ecmaVersion: "latest", allowReturnOutsideFunction: true, locat
 const CONTINUES = /^(?:[.([?:,+\-*/%&|^=<>!`]|in\b|instanceof\b)/;
 const FUNCTION = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression", "ClassDeclaration", "ClassExpression"]);
 
-/** Every `return` and `var` reached without entering a function. */
+/**
+ * Every `return` and `var` reached without entering a function. A statement that is itself a function
+ * (`function card() { return … }`) has none: its `return` is the function's, not the script's.
+ */
 function scan(node: Node, out: { returns: boolean; vars: string[] }): void {
+  if (FUNCTION.has(node.type)) return;
   if (node.type === "ReturnStatement") out.returns = true;
   if (node.type === "VariableDeclaration" && (node as { kind?: string }).kind === "var") {
     for (const d of (node as unknown as { declarations: { id: Node }[] }).declarations) names(d.id, out.vars);
   }
   for (const v of Object.values(node)) {
     for (const child of Array.isArray(v) ? v : [v]) {
-      if (child && typeof child === "object" && typeof (child as Node).type === "string" && !FUNCTION.has((child as Node).type)) {
+      if (child && typeof child === "object" && typeof (child as Node).type === "string") {
         scan(child as Node, out);
       }
     }
