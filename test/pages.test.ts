@@ -3,6 +3,7 @@
 // empty), a Button component on Components used on Dashboard with its label changed, a Chip with
 // variants on two axes (size × state) and an instance picking large/hover, themed variables with a
 // frame set to dark, and a picture fill.
+import { generateNKeysBetween } from "fractional-indexing";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -102,7 +103,15 @@ describe("pages", () => {
   it("writes a big file piece by piece, the same as all at once, and starts again if it changes meanwhile", async () => {
     const { doc } = open();
     // Enough nodes that writing pauses (every 2 ms) and the file is written in several chunks.
-    for (const page of store.pageIds(doc)) for (let i = 0; i < 3000; i++) store.insert(doc, page, { type: "rectangle", name: `r${i}`, x: i * 10, width: 10, height: 10 });
+    // (Put in as a file's are, after what is on each page: inserting them one by one takes seconds.)
+    doc.transact(() => {
+      for (const page of store.pageIds(doc)) {
+        const kids = store.childIds(doc, page);
+        const last = kids.length ? (store.nodesOf(doc).get(kids[kids.length - 1]!)!.get("order") as string) : null;
+        const keys = generateNKeysBetween(last, null, 3000);
+        for (let i = 0; i < 3000; i++) store.insertAsIs(doc, page, { type: "rectangle", id: `${page}-r${i}`, name: `r${i}`, x: i * 10, width: 10, height: 10 }, keys[i]!);
+      }
+    });
     const want = fileText(doc);
     const dir = mkdtempSync(join(tmpdir(), "lemon-pages-"));
     writePen(join(dir, "a.pen"), doc, { keep: true });
