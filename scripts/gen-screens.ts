@@ -4,9 +4,9 @@
 //   npm run design:10k-pages                10 pages of 10,000 screens each (100,000 in all)
 //   npx tsx scripts/gen-screens.ts [--screens 10000] [--pages 1] [--columns n] [--out <dir>]
 import { join, resolve } from "node:path";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { ensureScreensDesign, screensDesign, screensDesignName } from "./screens-design.js";
+import { ensureScreensDesign, screensDesign, screensDesignName, writeJson } from "./screens-design.js";
 
 const { values } = parseArgs({
   options: {
@@ -22,6 +22,6 @@ if (values.out) {
   const out = resolve(values.out);
   mkdirSync(out, { recursive: true });
   const file = join(out, screensDesignName(options).replace(/\.v\d+\.pen$/, ".pen"));
-  writeFileSync(file, JSON.stringify(screensDesign(options)));
+  writeJson(file, screensDesign(options));
   console.log(file);
 } else console.log(ensureScreensDesign(options));

@@ -7,7 +7,7 @@
 //
 // The design is the same every time it is made, so it isn't kept in the repository: benchmarks make it
 // into .cache/bench the first time (ensureScreensDesign).
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, renameSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 /** Raise when the design changes, so a design made before is made again. */
@@ -215,7 +215,36 @@ export function ensureScreensDesign(options: ScreensOptions = {}, dir = BENCH_DI
   mkdirSync(dir, { recursive: true });
   // Written beside and then renamed: a run stopped halfway leaves no broken design behind.
   const part = `${file}.part`;
-  writeFileSync(part, JSON.stringify(screensDesign(options)));
+  writeJson(part, screensDesign(options));
   renameSync(part, file);
   return file;
+}
+
+/**
+ * Writes `JSON.stringify(value)` to `path` a piece at a time: a big design's text is longer than a
+ * string can hold. The document's and its pages' children are written one by one.
+ */
+export function writeJson(path: string, value: unknown): void {
+  const fd = openSync(path, "w");
+  try {
+    const MARK = "\u0000children\u0000";
+    // The document's children (pages) and theirs (screens), node by node; a screen in one piece.
+    const write = (v: unknown, depth = 0): void => {
+      const kids = depth < 2 && v && typeof v === "object" && !Array.isArray(v) ? (v as { children?: unknown }).children : undefined;
+      if (!Array.isArray(kids) || kids.length < 2) {
+        writeSync(fd, JSON.stringify(v));
+        return;
+      }
+      const [before, after] = JSON.stringify({ ...(v as object), children: MARK }).split(JSON.stringify(MARK));
+      writeSync(fd, `${before}[`);
+      kids.forEach((k, i) => {
+        if (i) writeSync(fd, ",");
+        write(k, depth + 1);
+      });
+      writeSync(fd, `]${after}`);
+    };
+    write(value);
+  } finally {
+    closeSync(fd);
+  }
 }
