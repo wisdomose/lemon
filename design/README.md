@@ -6,7 +6,10 @@
 **Direction picked: Graphite pro** — a quiet instrument: near-monochrome, hairlines, Geist + Geist Mono,
 agents in teal / orange / pink. Floating islands stay; the layout is new:
 
-- Top: file island (left), **Design / Prototype / Code** mode switch (centre), presence + share/export (right)
+- Top: file island (left), **Design / Prototype / Code** mode switch (centre), presence + share/export +
+  **window buttons** (right). No OS title bar or menu strip: the empty strip between islands drags the
+  window, File / Edit / View / Window / Help live in the **Lemon ⌄** menu, and on macOS the traffic
+  lights sit in the file island
 - Left: slim **tool rail** + **Layers** (pages, tree, the agent's badge on the layer it's editing)
 - Right: **Inspector** with mono numbers, the tokens a layer uses, and the automatic check
 - Bottom centre: the agent as a **command bar** (⌘K) with a build-log **run card** above it

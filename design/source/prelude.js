@@ -58,7 +58,7 @@ const canvasContent = (win, p, o = {}) => {
   cursor(x + 328, y + 342, "$agent", "Claude", "placing the pay bar");
   cursor(x + 630, y + 208, "$agent2", "Codex", "roasts grid");
 };
-const G = { "Top left": [10, 10], "Modes": [586, 10], "Top right": [1112, 10], "Tool rail": [10, 60], "Layers": [58, 60], "Inspector": [1176, 60], "Agent run": [465, 700], "Command bar": [465, 834] };
+const G = { "Top left": [10, 10], "Modes": [586, 10], "Top right": [1007, 10], "Tool rail": [10, 60], "Layers": [58, 60], "Inspector": [1176, 60], "Agent run": [465, 700], "Command bar": [465, 834] };
 const gComp = (name) => byName("G/" + name, byName("Graphite · Components"));
 const gScreen = (c) => {
   const win = N(document, Fr({ name: c.name, x: c.x, y: c.y, width: c.width ?? 1440, height: c.height ?? 900, layout: "none", clip: true, fill: "$canvas", cornerRadius: 16, stroke: "$line2", strokeWidth: 1, theme: { dir: "graphite", mode: c.mode ?? "dark" } }));
