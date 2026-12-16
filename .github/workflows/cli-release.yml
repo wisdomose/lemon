@@ -2,17 +2,16 @@ name: CLI release
 
 # The `lemon` command line for every platform: each is built on its own runner (the CLI is Rust, the
 # engine's packages are per platform), packaged with the Node that runs it (scripts/package-cli.mjs),
-# and tried before it's uploaded. A tag lemon-cli-v* (or a push whose message says [cli release])
-# puts the archives on a GitHub Release.
+# and tried before it's uploaded. A tag lemon-cli-v* puts the archives on a CLI-only GitHub Release;
+# release.yml runs this workflow too, for a release of the app and the CLI together.
 on:
   push:
     tags: ["lemon-cli-v*"]
-    branches: [feature/lemon-cli]
-    paths: ["cli/**", "src/**", "scripts/package-cli.mjs", "cli.vite.config.ts", "package.json", "pnpm-lock.yaml", ".github/workflows/cli-release.yml"]
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
-  group: cli-release-${{ github.ref }}
+  group: cli-release-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -67,33 +66,27 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: lemon-${{ matrix.target }}
+          name: cli-${{ matrix.target }}
           path: dist-cli/lemon-${{ matrix.target }}.*
           if-no-files-found: error
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/lemon-cli-v') || contains(github.event.head_commit.message, '[cli release]')
+    # Only for a lemon-cli-v* tag: when release.yml calls this workflow, it makes the release itself.
+    if: startsWith(github.ref, 'refs/tags/lemon-cli-v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - id: version
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then tag="$GITHUB_REF_NAME"
-          else tag="lemon-cli-v$(grep -m1 '^version' cli/Cargo.toml | cut -d'"' -f2)"; fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v7
         with:
-          pattern: lemon-*
+          pattern: cli-*
           merge-multiple: true
           path: dist-cli
       - uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: Lemon CLI ${{ steps.version.outputs.tag }}
+          tag_name: ${{ github.ref_name }}
+          name: Lemon CLI ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
           prerelease: true
           body: |

@@ -1,0 +1,90 @@
+name: Release
+
+# The app and the `lemon` command line, built from the same commit and put on one GitHub Release, so
+# the two always share an engine. Push a tag v* (for example v0.2.0; v0.2.0-beta.1 makes a pre-release),
+# or run it by hand (Actions > Release > Run workflow) with the version to release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 0.2.0 (the tag becomes v0.2.0)"
+        required: true
+      prerelease:
+        description: "Mark it as a pre-release"
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # The app's tests, executables and smoke tests (build.yml).
+  app:
+    uses: ./.github/workflows/build.yml
+
+  # The CLI for every platform, with its smoke tests (cli-release.yml). Its own release job only runs
+  # for lemon-cli-v* tags, so it's skipped here, but a called job can't ask for more than it is given.
+  cli:
+    uses: ./.github/workflows/cli-release.yml
+    permissions:
+      contents: write
+
+  release:
+    needs: [app, cli]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="$GITHUB_REF_NAME"
+            # A tag with a suffix (v0.2.0-beta.1) is a pre-release.
+            if [[ "$tag" == *-* ]]; then prerelease=true; else prerelease=false; fi
+          else
+            tag="v${INPUT_VERSION#v}"
+            prerelease="$INPUT_PRERELEASE"
+          fi
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$tag' is not a version like v0.2.0 or v0.2.0-beta.1"; exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: app-*
+          merge-multiple: true
+          path: app
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: cli
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Lemon ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ steps.version.outputs.prerelease }}
+          body: |
+            **The app:** the installer for Windows (`.exe`) or the AppImage for Linux.
+
+            **The `lemon` command line:** Lemon's agents, MCP tools and live preview, without the window.
+            Download the archive for your computer, unpack it and run `lemon` inside (keep the `engine` folder beside it).
+            Node comes with it. For agents, have Claude Code (`claude`) or Codex (`codex`) installed and signed in: `lemon status` checks.
+            On macOS, the first time: `xattr -dr com.apple.quarantine lemon-macos-*` (the build isn't signed yet).
+          files: |
+            app/dist/*.exe
+            app/dist/*.AppImage
+            cli/lemon-*
+          fail_on_unmatched_files: true
