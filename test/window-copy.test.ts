@@ -2,8 +2,9 @@
 // the whole document follow each other record by record, and the window replicates the copy.
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { fileText, readFile } from "../src/doc/file.js";
+import { fileText, fillMeta, parsePen, readFile } from "../src/doc/file.js";
 import {
+  LOAD_ORIGIN,
   PERSON_EDIT,
   PersonChange,
   REPAIR,
@@ -14,7 +15,12 @@ import {
   touchesTree,
 } from "../src/doc/live.js";
 import * as store from "../src/doc/store.js";
-import { PAGE_LOAD, WindowCopy, same } from "../src/doc/window-copy.js";
+import {
+  PAGE_LOAD,
+  WindowCopy,
+  same,
+  windowShare,
+} from "../src/doc/window-copy.js";
 
 const frame = (
   id: string,
@@ -42,7 +48,7 @@ const rect = (id: string, extra: Record<string, unknown> = {}) => ({
 });
 
 /** Three pages: a component on the last, inside a frame; an instance of it on the first. */
-function design(): Y.Doc {
+function designText(): string {
   const pen = {
     version: "2.28",
     children: [
@@ -78,16 +84,45 @@ function design(): Y.Doc {
       },
     ],
   };
+  return JSON.stringify(pen);
+}
+function design(): Y.Doc {
   const doc = new Y.Doc();
   doc.clientID = agentClientId();
-  readFile(JSON.stringify(pen), doc);
+  readFile(designText(), doc);
   return doc;
 }
 
-/** A window on `full` through a copy; changes travel when `deliver()` is called (both ways). */
-function windowOn(full: Y.Doc) {
+/**
+ * A window whose copy is made from the file before the whole document (as the editor opens a big
+ * file); `attach()` fills `full` from the same file (a little at a time) and joins them.
+ */
+function aheadOn(text = designText()) {
+  const parts = parsePen(text);
+  const { page, keep } = windowShare(parts.children);
   const fromWindow = new PersonChange(1);
-  const copy = new WindowCopy(full, fromWindow);
+  const copy = WindowCopy.ahead(fromWindow, page, (d) => {
+    for (const _ of store.insertBatchSteps(d, parts.children, keep)) void _;
+    fillMeta(d, parts);
+  });
+  const full = new Y.Doc();
+  full.clientID = agentClientId();
+  const w = windowOn(full, copy, fromWindow);
+  const attach = () => {
+    const steps = store.insertBatchSteps(full, parts.children, undefined, 3);
+    let done = false;
+    while (!done)
+      full.transact(() => (done = !!steps.next().done), LOAD_ORIGIN);
+    full.transact(() => fillMeta(full, parts), LOAD_ORIGIN);
+    copy.attach(full);
+  };
+  return { ...w, full, attach };
+}
+
+/** A window on `full` through a copy; changes travel when `deliver()` is called (both ways). */
+function windowOn(full: Y.Doc, made?: WindowCopy, origin?: PersonChange) {
+  const fromWindow = origin ?? new PersonChange(1);
+  const copy = made ?? new WindowCopy(fromWindow, full);
   // As the editor does (main/editor.ts).
   full.on(
     "update",
@@ -288,15 +323,70 @@ describe("a window's copy of a big document", () => {
     expect(fileText(full)).toBe(before);
   });
 
+  it("made from the file ahead of the document, holds what a copy of the document would", () => {
+    const { win, copy, attach, full } = aheadOn();
+    const later = windowOn(design()).win;
+    expect(records(win)).toEqual(records(later));
+    expect(copy.attached).toBe(false);
+    attach();
+    expect(records(full)).toEqual(records(design()));
+  });
+
+  it("takes the window's changes made before the document was, and its comments made meanwhile", () => {
+    const { win, deliver, edit, attach, full } = aheadOn();
+    const undo = personUndo(win);
+    edit(() => store.update(win, "a1", { width: 55 }));
+    edit(() => store.remove(win, "b1"));
+    // "c" is on page Two, which the window can't see.
+    edit(() =>
+      store.insertAsIs(win, "b", frame("c", [rect("inside")]) as never, "a5"),
+    );
+    const made = (() => {
+      let id = "";
+      edit(() => (id = store.insert(win, "a", rect("w") as never)));
+      return id;
+    })();
+    undo.stopCapturing();
+    edit(() => store.insert(win, "a", rect("gone") as never));
+    undo.undo();
+    deliver();
+    expect(store.nodesOf(full).size).toBe(0);
+    // The comments arrive in the whole document as it is made (main/comments.ts).
+    const steps = attach;
+    full.getMap("comments").set("t1", { text: "hi" });
+    steps();
+    deliver();
+    expect(store.propsOf(full, "a1").width).toBe(55);
+    expect(store.nodesOf(full).has("b1")).toBe(false);
+    expect(store.nodesOf(full).get(made)!.get("parent")).toBe("a");
+    expect(store.childIds(full, "c")).toEqual(["c1", "c2"]);
+    const fresh = store.childIds(full, "b").find((id) => id !== "b1")!;
+    expect(store.childIds(full, fresh)).toEqual(["inside"]);
+    expect(store.childIds(win, "b")).toEqual([fresh]);
+    expect(win.getMap("comments").get("t1")).toEqual({ text: "hi" });
+    expect(agrees(win, full)).toBe(true);
+    // The new nodes, and not the one made and undone.
+    const extra = [...store.nodesOf(full).keys()].filter(
+      (id) => !store.nodesOf(design()).has(id),
+    );
+    expect(extra.sort()).toEqual([made, fresh, "inside"].sort());
+  });
+
   it("agrees with the document after any mix of the window's and agents' changes", () => {
     let seed = 99;
     const rand = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
     const pick = <T>(xs: T[]): T => xs[Math.floor(rand() * xs.length)]!;
     for (let round = 0; round < 20; round++) {
-      const full = design();
-      const { win, deliver, edit, loadPage, copy } = windowOn(full);
+      // Every other round, the window starts before the whole document is made, and works meanwhile.
+      const early = round % 2 === 1;
+      const made = design();
+      const opened = early
+        ? aheadOn()
+        : { ...windowOn(made), full: made, attach: undefined };
+      const { win, deliver, edit, loadPage, copy, full } = opened;
       const undo = personUndo(win);
       for (let step = 0; step < 60; step++) {
+        if (step === 15) opened.attach?.();
         const r = rand();
         const onPage = (doc: Y.Doc) => {
           const out: string[] = [];
@@ -348,7 +438,7 @@ describe("a window's copy of a big document", () => {
             const what = pick(theirs);
             const where = pick([...frames, ...store.pageIds(full)]);
             if (what !== where) store.move(full, what, where);
-          } else if (r < 0.85) {
+          } else if (r < 0.85 && copy.attached) {
             const p = pick(store.pageIds(win));
             loadPage(p);
             edit(() => store.setCurrentPage(win, p));

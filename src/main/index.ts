@@ -249,7 +249,7 @@ async function main() {
     const editor = editorOf(e);
     if (!editor) return null;
     try {
-      await editor.ready;
+      await editor.windowReady;
     } catch {
       return null;
     }

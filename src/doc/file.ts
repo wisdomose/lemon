@@ -21,7 +21,7 @@
 // is opened.
 import * as Y from "yjs";
 import { FIRST_PAGE_ID, FIRST_PAGE_NAME, NODE_TYPES, PEN_VERSION, ROOT_ID, type PenDocument, type PenNode, type Themes, type Variables } from "./schema.js";
-import { childIndex, childIndexSteps, insertBatch, type ChildIndex, metaOf, nodesOf, refAsPen, variablesOf } from "./store.js";
+import { assignIds, childIndex, childIndexSteps, insertBatch, type ChildIndex, metaOf, nodesOf, refAsPen, variablesOf } from "./store.js";
 import { assetsOf, imageUrls, isLocalUrl, setPictureReader, type PictureReader } from "./assets.js";
 
 export class FileError extends Error {}
@@ -576,8 +576,21 @@ export function parseJsonBytes(b: Uint8Array, splitAt = SPLIT_BYTES): unknown {
  * looked for, to report the missing ones). A plain function is taken as `read`. Throws FileError for
  * anything that isn't a .pen file.
  */
-export function readFile(text: string | Uint8Array, into: Y.Doc, pictures?: PictureReader | PictureReader["read"]): ReadReport {
-  const reader = typeof pictures === "function" ? { read: pictures } : pictures;
+/** A .pen file read and checked, ready to go into documents (any number: their records are the same). */
+export interface PenParts {
+  /** The pages (a file without pages has its nodes on one), every node with its record id. */
+  children: PenNode[];
+  /** The rest of the file's top level. */
+  data: Record<string, unknown>;
+  version: string;
+  /** The pictures it uses that are files beside it. */
+  urls: Set<string>;
+  /** How many nodes. */
+  records: number;
+}
+
+/** Reads a .pen file (text, or its bytes: a huge board's file can be longer than a string can be). */
+export function parsePen(text: string | Uint8Array): PenParts {
   let data: Record<string, unknown>;
   try {
     data = (typeof text === "string" ? JSON.parse(text) : parseJsonBytes(text)) as Record<string, unknown>;
@@ -595,16 +608,25 @@ export function readFile(text: string | Uint8Array, into: Y.Doc, pictures?: Pict
     read[i] = prepareNode(rawChildren[i], String(i + 1), urls);
   }
   const children = onPages(read);
+  const records = assignIds(children);
+  return { children, data, version, urls, records };
+}
 
+/** Puts a read file's top level (all but its nodes) in `into`. */
+export function fillMeta(into: Y.Doc, parts: PenParts): void {
+  const { data, version } = parts;
+  const meta = metaOf(into);
+  meta.set("version", version);
+  for (const [k, v] of Object.entries(data)) if (k !== "children" && k !== "variables" && k !== "version" && v !== undefined) meta.set(k, v);
+  const vars = variablesOf(into);
+  if (isObject(data.variables)) for (const [k, v] of Object.entries(data.variables)) if (isObject(v)) vars.set(k, v as never);
+}
+
+/** After a file went into `into`: where its pictures are read from, and which aren't there. */
+export function readPictures(into: Y.Doc, parts: PenParts, pictures?: PictureReader | PictureReader["read"]): ReadReport {
+  const reader = typeof pictures === "function" ? { read: pictures } : pictures;
   const report: ReadReport = { missingPictures: [] };
-  into.transact(() => {
-    insertBatch(into, children);
-    const meta = metaOf(into);
-    meta.set("version", version);
-    for (const [k, v] of Object.entries(data)) if (k !== "children" && k !== "variables" && k !== "version" && v !== undefined) meta.set(k, v);
-    const vars = variablesOf(into);
-    if (isObject(data.variables)) for (const [k, v] of Object.entries(data.variables)) if (isObject(v)) vars.set(k, v as never);
-  });
+  const { urls } = parts;
   if (reader) {
     setPictureReader(into, reader);
     if (urls.size > 0) {
@@ -613,4 +635,13 @@ export function readFile(text: string | Uint8Array, into: Y.Doc, pictures?: Pict
     }
   }
   return report;
+}
+
+export function readFile(text: string | Uint8Array, into: Y.Doc, pictures?: PictureReader | PictureReader["read"]): ReadReport {
+  const parts = parsePen(text);
+  into.transact(() => {
+    insertBatch(into, parts.children);
+    fillMeta(into, parts);
+  });
+  return readPictures(into, parts, pictures);
 }

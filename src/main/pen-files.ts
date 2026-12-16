@@ -4,7 +4,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, w
 import { mkdir, open, readFile as readFileAsync, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type * as Y from "yjs";
-import { fileTextParts, picturesOf, readFile, writeFileText, type ReadReport } from "../doc/file.js";
+import { fileTextParts, parsePen, picturesOf, readFile, writeFileText, type PenParts, type ReadReport } from "../doc/file.js";
 import { assetLookup, imageUrls, releaseAssets } from "../doc/assets.js";
 import { pictureFile, picturesBeside } from "../doc/picture-files.js";
 import { PRODUCT } from "../product.js";
@@ -98,6 +98,11 @@ export function readPen(path: string, into: Y.Doc, at: () => string | null | und
 export async function readPenAsync(path: string, into: Y.Doc, at: () => string | null | undefined = () => path): Promise<ReadReport> {
   const bytes = await readFileAsync(path);
   return readFile(bytes, into, picturesBeside(at));
+}
+
+/** Reads and checks a .pen file, for documents to be filled from (doc/file.ts fillMeta, store.ts insertBatchSteps). */
+export async function readPenParts(path: string): Promise<PenParts> {
+  return parsePen(await readFileAsync(path));
 }
 
 /**

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, s
 import { mkdir, rm } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 
-export { EXT, readPen, readPenAsync, writePen, writePenAsync, writeWhole, writeWholeAsync } from "./pen-files.js";
+export { EXT, readPen, readPenAsync, readPenParts, writePen, writePenAsync, writeWhole, writeWholeAsync } from "./pen-files.js";
 import { EXT, writeWhole, writeWholeAsync } from "./pen-files.js";
 
 /** How many files Open Recent remembers. */

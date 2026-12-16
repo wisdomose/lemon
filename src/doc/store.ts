@@ -722,6 +722,109 @@ export function insertBatch(doc: Y.Doc, children: PenNode[]): void {
   }
 }
 
+/**
+ * Gives every node of a file's tree (`children`, read from a file) the id it will have as a record:
+ * its own where it is free, else a new one (as insertBatch would; in place). Then any number of
+ * documents filled from the tree (insertBatchSteps) have the same records. Returns how many nodes.
+ */
+export function assignIds(children: PenNode[]): number {
+  const used = new Set<string>();
+  let count = 0;
+  const visit = (spec: PenNode) => {
+    count++;
+    const id = spec.id;
+    if (typeof id === "string" && id && !id.includes("/") && !used.has(id)) used.add(id);
+    else {
+      const fresh = newIdWithSet(used);
+      used.add(fresh);
+      spec.id = fresh;
+    }
+    const list = (l: unknown) => {
+      if (Array.isArray(l)) for (const c of l) if (c && typeof c === "object") visit(c as PenNode);
+    };
+    // In makeRecord's order: an instance's children, its slots' fills, then its replacements.
+    if (spec.type === "ref") {
+      list(spec.children);
+      const desc = spec.descendants;
+      if (desc && typeof desc === "object") {
+        for (const path in desc) {
+          const entry = desc[path];
+          if (entry && typeof entry === "object" && typeof entry.type !== "string") list(entry.children);
+        }
+        for (const path in desc) {
+          const entry = desc[path];
+          if (entry && typeof entry === "object" && typeof entry.type === "string") visit(entry as PenNode);
+        }
+      }
+    } else list(spec.children);
+  };
+  for (const c of children) visit(c);
+  return count;
+}
+
+/** The order keys addChildrenBatch gives a list's nodes (by index; none for what isn't a node). */
+function childKeys(list: readonly unknown[]): (string | undefined)[] {
+  const out = new Array<string | undefined>(list.length);
+  let k = 0;
+  let last: string | null = null;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    if (!c || typeof c !== "object") continue;
+    last = k < SEQ_KEYS.length ? SEQ_KEYS[k]! : generateKeyBetween(last, null);
+    out[i] = last;
+    k++;
+  }
+  return out;
+}
+
+/** Which of a file's nodes go in a document filled from it: all of one, some of it (the node, and its children as they say), or none. */
+export type Keep = (spec: PenNode) => "all" | "some" | "none";
+
+/**
+ * insertBatch a little at a time, as a generator: it pauses (yields) about every `every` records, for
+ * the caller to end the transaction and let other work run. With `keep`, only some of the nodes go in
+ * (a window's share of a big file), with the same order keys as when all do. The tree's ids must
+ * already be assigned (assignIds).
+ */
+export function* insertBatchSteps(doc: Y.Doc, children: PenNode[], keep?: Keep, every = 10_000): Generator<void> {
+  const nodes = nodesOf(doc);
+  const usedIds = new Set<string>(nodes.keys());
+  // (usedIds grows a record at a time; a Y.Map's size counts them all.)
+  let next = usedIds.size + every;
+  const put = function* (spec: PenNode, parent: string, order: string, how: "all" | "some"): Generator<void> {
+    // An instance is never split up (its children are fills of its component's slots).
+    if (spec.type === "ref" || (how === "all" && !Array.isArray(spec.children))) {
+      makeRecord(doc, spec, parent, order, undefined, true, nodes, usedIds);
+      return;
+    }
+    // Its own record first, then its children one by one (so a page of thousands can pause between them).
+    const id = makeRecord(doc, { ...spec, children: undefined } as PenNode, parent, order, undefined, true, nodes, usedIds);
+    if (!Array.isArray(spec.children)) return;
+    const kids = spec.children as PenNode[];
+    const keys = childKeys(kids);
+    for (let i = 0; i < kids.length; i++) {
+      const key = keys[i];
+      if (key === undefined) continue;
+      const c = kids[i]!;
+      const childHow = how === "all" ? "all" : keep!(c);
+      if (childHow === "none") continue;
+      if (childHow === "all") makeRecord(doc, c, id, key, undefined, true, nodes, usedIds);
+      else yield* put(c, id, key, "some");
+      if (usedIds.size >= next) {
+        next = usedIds.size + every;
+        yield;
+      }
+    }
+  };
+  const keys = generateNKeysBetween(null, null, children.length);
+  for (let i = 0; i < children.length; i++) {
+    const c = children[i]!;
+    const how = keep ? keep(c) : "all";
+    if (how === "none") continue;
+    yield* put(c, ROOT_ID, keys[i]!, how);
+  }
+}
+
 export function update(doc: Y.Doc, id: string, props: Partial<NodeProps>): void {
   if (id === ROOT_ID) throw new DocError("The document itself has no properties.");
   for (const k of ["type", "parent", "children", "id", "descendants"]) {

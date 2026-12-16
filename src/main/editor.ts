@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import * as Y from "yjs";
 import { LOAD_ORIGIN, PersonChange, REPAIR, agentClientId, repairTree, touchesTree } from "../doc/live.js";
-import { getVars, nodesOf, onlyView, pageIds } from "../doc/store.js";
+import { getVars, insertBatch, insertBatchSteps, nodesOf, onlyView, pageIds } from "../doc/store.js";
 import { PRODUCT } from "../product.js";
 import type { Engine } from "../engine.js";
 import type { Sandbox } from "../sandbox/sandbox.js";
@@ -22,7 +22,7 @@ import { runTeam, type TaggedEvent } from "../agent/team.js";
 import type { ServerSignIns } from "../agent/mcp-servers.js";
 import { resolveProviderModel } from "./provider-store.js";
 import { thumbnail } from "../render/thumbnail.js";
-import { EXT, addRecent, displayName, isDraft, newDraftPath, readPenAsync, withoutExt, writePen, writePenAsync, writeThumb, writeThumbAsync } from "./files.js";
+import { EXT, addRecent, displayName, isDraft, newDraftPath, readPenParts, withoutExt, writePen, writePenAsync, writeThumb, writeThumbAsync } from "./files.js";
 import { PICTURES_SAVED, assetsOf, setPictureReader } from "../doc/assets.js";
 import { pictureFile, picturesBeside } from "../doc/picture-files.js";
 import { page, reachable, type FileTab, type TabInfo } from "./shell.js";
@@ -32,7 +32,8 @@ import { Comments } from "./comments.js";
 import { Debounced, UpdateBatcher } from "./coalesce.js";
 import { IncrementalTree } from "../doc/incremental.js";
 import { measureAhead } from "../text/measure-ahead.js";
-import { PAGE_LOAD, WindowCopy } from "../doc/window-copy.js";
+import { PAGE_LOAD, WINDOW_COPY_RECORDS, WindowCopy, windowShare } from "../doc/window-copy.js";
+import { fillMeta, readPictures, type PenParts } from "../doc/file.js";
 import type { MeasuredText } from "../text/paragraph.js";
 
 /** How long after a change the file is written. */
@@ -43,11 +44,6 @@ const THUMB_AFTER_MS = 3000;
 const SEND_EVERY_MS = 16;
 /** Live pages, scripts and the saved state follow the document once its changes pause this long. */
 const SETTLE_MS = 50;
-/**
- * A document with pages and at least this many records goes to the window a page at a time (the
- * pages it shows, and the components): see doc/window-copy.ts. LEMON_WINDOW_COPY=always|never overrides.
- */
-const WINDOW_COPY_RECORDS = 50_000;
 
 /** Writes of closed tabs' last edits that wait for a save already under way. */
 const closeSaves = new Set<Promise<void>>();
@@ -127,6 +123,9 @@ export class Editor implements FileTab {
   readonly view: WebContentsView;
   /** Resolves once the initial document load & hydration completes (parallel with renderer boot). */
   readonly ready: Promise<void>;
+  /** Resolves once the window can have the document: a big file's window gets its share before the whole document is made. */
+  readonly windowReady: Promise<void>;
+  private windowIsReady!: () => void;
   /** The live pages of the file's browser nodes. */
   readonly pages: BrowserPages;
   /** The file's script nodes, run beside it. */
@@ -226,17 +225,23 @@ export class Editor implements FileTab {
       if (docLoaded && !this.closed) scheduleSyncPage();
     });
 
+    let windowFailed!: (e: unknown) => void;
+    this.windowReady = new Promise<void>((resolve, reject) => ((this.windowIsReady = resolve), (windowFailed = reject)));
+    this.windowReady.catch(() => undefined);
+    // The window shapes the same text again unless it is measured here while it starts (big files).
+    void this.windowReady.then(() => {
+      if (!this.closed) this.measuring = this.measureText();
+    });
     this.ready = this.loadInitial(path, seed, fromWindow).then(() => {
       if (this.closed) return;
       docLoaded = true;
-      // The window shapes the same text again unless it is measured here while it starts (big files).
-      this.measuring = this.measureText();
       if (pageLoaded) scheduleSyncPage();
       if (seed && this.path) {
         this.dirty = true;
         void this.flush();
       }
     });
+    this.ready.then(this.windowIsReady, windowFailed);
   }
 
   /** Resolved once the window has been sent the document (see docState). */
@@ -248,8 +253,9 @@ export class Editor implements FileTab {
 
   /** The document as an update, for the window to start from. */
   async docState(): Promise<Uint8Array> {
-    await this.ready;
+    await this.windowReady;
     const state = this.copy ? this.copy.state() : Y.encodeStateAsUpdate(this.doc);
+    this.shared.log(`document sent to the window (${(state.byteLength / 2 ** 20).toFixed(1)} MB)`);
     this.stateSent.resolve();
     return state;
   }
@@ -288,7 +294,7 @@ export class Editor implements FileTab {
   /** The text measured for the window as it opens, once (later asks, a reloaded window, get none). */
   async measuredText(): Promise<MeasuredText> {
     const none: MeasuredText = { keys: [], sizes: new Float64Array() };
-    await this.ready.catch(() => undefined);
+    await this.windowReady.catch(() => undefined);
     const m = this.measuring;
     this.measuring = undefined;
     return m ? await m : none;
@@ -302,8 +308,33 @@ export class Editor implements FileTab {
       if (this.closed) return;
       Y.applyUpdate(this.doc, bytes, LOAD_ORIGIN);
     } else if (path) {
-      const report = await readPenAsync(path, this.doc, () => this.path);
+      const opened = performance.now();
+      const parts = await readPenParts(path);
       if (this.closed) return;
+      this.shared.log(`read ${parts.records} nodes in ${Math.round(performance.now() - opened)} ms`);
+      if (this.bigFile(parts)) {
+        // The window's share first (the page it shows, the components), from the file: it opens on
+        // that while the whole document is made here, a little at a time.
+        const { page, keep } = windowShare(parts.children);
+        this.startCopy(
+          WindowCopy.ahead(fromWindow, page, (d) => {
+            for (const _ of insertBatchSteps(d, parts.children, keep)) void _;
+            fillMeta(d, parts);
+          }),
+          fromWindow,
+        );
+        this.windowIsReady();
+        this.shared.log(`window's share (${this.copy!.stats().records} records) ready in ${Math.round(performance.now() - opened)} ms`);
+        await this.fillInSteps(parts);
+        if (this.closed) return;
+        this.shared.log(`whole document made in ${Math.round(performance.now() - opened)} ms`);
+      } else {
+        this.doc.transact(() => {
+          insertBatch(this.doc, parts.children);
+          fillMeta(this.doc, parts);
+        });
+      }
+      const report = readPictures(this.doc, parts, picturesBeside(() => this.path));
       if (report.missingPictures.length) {
         this.notice = {
           title: `${report.missingPictures.length} picture${report.missingPictures.length > 1 ? "s" : ""} not found`,
@@ -315,14 +346,7 @@ export class Editor implements FileTab {
     if (this.closed) return;
     // Load persisted comments now that `metaOf(this.doc)` (including `fileToken`) is hydrated.
     this.comments.load();
-    const copyMode = process.env.LEMON_WINDOW_COPY;
-    if (copyMode === "always" || (copyMode !== "never" && nodesOf(this.doc).size >= WINDOW_COPY_RECORDS && pageIds(this.doc).length > 1)) {
-      this.copy = new WindowCopy(this.doc, fromWindow);
-      // The window replicates the copy; the copy follows the document (and the document it).
-      this.copy.doc.on("update", (update: Uint8Array, origin: unknown) => {
-        if (origin !== fromWindow && origin !== PAGE_LOAD) this.toWindow.push(update);
-      });
-    }
+    if (!this.copy && this.bigFile({ records: nodesOf(this.doc).size, pages: pageIds(this.doc).length })) this.startCopy(new WindowCopy(fromWindow, this.doc), fromWindow);
     this.doc.on("update", (update: Uint8Array, origin: unknown, _doc: Y.Doc, tr: Y.Transaction) => {
       if (!this.copy && origin !== fromWindow) this.toWindow.push(update);
       // Saved pictures leaving the document: nothing to repair, follow or save.
@@ -334,6 +358,38 @@ export class Editor implements FileTab {
       if (origin !== REPAIR && touchesTree(this.doc, tr)) repairTree(this.doc);
       this.settled.call();
     });
+    // A copy made ahead (from the file): what the window did meanwhile comes now, as its changes.
+    this.copy?.attach(this.doc);
+  }
+
+  /** Whether the window gets the document a page at a time (doc/window-copy.ts). LEMON_WINDOW_COPY=always|never overrides. */
+  private bigFile(file: PenParts | { records: number; pages: number }): boolean {
+    const mode = process.env.LEMON_WINDOW_COPY;
+    if (mode === "always" || mode === "never") return mode === "always";
+    const pages = "pages" in file ? file.pages : file.children.filter((c) => c.type === "page").length;
+    return file.records >= WINDOW_COPY_RECORDS && pages > 1;
+  }
+
+  /** The window replicates `copy`; the copy follows the document (and the document it). */
+  private startCopy(copy: WindowCopy, fromWindow: PersonChange): void {
+    this.copy = copy;
+    copy.doc.on("update", (update: Uint8Array, origin: unknown) => {
+      if (origin !== fromWindow && origin !== PAGE_LOAD) this.toWindow.push(update);
+    });
+  }
+
+  /** Makes the document from a read file a little at a time, so the window (and all else here) goes on meanwhile. */
+  private async fillInSteps(parts: PenParts): Promise<void> {
+    const steps = insertBatchSteps(this.doc, parts.children, undefined, 2_000);
+    for (let done = false; !done; ) {
+      const until = performance.now() + 40;
+      this.doc.transact(() => {
+        while (!done && performance.now() < until) done = !!steps.next().done;
+      });
+      if (this.closed) return;
+      if (!done) await new Promise((r) => setImmediate(r));
+    }
+    this.doc.transact(() => fillMeta(this.doc, parts));
   }
 
   /** The tab's page. */
