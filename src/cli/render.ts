@@ -7,7 +7,7 @@ import { getVars, toTree } from "../doc/store.js";
 import { facesUsed, layout, type Boxes } from "../layout/layout.js";
 import { check, type Issue } from "../layout/check.js";
 import { assetLookup } from "../doc/assets.js";
-import { drawNode, offscreen, type DrawContext } from "../render/draw.js";
+import { drawNode, offscreen, varsAt, type DrawContext } from "../render/draw.js";
 import { HeadlessShaders, usesShaders } from "../render/headless-shaders.js";
 import { shaderSource } from "../main/shader-library.js";
 import { findNode } from "../render/screenshot.js";
@@ -79,13 +79,18 @@ export async function boxesOf(rt: Runtime, file: OpenFile, ids: string[]): Promi
 
 type Area = { x: number; y: number; w: number; h: number };
 
-/** What is drawn (one node, or every top-level node) and the part of the page it covers. */
-function drawnOf(file: OpenFile, page: TreeNode, boxes: Boxes, node?: string): { drawn: TreeNode[]; area: Area } {
+type Vars = ReturnType<typeof getVars>;
+
+/**
+ * What is drawn (one node, or every top-level node), the part of the page it covers, and the variables
+ * it is drawn with: a node inside a frame that sets a theme (dark mode, say) is drawn in that theme.
+ */
+function drawnOf(file: OpenFile, page: TreeNode, boxes: Boxes, vars: Vars, node?: string): { drawn: TreeNode[]; area: Area; vars: Vars } {
   if (node) {
     const n = findNode(page, node);
     const box = boxes.get(node);
     if (!n || !box) throw new Error(`There is no node "${node}" in ${file.path}.`);
-    return { drawn: [n], area: box };
+    return { drawn: [n], area: box, vars: varsAt(page, node, vars) };
   }
   const drawn = page.children.filter((n) => n.props.enabled !== false && boxes.has(n.id));
   if (!drawn.length) throw new Error(`${file.path} has nothing on its canvas.`);
@@ -94,7 +99,7 @@ function drawnOf(file: OpenFile, page: TreeNode, boxes: Boxes, node?: string): {
     const b = boxes.get(n.id)!;
     x0 = Math.min(x0, b.x), y0 = Math.min(y0, b.y), x1 = Math.max(x1, b.x + b.w), y1 = Math.max(y1, b.y + b.h);
   }
-  return { drawn, area: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } };
+  return { drawn, area: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, vars };
 }
 
 /** The file's shaders, run here (render/headless-shaders.ts); their files are read beside it. */
@@ -146,8 +151,8 @@ export interface SvgExportOptions {
 
 /** One node, or the whole canvas, as SVG (vectors and real text; see render/vector.ts). */
 export async function renderSvg(rt: Runtime, file: OpenFile, o: SvgExportOptions = {}): Promise<{ svg: string; width: number; height: number }> {
-  const { page, vars, boxes } = await laidOut(rt, file);
-  const { drawn, area } = drawnOf(file, page, boxes, o.node);
+  const { page, vars: pageVars, boxes } = await laidOut(rt, file);
+  const { drawn, area, vars } = drawnOf(file, page, boxes, pageVars, o.node);
   return { svg: await svgOf(rt, file, drawn, area, vars, boxes, o), width: area.w, height: area.h };
 }
 
@@ -178,8 +183,8 @@ async function svgOf(rt: Runtime, file: OpenFile, drawn: TreeNode[], area: Area,
  * in vectors with real text (the SVG printed by Chromium).
  */
 export async function renderPdf(rt: Runtime, file: OpenFile, o: { node?: string; scale?: number } = {}): Promise<{ bytes: Uint8Array; vector: boolean; pages: number }> {
-  const { page, vars, boxes } = await laidOut(rt, file);
-  const { drawn } = drawnOf(file, page, boxes, o.node);
+  const { page, vars: pageVars, boxes } = await laidOut(rt, file);
+  const { drawn, vars } = drawnOf(file, page, boxes, pageVars, o.node);
   const pages: { svg: string; w: number; h: number }[] = [];
   for (const n of drawn) {
     const b = boxes.get(n.id)!;
@@ -207,8 +212,8 @@ export async function renderPdf(rt: Runtime, file: OpenFile, o: { node?: string;
 
 export async function render(rt: Runtime, file: OpenFile, o: RenderOptions = {}): Promise<Rendered> {
   const { ck, text } = rt.engine;
-  const { page, vars, boxes } = await laidOut(rt, file);
-  const { drawn, area } = drawnOf(file, page, boxes, o.node);
+  const { page, vars: pageVars, boxes } = await laidOut(rt, file);
+  const { drawn, area, vars } = drawnOf(file, page, boxes, pageVars, o.node);
   let scale = o.scale && o.scale > 0 ? o.scale : 1;
   if (o.maxSide) scale = Math.min(scale, o.maxSide / Math.max(area.w, area.h, 1));
   // CanvasKit's surfaces stop somewhere past 16k pixels a side.

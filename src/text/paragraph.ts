@@ -5,7 +5,7 @@
 // aren't drawn here either (they stay in the file).
 import type { CanvasKit, Paragraph, ParagraphStyle } from "canvaskit-wasm";
 import type { Fills, NodeProps, Vars } from "../doc/schema.js";
-import { colorOf, resolveOr, type RGBA } from "../doc/values.js";
+import { colorOf, contentText, resolveOr, type RGBA } from "../doc/values.js";
 import { DEFAULT_FONT, type FontFace, type FontLibrary } from "./fonts.js";
 
 const WEIGHTS: Record<string, number> = {
@@ -191,13 +191,7 @@ export class TextEngine {
     const size = num(props.fontSize, vars, 14);
     const lh = props.lineHeight === undefined ? undefined : num(props.lineHeight, vars, 0) || undefined;
     const letterSpacing = num(props.letterSpacing, vars, 0);
-    const rawContent = props.content;
-    const text =
-      rawContent === undefined
-        ? ""
-        : typeof rawContent === "string" && !rawContent.startsWith("$")
-          ? rawContent
-          : String(resolveOr(rawContent, vars, rawContent));
+    const text = contentText(props.content, vars);
     const align = props.textAlign ?? "left";
     return { used, size, lh, letterSpacing, text, align };
   }
@@ -316,13 +310,7 @@ export class TextEngine {
     const size = num(props.fontSize, vars, 14);
     const lh = props.lineHeight === undefined ? undefined : num(props.lineHeight, vars, 0) || undefined;
     const letterSpacing = num(props.letterSpacing, vars, 0);
-    const rawContent = props.content;
-    const text =
-      rawContent === undefined
-        ? ""
-        : typeof rawContent === "string" && !rawContent.startsWith("$")
-          ? rawContent
-          : String(resolveOr(rawContent, vars, rawContent));
+    const text = contentText(props.content, vars);
     const isJustify = props.textAlign === "justify";
     const flags = (used.weight << 3) | (used.italic ? 4 : 0) | (isJustify ? 2 : 0) | (auto ? 0 : 1);
     const modeKey = auto || widthMode === 0 ? 0 : widthMode;

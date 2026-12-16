@@ -4,7 +4,7 @@
 // browsers are placed with a click; the pen draws paths point by point. The rules for what gets picked are
 // in pick.ts, where moved or drawn nodes go in place.ts, snapping in snap.ts.
 import * as docStore from "../../doc/store.js";
-import { ROOT_ID, type NodeProps, type PenNode, type TreeNode } from "../../doc/schema.js";
+import { ROOT_ID, isCanvasRoot, type NodeProps, type PenNode, type TreeNode } from "../../doc/schema.js";
 import { kindOf, type Box } from "../../layout/layout.js";
 import { currentScene, doc, edit, engine, flushDocChanges, history, type Scene } from "../scene.js";
 import { store, type Tool } from "../store.js";
@@ -86,7 +86,7 @@ function topMost(s: Scene, ids: string[]): TreeNode[] {
       return true;
     })
     .map((id) => byId.get(id))
-    .filter((n): n is TreeNode => !!n && n.id !== ROOT_ID);
+    .filter((n): n is TreeNode => !!n && !isCanvasRoot(n));
 }
 
 function hold(s: Scene, ids: string[]): Held[] {
@@ -483,14 +483,14 @@ function moveTo(s: Scene, g: Extract<Gesture, { kind: "move" }>, px: number, py:
     if (siblings.length > LARGE_FRAME_CHILDREN) {
       const pad = Math.max(2000, (SNAP / view.zoom) * 4);
       const queryRect: Box = { x: g.union.x + dx - pad, y: g.union.y + dy - pad, w: g.union.w + pad * 2, h: g.union.h + pad * 2 };
-      siblings = parent.id === ROOT_ID ? s.spatial.queryRect(queryRect) : (childSpatialIndex(s.boxes, parent, s.boxes)?.queryRect(queryRect) ?? siblings);
+      siblings = isCanvasRoot(parent) ? s.spatial.queryRect(queryRect) : (childSpatialIndex(s.boxes, parent, s.boxes)?.queryRect(queryRect) ?? siblings);
     }
     const others: Box[] = [];
     for (let i = 0; i < siblings.length; i++) {
       const c = siblings[i]!;
       if (!moving.has(c.id) && c.props.enabled !== false) others.push(boxOf(s, c.id));
     }
-    if (parent.id !== ROOT_ID) others.push(boxOf(s, parent.id));
+    if (!isCanvasRoot(parent)) others.push(boxOf(s, parent.id));
     const snap = snapBox({ ...g.union, x: g.union.x + dx, y: g.union.y + dy }, others, SNAP / view.zoom);
     dx += snap.dx;
     dy += snap.dy;
@@ -662,7 +662,7 @@ function draw(s: Scene, g: Extract<Gesture, { kind: "draw" }>, to: Point, square
   edit(() => {
     if (flows(c)) id = docStore.insert(doc, c.id, spec, flowSlot(s, c, g.from.x, g.from.y).index);
     else {
-      const cb = c.id === ROOT_ID ? PAGE : boxOf(s, c.id);
+      const cb = isCanvasRoot(c) ? PAGE : boxOf(s, c.id);
       id = docStore.insert(doc, c.id, { ...spec, x: Math.round(box.x - cb.x), y: Math.round(box.y - cb.y) });
     }
   });
@@ -697,7 +697,7 @@ function place(s: Scene, g: Extract<Gesture, { kind: "place" }>) {
   edit(() => {
     if (flows(c)) id = docStore.insert(doc, c.id, spec, flowSlot(s, c, g.at.x, g.at.y).index);
     else {
-      const cb = c.id === ROOT_ID ? PAGE : boxOf(s, c.id);
+      const cb = isCanvasRoot(c) ? PAGE : boxOf(s, c.id);
       id = docStore.insert(doc, c.id, { ...spec, x: box.x - cb.x, y: box.y - cb.y });
     }
   });

@@ -3,6 +3,7 @@ import * as Y from "yjs";
 import * as store from "../src/doc/store.js";
 import { layout, facesUsed } from "../src/layout/layout.js";
 import { check } from "../src/layout/check.js";
+import { contentText } from "../src/doc/values.js";
 import { put, setup } from "./helpers.js";
 import type { Engine } from "../src/engine.js";
 
@@ -145,6 +146,23 @@ describe("automatic check", () => {
     expect(kinds("ghost")).toContain("invisible-text");
   });
 
+  it("judges contrast on see-through fills against what shows through them", async () => {
+    const doc = new Y.Doc();
+    put(doc, { type: "frame", width: 400, height: 300, fill: "#0b0b0f", layout: "vertical", children: [
+      // A faint white card on a dark page is dark: white text on it reads well.
+      { type: "frame", fill: "#ffffff14", padding: 16, children: [{ type: "text", id: "onCard", content: "Plan", fill: "#ffffff" }] },
+      // Two faint fills on one card stay faint together.
+      { type: "frame", fill: ["#ffffff0d", "#ffffff0d"], padding: 16, children: [{ type: "text", id: "twoFills", content: "Plan", fill: "#ffffff" }] },
+      // A faint fill with no fill under it shows the dark page: dark text on it is still hard to read.
+      { type: "frame", padding: 16, children: [
+        { type: "frame", fill: "#ffffff1a", padding: 8, children: [{ type: "text", id: "darkOnDark", content: "Plan", fill: "#222222" }] },
+      ] },
+    ] });
+    const { tree, boxes, vars } = await laidOut(doc);
+    const issues = check(tree, boxes, vars, engine.text).filter((i) => i.kind === "contrast");
+    expect(issues.map((i) => i.id)).toEqual(["darkOnDark"]);
+  });
+
   it("flags hard-coded colours once variables exist", async () => {
     const doc = new Y.Doc();
     store.setVariables(doc, { ink: { type: "color", value: "#111111" }, paper: { type: "color", value: "#ffffff" } });
@@ -156,5 +174,30 @@ describe("automatic check", () => {
     const issues = check(tree, boxes, vars, engine.text);
     expect(issues.some((i) => i.id === "bad" && i.kind === "hard-coded-colour")).toBe(true);
     expect(issues.some((i) => i.id === "good")).toBe(false);
+  });
+});
+
+describe("text that starts with $", () => {
+  it("shows prices and other $ text as written, and a variable's name as its value", async () => {
+    const doc = new Y.Doc();
+    // A spacing scale named by numbers, as some design systems do.
+    store.setVariables(doc, { "4": { type: "number", value: 16 }, headline: { type: "string", value: "Fresh every morning" } });
+    put(doc, { type: "frame", layout: "vertical", children: [
+      { type: "text", id: "price", content: "$4", fontSize: 20 },
+      { type: "text", id: "unknown", content: "$49/month", fontSize: 20 },
+      { type: "text", id: "same", content: "$49/month", fontSize: 20 },
+      { type: "text", id: "bound", content: "$headline", fontSize: 20 },
+      { type: "text", id: "written", content: "Fresh every morning", fontSize: 20 },
+      { type: "text", id: "two", content: "$4", fontSize: 20 },
+      { type: "text", id: "sixteen", content: "16", fontSize: 20 },
+    ] });
+    const { boxes } = await laidOut(doc);
+    const w = (id: string) => boxes.get(id)!.w;
+    expect(w("unknown")).toBe(w("same"));
+    expect(w("bound")).toBe(w("written"));
+    expect(w("price")).toBe(w("two"));
+    expect(w("price")).not.toBe(w("sixteen"));
+    const vars = store.getVars(doc);
+    expect(["$4", "$constructor", "$49/month", "$headline", "$"].map((c) => contentText(c, vars))).toEqual(["$4", "$constructor", "$49/month", "Fresh every morning", "$"]);
   });
 });

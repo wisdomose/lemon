@@ -14,7 +14,7 @@
 import * as Y from "yjs";
 import { generateKeyBetween } from "fractional-indexing";
 import { ROOT_ID, canHaveChildren, type NodeType } from "./schema.js";
-import { childIds, childIndex, isPart, nodesOf, recordIdOf, type ChildIndex } from "./store.js";
+import { childIds, childIndex, ensurePage, isPart, nodesOf, recordIdOf, type ChildIndex } from "./store.js";
 
 const HALF = 2 ** 31;
 /** A client id for a person's copy of the document (wins ties). */
@@ -151,11 +151,12 @@ export function repairTree(doc: Y.Doc): boolean {
         leftovers.forEach((id) => nodes.delete(id));
         continue;
       }
-      // Only loops remain: put one node of a loop on the page, after the last frame.
+      // Only loops remain: put one node of a loop on the current page, after its last node.
       const id = stray.sort()[0]!;
-      const last = childIds(doc, ROOT_ID).at(-1);
+      const page = ensurePage(doc);
+      const last = childIds(doc, page).at(-1);
       const rec = nodes.get(id)!;
-      rec.set("parent", ROOT_ID);
+      rec.set("parent", page);
       rec.set("order", generateKeyBetween(last ? (nodes.get(last)!.get("order") as string) : null, null));
     }
   }, REPAIR);
