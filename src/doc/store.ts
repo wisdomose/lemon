@@ -287,6 +287,22 @@ const EMPTY_FILLS = new Map<string, string[]>();
 const EMPTY_REPLACEMENTS = new Map<string, string>();
 
 export function childIndex(doc: Y.Doc): ChildIndex {
+  const steps = childIndexSteps(doc);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** Records childIndexSteps reads between pauses. */
+const INDEX_STEP = 20_000;
+
+/**
+ * childIndex, built a few thousand records at a time: it pauses (yields) between them, so a writer can
+ * let other work run meanwhile on a huge board (reading three million records takes seconds). If the
+ * document changes during a pause, the index is not to be used (nor building it continued).
+ */
+export function* childIndexSteps(doc: Y.Doc): Generator<void, ChildIndex> {
   const ordinary = new Map<string, { id: string; order: string }[]>();
   const all = new Map<string, string[]>();
   const fills = new Map<string, Map<string, { id: string; order: string }[]>>();
@@ -296,9 +312,11 @@ export function childIndex(doc: Y.Doc): ChildIndex {
     if (list) list.push(v);
     else m.set(k, [v]);
   };
-  nodesOf(doc).forEach((rec, id) => {
+  let read = 0;
+  for (const [id, rec] of nodesOf(doc)) {
+    if (++read % INDEX_STEP === 0) yield;
     const parent = rec.get("parent");
-    if (typeof parent !== "string") return;
+    if (typeof parent !== "string") continue;
     const order = rec.get("order") as string;
     push(all, parent, id);
     const within = rec.get("within");
@@ -314,7 +332,7 @@ export function childIndex(doc: Y.Doc): ChildIndex {
     } else {
       push(ordinary, parent, { id, order });
     }
-  });
+  }
   const sorted = new Map<string, string[]>();
   const sortedFills = new Map<string, Map<string, string[]>>();
   return {

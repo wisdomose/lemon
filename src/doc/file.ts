@@ -21,7 +21,7 @@
 // is opened.
 import * as Y from "yjs";
 import { FIRST_PAGE_ID, FIRST_PAGE_NAME, NODE_TYPES, PEN_VERSION, ROOT_ID, type PenDocument, type PenNode, type Themes, type Variables } from "./schema.js";
-import { childIndex, insertBatch, type ChildIndex, metaOf, nodesOf, refAsPen, variablesOf } from "./store.js";
+import { childIndex, childIndexSteps, insertBatch, type ChildIndex, metaOf, nodesOf, refAsPen, variablesOf } from "./store.js";
 import { assetsOf, imageUrls, isLocalUrl, setPictureReader, type PictureReader } from "./assets.js";
 
 export class FileError extends Error {}
@@ -112,12 +112,91 @@ export function fileText(doc: Y.Doc): string {
 
 const yieldTick = () => new Promise<void>((r) => setImmediate(r));
 
+/** A child index that finds no children: for writing a node's own properties alone. */
+const NO_CHILDREN: ChildIndex = { children: () => [], all: () => [], placed: () => ({ fills: new Map(), replacements: new Map() }) };
+
+/** Where the file's text may pause: between a page's top-level nodes. */
+const PAUSE = Symbol("pause");
+
 /**
- * Non-blocking equivalent of `fileText(doc)` that yields between chunks of top-level children so
- * background saves of huge boards don't stall main-process IPC. Byte-for-byte identical to `fileText(doc)`.
- * Restarts if `doc` mutates across yields (bounded retries, then synchronous fallback).
+ * The file's text in pieces, in order: joined, they are `fileText(doc)` byte for byte. Each page is
+ * written as JSON.stringify writes it at depth 2, its top-level nodes a piece each. A big document's
+ * text can be longer than a string can be (some 500 MB): written piece by piece, it needs no such
+ * string. A pause follows each node: a writer may yield there, and must not go on if the document
+ * changed meanwhile (the pieces still to come would read it as it is now).
  */
-export async function fileTextAsync(doc: Y.Doc): Promise<string> {
+function* fileParts(doc: Y.Doc): Generator<string | typeof PAUSE> {
+  const meta = metaOf(doc);
+  const read = meta.get("version");
+  const version = typeof read === "string" ? newer(read, PEN_VERSION) : PEN_VERSION;
+  // Built with pauses: on a huge board, reading every record at once would stall for seconds.
+  const steps = childIndexSteps(doc);
+  let step = steps.next();
+  while (!step.done) {
+    yield PAUSE;
+    step = steps.next();
+  }
+  const index = step.value;
+  const nodes = nodesOf(doc);
+  const pages = pagesAsPen(doc, index, nodes);
+  let total = 0;
+  for (const p of pages) total += p.loose ? p.loose.length : index.children(p.page.id!).length;
+  if (total <= 64) {
+    yield fileText(doc);
+    return;
+  }
+  const KIDS = "\u0000children";
+  const marker = `        ${JSON.stringify(KIDS)}`;
+  yield `{\n  "version": ${JSON.stringify(version)},\n  "children": [\n`;
+  for (let pi = 0; pi < pages.length; pi++) {
+    const p = pages[pi]!;
+    if (pi) yield ",\n";
+    const kids = p.loose ?? index.children(p.page.id!);
+    // The page's own properties: its nodes are written one by one below.
+    const head: PenNode = p.loose ? { ...p.page } : nodeAsPen(doc, p.page.id!, NO_CHILDREN, nodes);
+    if (!kids.length) {
+      yield "    " + JSON.stringify(head, null, 2).replaceAll("\n", "\n    ");
+      continue;
+    }
+    const shell = "    " + JSON.stringify({ ...head, children: [KIDS] }, null, 2).replaceAll("\n", "\n    ");
+    const at = shell.indexOf(marker);
+    yield shell.slice(0, at);
+    for (let i = 0; i < kids.length; i++) {
+      if (i) yield ",\n";
+      yield "        " + JSON.stringify(nodeAsPen(doc, kids[i]!, index, nodes), null, 2).replaceAll("\n", "\n        ");
+      yield PAUSE;
+    }
+    yield shell.slice(at + marker.length);
+  }
+  const tail: Record<string, unknown> = {};
+  const themes = meta.get("themes") as Themes | undefined;
+  if (themes && Object.keys(themes).length) tail.themes = themes;
+  const imports = meta.get("imports") as Record<string, string> | undefined;
+  if (imports && Object.keys(imports).length) tail.imports = imports;
+  for (const [k, v] of meta) if (!KNOWN_TOP.has(k)) tail[k] = v;
+  const varsMap = variablesOf(doc);
+  if (varsMap.size) tail.variables = Object.fromEntries(varsMap.entries()) as Variables;
+  const tailJson = JSON.stringify(tail, null, 2);
+  yield `\n  ]${tailJson.length > 2 ? `,\n${tailJson.slice(2, -2)}\n}\n` : "\n}\n"}`;
+}
+
+/** The file's text in pieces (see fileParts), for writing a file of any size at once. */
+export function* fileTextParts(doc: Y.Doc): Generator<string> {
+  for (const part of fileParts(doc)) if (part !== PAUSE) yield part;
+}
+
+/** Where the file's text goes, piece by piece; `restart` drops what was written (the document changed). */
+export interface TextSink {
+  write(text: string): void | Promise<void>;
+  restart(): void | Promise<void>;
+}
+
+/**
+ * Writes the file's text to `sink` without blocking for long: it yields every couple of milliseconds,
+ * so saving a huge board doesn't stall the main process. If the document changes meanwhile, what was
+ * written is dropped and writing starts again (a few times, then once without yielding).
+ */
+export async function writeFileText(doc: Y.Doc, sink: TextSink): Promise<void> {
   let dirty = false;
   const comments = doc.getMap("comments") as unknown;
   const assets = doc.getMap("assets") as unknown;
@@ -136,73 +215,34 @@ export async function fileTextAsync(doc: Y.Doc): Promise<string> {
   try {
     for (let attempt = 0; attempt < 5; attempt++) {
       dirty = false;
-      const meta = metaOf(doc);
-      const read = meta.get("version");
-      const version = typeof read === "string" ? newer(read, PEN_VERSION) : PEN_VERSION;
-      const index = childIndex(doc);
-      const nodes = nodesOf(doc);
-      const pages = pagesAsPen(doc, index, nodes);
-      let total = 0;
-      for (const p of pages) total += p.loose ? p.loose.length : index.children(p.page.id!).length;
-      if (total <= 64) return fileText(doc);
-
-      await yieldTick();
-      if (dirty) continue;
-
-      // Each page as JSON.stringify writes it at depth 2, its nodes serialized a few at a time.
-      const KIDS = "\u0000children";
-      const pageChunks = new Array<string>(pages.length);
+      let complete = true;
       let sliceStart = performance.now();
-      let aborted = false;
-      for (let pi = 0; pi < pages.length && !aborted; pi++) {
-        const p = pages[pi]!;
-        const kids = p.loose ?? index.children(p.page.id!);
-        const head: PenNode = p.loose ? { ...p.page } : nodeAsPen(doc, p.page.id!, index, nodes);
-        delete head.children;
-        if (!kids.length) {
-          pageChunks[pi] = "    " + JSON.stringify(head, null, 2).replaceAll("\n", "\n    ");
-          continue;
+      for (const part of fileParts(doc)) {
+        // Writing may wait too (a file being written): the document may change then as well.
+        if (part !== PAUSE) await sink.write(part);
+        else if (performance.now() - sliceStart >= 2) {
+          await yieldTick();
+          sliceStart = performance.now();
         }
-        const chunks = new Array<string>(kids.length);
-        for (let i = 0; i < kids.length; i++) {
-          const id = kids[i]!;
-          if (!nodes.has(id)) {
-            aborted = true;
-            break;
-          }
-          chunks[i] = "        " + JSON.stringify(nodeAsPen(doc, id, index, nodes), null, 2).replaceAll("\n", "\n        ");
-          if (performance.now() - sliceStart >= 2) {
-            await yieldTick();
-            if (dirty) {
-              aborted = true;
-              break;
-            }
-            sliceStart = performance.now();
-          }
+        if (dirty) {
+          complete = false;
+          break;
         }
-        if (aborted) break;
-        const shell = "    " + JSON.stringify({ ...head, children: [KIDS] }, null, 2).replaceAll("\n", "\n    ");
-        pageChunks[pi] = shell.replace(`        ${JSON.stringify(KIDS)}`, () => chunks.join(",\n"));
       }
-      if (aborted || dirty) continue;
-
-      const tail: Record<string, unknown> = {};
-      const themes = meta.get("themes") as Themes | undefined;
-      if (themes && Object.keys(themes).length) tail.themes = themes;
-      const imports = meta.get("imports") as Record<string, string> | undefined;
-      if (imports && Object.keys(imports).length) tail.imports = imports;
-      for (const [k, v] of meta) if (!KNOWN_TOP.has(k)) tail[k] = v;
-      const varsMap = variablesOf(doc);
-      if (varsMap.size) tail.variables = Object.fromEntries(varsMap.entries()) as Variables;
-
-      const tailJson = JSON.stringify(tail, null, 2);
-      const tailPart = tailJson.length > 2 ? `,\n${tailJson.slice(2, -2)}\n}\n` : "\n}\n";
-      return `{\n  "version": ${JSON.stringify(version)},\n  "children": [\n${pageChunks.join(",\n")}\n  ]${tailPart}`;
+      if (complete && !dirty) return;
+      await sink.restart();
     }
-    return fileText(doc);
+    for (const part of fileTextParts(doc)) await sink.write(part);
   } finally {
     doc.off("afterTransaction", onTx);
   }
+}
+
+/** Non-blocking equivalent of `fileText(doc)` (byte for byte), for documents whose text fits in a string. */
+export async function fileTextAsync(doc: Y.Doc): Promise<string> {
+  let parts: string[] = [];
+  await writeFileText(doc, { write: (t) => void parts.push(t), restart: () => void (parts = []) });
+  return parts.join("");
 }
 
 /** The pictures to write beside the file: each one the document carries (added since the last save) and uses. */
@@ -442,17 +482,105 @@ export interface ReadReport {
   missingPictures: string[];
 }
 
+/** JSON values this long (in bytes) or longer are taken apart rather than parsed as one string. */
+const SPLIT_BYTES = 64 << 20;
+
+/**
+ * JSON.parse for a file's bytes, however big. A value under SPLIT_BYTES is decoded and parsed whole;
+ * a bigger object or array is read member by member, each the same way. A huge board's file (its
+ * pages, each with thousands of screens) can be longer than a string can be (some 500 MB): this way
+ * no string holds more than one of its parts. The same result as JSON.parse of the decoded text.
+ */
+export function parseJsonBytes(b: Uint8Array, splitAt = SPLIT_BYTES): unknown {
+  const decoder = new TextDecoder();
+  const bad = (i: number): never => {
+    throw new SyntaxError(i >= b.length ? "Unexpected end of JSON input" : `Unexpected token in JSON at position ${i}`);
+  };
+  const isSpace = (c: number | undefined) => c === 32 || c === 10 || c === 13 || c === 9;
+  const skip = (i: number) => {
+    while (isSpace(b[i])) i++;
+    return i;
+  };
+  /** Where the string starting at `i` (its opening quote) ends: just after its closing quote. */
+  const stringEnd = (i: number): number => {
+    for (i++; i < b.length; i++) {
+      const c = b[i];
+      if (c === 92) i++;
+      else if (c === 34) return i + 1;
+    }
+    return bad(i);
+  };
+  /** Where the value starting at `i` ends. */
+  const valueEnd = (i: number): number => {
+    const c = b[i];
+    if (c === 34) return stringEnd(i);
+    if (c === 123 || c === 91) {
+      let depth = 0;
+      for (; i < b.length; i++) {
+        const d = b[i];
+        if (d === 34) i = stringEnd(i) - 1;
+        else if (d === 123 || d === 91) depth++;
+        else if (d === 125 || d === 93) if (--depth === 0) return i + 1;
+      }
+      return bad(i);
+    }
+    const from = i;
+    while (i < b.length && !isSpace(b[i]) && b[i] !== 44 && b[i] !== 125 && b[i] !== 93) i++;
+    return i > from ? i : bad(i);
+  };
+  const value = (i: number, j: number): unknown => {
+    if (j - i < splitAt) return JSON.parse(decoder.decode(b.subarray(i, j)));
+    const open = b[i];
+    if (open !== 91 && open !== 123) return JSON.parse(decoder.decode(b.subarray(i, j)));
+    const close = open === 91 ? 93 : 125;
+    const out: unknown[] | Record<string, unknown> = open === 91 ? [] : {};
+    let k = skip(i + 1);
+    if (b[k] === close) return out;
+    for (;;) {
+      if (open === 91) {
+        const e = valueEnd(k);
+        (out as unknown[]).push(value(k, e));
+        k = skip(e);
+      } else {
+        if (b[k] !== 34) bad(k);
+        const ke = stringEnd(k);
+        const key = JSON.parse(decoder.decode(b.subarray(k, ke))) as string;
+        k = skip(ke);
+        if (b[k] !== 58) bad(k);
+        k = skip(k + 1);
+        const e = valueEnd(k);
+        const v = value(k, e);
+        if (key === "__proto__") Object.defineProperty(out, key, { value: v, enumerable: true, configurable: true, writable: true });
+        else (out as Record<string, unknown>)[key] = v;
+        k = skip(e);
+      }
+      if (b[k] === 44) k = skip(k + 1);
+      else if (b[k] === close) return out;
+      else bad(k);
+    }
+  };
+  // A byte order mark, as JSON.parse of text decoded by TextDecoder would drop it.
+  let i = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0;
+  i = skip(i);
+  let j = b.length;
+  while (j > i && isSpace(b[j - 1])) j--;
+  if (j - i < splitAt) return JSON.parse(decoder.decode(b.subarray(i, j)));
+  if (valueEnd(i) !== j) bad(valueEnd(i));
+  return value(i, j);
+}
+
+
 /**
  * Reads a .pen file's text into an empty document. `pictures` finds a picture file by the url the file
  * uses (relative to the file): it becomes the document's reader, and no picture is read here (only
  * looked for, to report the missing ones). A plain function is taken as `read`. Throws FileError for
  * anything that isn't a .pen file.
  */
-export function readFile(text: string, into: Y.Doc, pictures?: PictureReader | PictureReader["read"]): ReadReport {
+export function readFile(text: string | Uint8Array, into: Y.Doc, pictures?: PictureReader | PictureReader["read"]): ReadReport {
   const reader = typeof pictures === "function" ? { read: pictures } : pictures;
   let data: Record<string, unknown>;
   try {
-    data = JSON.parse(text);
+    data = (typeof text === "string" ? JSON.parse(text) : parseJsonBytes(text)) as Record<string, unknown>;
   } catch (e) {
     throw new FileError(`This isn't a .pen file (it isn't valid JSON: ${(e as Error).message}).`);
   }

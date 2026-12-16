@@ -3,14 +3,16 @@
 // empty), a Button component on Components used on Dashboard with its label changed, a Chip with
 // variants on two axes (size × state) and an instance picking large/hover, themed variables with a
 // frame set to dark, and a picture fill.
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { fileText, fileTextAsync, readFile, toPen } from "../src/doc/file.js";
+import { fileText, fileTextAsync, readFile, toPen, writeFileText } from "../src/doc/file.js";
 import { ROOT_ID } from "../src/doc/schema.js";
 import * as store from "../src/doc/store.js";
 import { addPage, deletePage, duplicatePage, movePage } from "../src/doc/pages.js";
+import { writePen, writePenAsync } from "../src/main/pen-files.js";
 
 const FIXTURE = join(__dirname, "fixtures/pen-2.28/pages.pen");
 const text = readFileSync(FIXTURE, "utf8");
@@ -95,6 +97,33 @@ describe("pages", () => {
     const { doc } = open();
     for (const page of store.pageIds(doc)) for (let i = 0; i < 40; i++) store.insert(doc, page, { type: "rectangle", name: `r${i}`, x: i * 10 });
     expect(await fileTextAsync(doc)).toBe(fileText(doc));
+  });
+
+  it("writes a big file piece by piece, the same as all at once, and starts again if it changes meanwhile", async () => {
+    const { doc } = open();
+    // Enough nodes that writing pauses (every 2 ms) and the file is written in several chunks.
+    for (const page of store.pageIds(doc)) for (let i = 0; i < 3000; i++) store.insert(doc, page, { type: "rectangle", name: `r${i}`, x: i * 10, width: 10, height: 10 });
+    const want = fileText(doc);
+    const dir = mkdtempSync(join(tmpdir(), "lemon-pages-"));
+    writePen(join(dir, "a.pen"), doc, { keep: true });
+    expect(readFileSync(join(dir, "a.pen"), "utf8")).toBe(want);
+    // Changed while it is written: the file has the change, written whole.
+    const saving = writePenAsync(join(dir, "b.pen"), doc, { keep: true });
+    await new Promise((r) => setImmediate(r));
+    const page = store.pageIds(doc)[0]!;
+    store.insert(doc, page, { type: "rectangle", name: "late", width: 5, height: 5 });
+    await saving;
+    expect(readFileSync(join(dir, "b.pen"), "utf8")).toBe(fileText(doc));
+    expect(fileText(doc)).not.toBe(want);
+    // The same, seen from the writer: it dropped what it had and wrote it all again.
+    let parts: string[] = [];
+    let restarts = 0;
+    const writing = writeFileText(doc, { write: (t) => void parts.push(t), restart: () => void ((parts = []), restarts++) });
+    await new Promise((r) => setImmediate(r));
+    store.insert(doc, page, { type: "rectangle", name: "later", width: 5, height: 5 });
+    await writing;
+    expect(restarts).toBe(1);
+    expect(parts.join("")).toBe(fileText(doc));
   });
 
   it("doesn't count showing another page as a change to the file", () => {
