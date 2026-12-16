@@ -3,6 +3,12 @@
 //
 // Usage:
 //   ./node_modules/.bin/tsx scripts/bench-design.ts --dir <design-dir> [--baseline <json-file>] [--json [<out-file>]] [--quick]
+//
+// Any design: --files a.pen,b.pen benchmarks those files of --dir (the edit suite on the first).
+//
+// The 10,000-screen design (scripts/screens-design.ts), made in .cache/bench on the first run:
+//   npm run bench:10k                       (on Linux without a display: xvfb-run -a npm run bench:10k)
+//   tsx scripts/bench-design.ts --screens 2000   (any number of screens)
 import { spawn } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +27,7 @@ import * as layoutMod from "../src/layout/layout.js";
 import type { FontFace } from "../src/text/fonts.js";
 import { sceneBounds, type BoundsCache } from "../src/render/damage.js";
 import { screenshot } from "../src/render/screenshot.js";
+import { BENCH_DIR, ensureScreensDesign } from "./screens-design.js";
 
 interface FrameStats {
   frames: number;
@@ -112,6 +119,11 @@ const { values } = parseArgs({
     baseline: { type: "string" },
     json: { type: "string" },
     quick: { type: "boolean", default: false },
+    // Comma-separated .pen names in --dir: benchmarks only these (node and window), runs the edit suite
+    // on the first, and exports a stratified sample instead of every frame.
+    files: { type: "string" },
+    // The generated N-screen design instead of --dir/--files (made in .cache/bench if not there yet).
+    screens: { type: "string" },
   },
   strict: false,
 });
@@ -120,11 +132,17 @@ const { values } = parseArgs({
 const rawArgv = process.argv.slice(2);
 const bareJsonFlag = rawArgv.includes("--json") && (typeof values.json !== "string" || values.json.startsWith("--"));
 
-if (!values.dir || typeof values.dir !== "string") throw new Error("--dir <design-dir> is required");
+const screensFile = typeof values.screens === "string" ? ensureScreensDesign(Number(values.screens)) : undefined;
+if (screensFile) {
+  values.dir = BENCH_DIR;
+  values.files = basename(screensFile);
+}
+if (!values.dir || typeof values.dir !== "string") throw new Error("--dir <design-dir> or --screens <n> is required");
 
 const designDir = resolve(values.dir);
 const here = resolve(import.meta.dirname, "..");
 const quick = Boolean(values.quick);
+const only = typeof values.files === "string" ? values.files.split(",").filter(Boolean) : undefined;
 const ms = (t0: number) => +(performance.now() - t0).toFixed(2);
 const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
 
@@ -305,7 +323,7 @@ async function benchNodeFile(engine: Engine, filePath: string): Promise<{
 
   let allMs = stratifiedMs;
   let allCount = strat.length;
-  if (!(quick && fileName === "user-deck-management.pen")) {
+  if (!only && !(quick && fileName === "user-deck-management.pen")) {
     if (tree.children.length === strat.length) {
       allMs = stratifiedMs;
       allCount = strat.length;
@@ -817,7 +835,7 @@ async function main() {
     .sort((a, b) => (a === "user-deck-management.pen" ? -1 : b === "user-deck-management.pen" ? 1 : a.localeCompare(b)));
 
   const quickSet = new Set(["user-deck-management.pen", "hit-the-mole.pen", "enhanced-decks.pen"]);
-  const nodeFiles = quick ? allFiles.filter((f) => quickSet.has(f)) : allFiles;
+  const nodeFiles = only ?? (quick ? allFiles.filter((f) => quickSet.has(f)) : allFiles);
 
   // Pre-flight font check: ensure every font used across target .pen files is cached in .cache/fonts
   const neededFaces = new Map<string, FontFace>();
@@ -849,7 +867,9 @@ async function main() {
     }
   }
 
-  const electronFiles = quick
+  const electronFiles = only
+    ? only
+    : quick
     ? ["user-deck-management.pen", "hit-the-mole.pen"]
     : ["user-deck-management.pen", "enhanced-decks.pen", "hit-the-mole.pen", "live-chat.pen", "install-and-phone-setup.pen"];
 
@@ -863,7 +883,7 @@ async function main() {
       filePath,
       meta?.focusBox,
       meta?.editTarget,
-      f === "user-deck-management.pen",
+      only ? f === only[0] : f === "user-deck-management.pen",
       port++,
       !bareJsonFlag,
     );

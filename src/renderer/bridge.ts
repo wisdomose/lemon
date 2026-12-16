@@ -10,6 +10,7 @@ import type { ProviderDraft, ProviderRecord } from "../agent/providers.js";
 import { BUILT_IN_PROVIDERS, builtInProvider } from "../agent/providers.js";
 import { DEFAULT_IMAGE_SERVER, type ImageSettings } from "../agent/image-gen.js";
 import type { FontFace } from "../text/fonts.js";
+import type { MeasuredText } from "../text/paragraph.js";
 import type { FileInfo, Notice, StartPrompt } from "../main/editor.js";
 import type { FileCard } from "../main/files.js";
 import type { WorkspaceFile } from "../main/workspace.js";
@@ -24,6 +25,8 @@ import { PRODUCT } from "../product.js";
 
 export interface Bridge {
   docState(): Promise<Uint8Array>;
+  /** The document's text as the host measured it while this window started (empty for small files). */
+  measuredText?(): Promise<MeasuredText>;
   onDocUpdate(fn: (update: Uint8Array) => void): void;
   /** Sends a change made in this window to the host's document. */
   pushDocUpdate(update: Uint8Array): void;

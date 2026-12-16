@@ -8,7 +8,7 @@ import { ROOT_ID, type NodeProps, type PenNode, type TreeNode } from "../../doc/
 import { kindOf, type Box } from "../../layout/layout.js";
 import { currentScene, doc, edit, engine, flushDocChanges, history, type Scene } from "../scene.js";
 import { store, type Tool } from "../store.js";
-import { clearHighlight, labelAt, linkHandle, radiusHandles, schedule, toPage, toScreen, view, zoomToFit } from "./canvas.js";
+import { clearHighlight, labelAt, linkHandle, panBy, radiusHandles, schedule, toPage, toScreen, view, zoomToFit } from "./canvas.js";
 import { connect, frameAt as screenAt, screenOf } from "../prototype.js";
 import { overlay, type PenPoint } from "./overlay.js";
 import { browserBar, cardHeader, isCard, runButton } from "../../render/draw.js";
@@ -282,8 +282,7 @@ function onMove(e: PointerEvent) {
   if (!s) return;
   const g = gesture;
   if (g.kind === "pan") {
-    view.x -= (screen.x - g.screen.x) / view.zoom;
-    view.y -= (screen.y - g.screen.y) / view.zoom;
+    panBy(-(screen.x - g.screen.x) / view.zoom, -(screen.y - g.screen.y) / view.zoom);
     g.screen = screen;
   } else if (g.kind === "press") {
     if (Math.hypot(screen.x - g.screen.x, screen.y - g.screen.y) < DRAG_START) return;

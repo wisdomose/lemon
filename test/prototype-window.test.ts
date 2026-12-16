@@ -186,10 +186,11 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await page.evaluate(`(async () => {
       window.lemon = { scene: await import("/scene.ts"), store: await import("/store.ts"), canvas: await import("/canvas/canvas.ts"), present: await import("/present.ts") };
     })()`);
-    // The drawing engine starts after the page: wait for it, then for the document.
+    // The drawing engine starts after the page: wait for it, then for the document, then for the editor
+    // (mounted once the document is laid out, its key shortcuts listening only after that: data-ready).
     await page.waitForFunction(() => {
       const { scene } = (window as unknown as W).lemon;
-      return !!scene.engine && (scene.currentScene()?.tree.children.length ?? 0) > 0;
+      return !!scene.engine && (scene.currentScene()?.tree.children.length ?? 0) > 0 && document.body.dataset.ready === "1";
     });
     return async () => {
       await page.close();
@@ -463,6 +464,27 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
   });
 
   // ---- Making links ----
+  it("pans by every bit of fine wheel steps, fractions of a pixel included", async () => {
+    // A trackpad's slow glide sends steps under a pixel. Each frame snaps the view to whole pixels:
+    // the steps must add up all the same, not be rounded away (or up) one by one.
+    const moved = await page.evaluate(async () => {
+      const { canvas } = (window as unknown as W).lemon;
+      canvas.setView(0, 0, 1);
+      const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await frame();
+      const el = document.querySelector("canvas")!;
+      let sent = 0;
+      for (let i = 0; i < 60; i++) {
+        const deltaY = 0.3 + (i % 3) * 0.2;
+        sent += deltaY;
+        el.dispatchEvent(new WheelEvent("wheel", { deltaY, clientX: 700, clientY: 450, bubbles: true, cancelable: true }));
+        await frame();
+      }
+      return { sent, moved: canvas.view.y, scale: canvas.view.zoom * devicePixelRatio };
+    });
+    expect(Math.abs(moved.moved - moved.sent)).toBeLessThanOrEqual(1 / moved.scale);
+  });
+
   it("links a node to a frame by dragging the link handle onto it", async () => {
     await select("Logo");
     const [hx, hy, tx, ty] = await page.evaluate(
@@ -600,13 +622,19 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
       return all.filter((n) => n.props.name === "Hero").map((n) => n.id);
     });
     await (await spot("Smart button")).click();
-    const hero = page.locator(`[data-smart-part="${heroes[0]}>${heroes[1]}"]`);
+    const hero = `[data-smart-part="${heroes[0]}>${heroes[1]}"]`;
     // Mid-way, the hero is between its two sizes (100 → 350 wide, at the screen's scale).
     const k = await page.locator("[data-frame]").evaluate((d) => d.getBoundingClientRect().width / 390);
     const widths: number[] = [];
-    for (let i = 0; i < 20 && (await page.locator("[data-smart]").count()); i++) {
-      const b = await hero.boundingBox();
-      if (b) widths.push(b.width / k);
+    for (let i = 0; i < 20; i++) {
+      // Read at once with whether the animation is still on: a locator would wait for a part that
+      // went when the animation ended between the two (a slow machine), until the test timed out.
+      const w = await page.evaluate((part) => {
+        if (!document.querySelector("[data-smart]")) return undefined;
+        return document.querySelector(part)?.getBoundingClientRect().width ?? null;
+      }, hero);
+      if (w === undefined) break;
+      if (w !== null) widths.push(w / k);
       await page.waitForTimeout(40);
     }
     expect(widths.some((w) => w > 110 && w < 340)).toBe(true);
