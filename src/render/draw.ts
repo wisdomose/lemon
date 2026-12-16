@@ -14,7 +14,7 @@ import type { Canvas, CanvasKit, Image, ImageFilter, MaskFilter, Paint as CKPain
 import type { BlendMode, Effect, Fill, Fills, ImageFill, NodeProps, ShaderFill, TreeNode, Vars } from "../doc/schema.js";
 import { isLocalUrl, type Assets } from "../doc/assets.js";
 import { ICON_GRID, ICON_LINE, iconPath } from "./icons.js";
-import { colorOf, resolveOr, withTheme, type RGBA } from "../doc/values.js";
+import { colorOf, contentText, resolveOr, withTheme, type RGBA } from "../doc/values.js";
 import { isOff, num, type Box } from "../layout/layout.js";
 import { isEnabled, textColor, type TextEngine } from "../text/paragraph.js";
 import { iconFace, iconLigature } from "../text/icon-fonts.js";
@@ -1461,7 +1461,7 @@ function drawCard(c: DrawContext, canvas: Canvas, node: TreeNode, box: Box): voi
       canvas.restore();
     }
     const inner = cardBody(node, box);
-    const body = text(String(resolveOr(node.props.content ?? "", vars, node.props.content ?? "")), "400");
+    const body = text(contentText(node.props.content, vars), "400");
     layoutPara(c.text, body, inner.box.w);
     canvas.save();
     canvas.clipRect(ck.XYWHRect(box.x, box.y + CARD_HEADER, box.w, Math.max(0, box.h - CARD_HEADER)), ck.ClipOp.Intersect, true);

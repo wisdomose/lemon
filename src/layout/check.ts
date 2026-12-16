@@ -1,6 +1,6 @@
 // The automatic layout check: problems a person would see, found by measuring instead of looking.
 import { ROOT_ID, type Fills, type TreeNode, type Vars } from "../doc/schema.js";
-import { colorOf, contrast, isVarRef, over, resolveOr, withTheme, type RGBA } from "../doc/values.js";
+import { colorOf, contentText, contrast, isVarRef, over, resolveOr, withTheme, type RGBA } from "../doc/values.js";
 import type { TextEngine } from "../text/paragraph.js";
 import { faceOf, isEnabled, textColor, weightOf } from "../text/paragraph.js";
 import { isOff, num, type Box, type Boxes } from "./layout.js";
@@ -24,6 +24,17 @@ export interface Issue {
 
 const EPS = 0.5;
 const WHITE: RGBA = [1, 1, 1, 1];
+const CLEAR: RGBA = [0, 0, 0, 0];
+
+/** `top` over `bottom` where either may be see-through (source-over; colours not premultiplied). */
+function blend(top: RGBA, bottom: RGBA): RGBA {
+  const a = top[3] + bottom[3] * (1 - top[3]);
+  if (a <= 0) return CLEAR;
+  const ch = (i: 0 | 1 | 2) => (top[i] * top[3] + bottom[i] * bottom[3] * (1 - top[3])) / a;
+  return [ch(0), ch(1), ch(2), a];
+}
+
+const faded = (c: RGBA, opacity: number): RGBA => [c[0], c[1], c[2], c[3] * opacity];
 
 function outside(child: Box, parent: Box): { left: number; top: number; right: number; bottom: number } {
   return {
@@ -43,6 +54,7 @@ function describe(o: ReturnType<typeof outside>): string {
 
 /** The colour a node's fills come to, roughly (gradients as the average of their colours); undefined for none. */
 function solidFill(node: TreeNode, vars: Vars): RGBA | undefined {
+  const fillOpacity = (f: { opacity?: unknown }) => Math.max(0, Math.min(1, num(f.opacity, vars, 1)));
   const fills = Array.isArray(node.props.fill) ? node.props.fill : node.props.fill === undefined ? [] : [node.props.fill];
   let out: RGBA | undefined;
   for (const f of fills) {
@@ -53,12 +65,13 @@ function solidFill(node: TreeNode, vars: Vars): RGBA | undefined {
       else if (f.type === "color") c = colorOf(f.color, vars);
       else if (f.type === "gradient" && f.colors?.length) {
         const cs = f.colors.map((s) => colorOf(s.color, vars));
-        c = cs.reduce((a, x) => [a[0] + x[0] / cs.length, a[1] + x[1] / cs.length, a[2] + x[2] / cs.length, a[3] + x[3] / cs.length], [0, 0, 0, 0] as RGBA);
-      } else if (f.type === "image") c = [0.5, 0.5, 0.5, 1];
+        c = faded(cs.reduce((a, x) => [a[0] + x[0] / cs.length, a[1] + x[1] / cs.length, a[2] + x[2] / cs.length, a[3] + x[3] / cs.length], [0, 0, 0, 0] as RGBA), fillOpacity(f));
+      } else if (f.type === "image") c = [0.5, 0.5, 0.5, fillOpacity(f)];
     } catch {
       continue;
     }
-    if (c) out = out && c[3] < 1 ? over(c, out) : c;
+    // Later fills are drawn over earlier ones; two see-through fills stay see-through together.
+    if (c) out = out ? blend(c, out) : c;
   }
   return out;
 }
@@ -76,8 +89,8 @@ export function check(root: TreeNode, boxes: Boxes, vars: Vars, text: TextEngine
   const add = (n: TreeNode, kind: IssueKind, message: string) =>
     issues.push({ id: n.id, ...(n.props.name ? { name: n.props.name } : {}), kind, message });
 
-  // Walk with the chain of ancestors so clipping and backgrounds can be found.
-  const walk = (n: TreeNode, ancestors: TreeNode[], active: boolean, outerVars: Vars) => {
+  // Walk with the chain of ancestors (and the variables in force at each) so clipping and backgrounds can be found.
+  const walk = (n: TreeNode, ancestors: TreeNode[], ancestorVars: Vars[], active: boolean, outerVars: Vars) => {
     const vars = withTheme(outerVars, n.props.theme);
     const on = active || n.id === start || start === undefined;
     const box = boxes.get(n.id);
@@ -114,23 +127,19 @@ export function check(root: TreeNode, boxes: Boxes, vars: Vars, text: TextEngine
           para.layout(1e7);
           const longestWord = Math.max(
             0,
-            ...String(n.props.content ?? "")
+            ...contentText(n.props.content, vars)
               .split(/\s+/)
               .map((w) => w.length),
           );
           if (longestWord > 0 && para.getMinIntrinsicWidth() > box.w + EPS) {
             add(n, "text-cut", `is ${Math.round(box.w)}px wide, narrower than its longest word (${Math.ceil(para.getMinIntrinsicWidth())}px), so words break or spill.`);
           }
-          // Contrast against the nearest filled ancestor that sits behind it.
+          // Contrast against what is behind it: its ancestors' fills, each over the ones further out and
+          // the white canvas, as they are drawn (a see-through card shows the page under it).
           const fg = textColor(n.props.fill, vars);
-          let bg = WHITE;
-          for (const a of [...ancestors].reverse()) {
-            const f = solidFill(a, vars);
-            if (f && f[3] > 0.05) {
-              bg = f[3] >= 1 ? f : over(f, WHITE);
-              break;
-            }
-          }
+          let bg = CLEAR;
+          for (let i = ancestors.length - 1; i >= 0 && bg[3] < 1; i--) bg = blend(bg, solidFill(ancestors[i]!, ancestorVars[i]!) ?? CLEAR);
+          bg = over(bg, WHITE);
           const ratio = contrast(over(fg, bg), bg);
           const size = num(n.props.fontSize, vars, 14);
           const large = size >= 24 || (size >= 18.5 && weightOf(resolveOr(n.props.fontWeight, vars, "normal")) >= 700);
@@ -147,8 +156,9 @@ export function check(root: TreeNode, boxes: Boxes, vars: Vars, text: TextEngine
         if (literal.length) add(n, "hard-coded-colour", `uses ${literal.join(", ")} instead of a variable.`);
       }
     }
-    for (const c of n.children) walk(c, n.id === ROOT_ID ? [] : [...ancestors, n], on, vars);
+    const page = n.id === ROOT_ID;
+    for (const c of n.children) walk(c, page ? [] : [...ancestors, n], page ? [] : [...ancestorVars, vars], on, vars);
   };
-  walk(root, [], false, vars);
+  walk(root, [], [], false, vars);
   return issues;
 }

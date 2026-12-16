@@ -9,7 +9,7 @@ import { ROOT_ID, canHaveChildren, type Descendants, type NodeProps, type PenNod
 import * as store from "../doc/store.js";
 import { nodeAsPen } from "../doc/file.js";
 import type { Touched } from "../doc/live.js";
-import { resolveOr, withTheme } from "../doc/values.js";
+import { contentText, resolveOr, withTheme } from "../doc/values.js";
 import { check, type Issue } from "../layout/check.js";
 import { layout, type Box, type Boxes, type LayoutReuse } from "../layout/layout.js";
 import { IncrementalTree, changedRecords } from "../doc/incremental.js";
@@ -308,7 +308,11 @@ export class ScriptSession {
         if (n.instance) node.instanceOf = n.instance;
         if (n.children.length) node.children = depth >= maxDepth ? "..." : n.children.map((c) => asPen(c, n.id, vs, depth + 1));
       }
-      if (o.resolveVariables) for (const [k, v] of Object.entries(node)) if (k !== "children" && k !== "id" && k !== "type") node[k] = resolveIn(v, vs);
+      if (o.resolveVariables) {
+        for (const [k, v] of Object.entries(node)) {
+          if (k !== "children" && k !== "id" && k !== "type") node[k] = k === "content" && node.type === "text" ? contentText(v, vs) : resolveIn(v, vs);
+        }
+      }
       if (!o.includePathGeometry && node.type === "path" && typeof node.geometry === "string" && node.geometry.length > 80) node.geometry = "…";
       const b = bounds(n.id, parent);
       if (b) node.__bounds = b;
