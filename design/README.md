@@ -8,8 +8,8 @@ agents in teal / orange / pink. Floating islands stay; the layout is new:
 
 - Top: file island (left), **Design / Prototype / Code** mode switch (centre), presence + share/export +
   **window buttons** (right). No OS title bar or menu strip: the empty strip between islands drags the
-  window, File / Edit / View / Window / Help live in the **Lemon ⌄** menu, and on macOS the traffic
-  lights sit in the file island
+  window, File / Edit / View / Window / Help live in the **Lemon ⌄** menu (on Home too), and on macOS
+  the traffic lights sit in the file island. The menu holds every command in `src/main/menu.ts`
 - Left: slim **tool rail** + **Layers** (pages, tree, the agent's badge on the layer it's editing)
 - Right: **Inspector** with mono numbers, the tokens a layer uses, and the automatic check
 - Bottom centre: the agent as a **command bar** (⌘K) with a build-log **run card** above it
@@ -41,6 +41,7 @@ tile is ringed in its cursor colour, so you can match an avatar to its cursor on
 | Settings | General, Appearance, Agents, Images, MCP, Skills, Shortcuts, custom provider form — dark row, light row under it |
 | Home variants | list view + file menu, rename, empty design systems, first run, drop to open — dark row, light row under it |
 | Dialogs & feedback | confirmations, toasts, save states, opening, missing fonts, empty canvas, offline — dark and light |
+| App menu | the full Lemon ⌄ menu (open tabs, new / open / open recent, save, import, export selection, export snapshot, edit, view, window, help, settings, install CLI, close tab, quit), every submenu open, greyed items on Home, keyboard use; the editor and Home with the menu open — dark and light |
 | Explorations | the four directions that were compared: A Citrus warm, B Graphite pro, C Soft glass, D Bold playful |
 
 Colours, fonts and modes are variables themed on two axes, `dir` (citrus / graphite / glass / bold) and
@@ -48,7 +49,7 @@ Colours, fonts and modes are variables themed on two axes, `dir` (citrus / graph
 Every screen and sheet now has a light version: a light frame is named `… · light` (or `… — light`),
 sits under its dark row or beside its dark sheet, and is the same frame with the light theme.
 Present stays black in both modes on purpose: the player shouldn't change with the editor's theme.
-PNGs of every frame are in `exports/` (`graphite-40` to `graphite-66` are the light versions).
+PNGs of every frame are in `exports/` (`graphite-40` to `graphite-66` are the light versions, `graphite-67` to `graphite-72` the app menu).
 
 ## Clicking through it
 
@@ -56,7 +57,7 @@ The screens are wired with Lemon's own prototype links, so **Present** walks thr
 Home → click a file → editor; the Design / Prototype / Code switch; the comment and browser tools;
 play → Present → Exit; the command bar → composing → Send → finished → Review changes → Keep all;
 Home's gear → every settings tab, the custom-provider form and back; grid ↔ list, the file menu →
-Rename; the logo → Home. The light screens are wired the same way and only link to light screens.
+Rename; the logo → Home; Lemon ⌄ → the app menu (Home, Settings, Close tab and recent files go where they say). The light screens are wired the same way and only link to light screens.
 
 State tokens added for interactions: `primaryHover`, `primaryPress`, `hover`, `press`, `guide`, `onGuide`.
 
