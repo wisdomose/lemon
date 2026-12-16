@@ -7,7 +7,9 @@ import type { TaggedEvent } from "../agent/team.js";
 import { App } from "./App.js";
 import { handleAgentEvent, loadHistory, sendPrompt } from "./agent/chat.js";
 import { canvasState, highlight, setView, zoomToFit } from "./canvas/canvas.js";
-import { boot, bridge, laidOut } from "./scene.js";
+import { boot, bridge, doc, laidOut } from "./scene.js";
+import { currentPage, pageIds } from "../doc/store.js";
+import { showPage } from "./pages.js";
 import { store, type Tab } from "./store.js";
 import { applyTheme, setSetting } from "./settings.js";
 
@@ -33,7 +35,13 @@ store.subscribe(() => {
 });
 
 // Benchmarks drive the canvas from outside (over the DevTools protocol).
-(window as unknown as { __lemon?: unknown }).__lemon = { setView, zoomToFit, canvasState };
+(window as unknown as { __lemon?: unknown }).__lemon = {
+  setView,
+  zoomToFit,
+  canvasState,
+  showPage,
+  pages: () => ({ ids: pageIds(doc), current: currentPage(doc) }),
+};
 // Headless checks set up a state from the address: ?view=x,y,zoom&select=id&tab=layers&chat=events.jsonl
 const q = new URLSearchParams(location.search);
 const initial = q.get("initial") ?? "Y";

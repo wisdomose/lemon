@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import * as Y from "yjs";
 import { LOAD_ORIGIN, PersonChange, REPAIR, agentClientId, repairTree, touchesTree } from "../doc/live.js";
-import { onlyView } from "../doc/store.js";
+import { getVars, nodesOf, onlyView, pageIds } from "../doc/store.js";
 import { PRODUCT } from "../product.js";
 import type { Engine } from "../engine.js";
 import type { Sandbox } from "../sandbox/sandbox.js";
@@ -31,8 +31,8 @@ import { Scripts } from "./scripts.js";
 import { Comments } from "./comments.js";
 import { Debounced, UpdateBatcher } from "./coalesce.js";
 import { IncrementalTree } from "../doc/incremental.js";
-import { getVars } from "../doc/store.js";
 import { measureAhead } from "../text/measure-ahead.js";
+import { PAGE_LOAD, WindowCopy } from "../doc/window-copy.js";
 import type { MeasuredText } from "../text/paragraph.js";
 
 /** How long after a change the file is written. */
@@ -43,6 +43,11 @@ const THUMB_AFTER_MS = 3000;
 const SEND_EVERY_MS = 16;
 /** Live pages, scripts and the saved state follow the document once its changes pause this long. */
 const SETTLE_MS = 50;
+/**
+ * A document with pages and at least this many records goes to the window a page at a time (the
+ * pages it shows, and the components): see doc/window-copy.ts. LEMON_WINDOW_COPY=always|never overrides.
+ */
+const WINDOW_COPY_RECORDS = 50_000;
 
 /** Writes of closed tabs' last edits that wait for a save already under way. */
 const closeSaves = new Set<Promise<void>>();
@@ -132,6 +137,8 @@ export class Editor implements FileTab {
   readonly fromWindow: PersonChange;
   /** Changes on their way to the window. */
   private readonly toWindow: UpdateBatcher;
+  /** What the window has of a big document (its pages so far); undefined when it has all of it. */
+  private copy: WindowCopy | undefined;
   /** Following the document once its changes pause: live pages, scripts, saving. */
   private readonly settled: Debounced;
   path: string | null;
@@ -242,9 +249,20 @@ export class Editor implements FileTab {
   /** The document as an update, for the window to start from. */
   async docState(): Promise<Uint8Array> {
     await this.ready;
-    const state = Y.encodeStateAsUpdate(this.doc);
+    const state = this.copy ? this.copy.state() : Y.encodeStateAsUpdate(this.doc);
     this.stateSent.resolve();
     return state;
+  }
+
+  /**
+   * Page `id`'s records for a window about to show it, as an update, when it doesn't have them yet
+   * (a big document: doc/window-copy.ts). What was on its way to the window goes first.
+   */
+  async loadPage(id: string): Promise<Uint8Array | undefined> {
+    await this.ready;
+    if (!this.copy || this.closed) return undefined;
+    this.toWindow.flush();
+    return this.copy.loadPage(id);
   }
 
   /** The document's text measured for the window as it starts (see text/measure-ahead.ts), until it takes it. */
@@ -258,8 +276,9 @@ export class Editor implements FileTab {
       await Promise.race([this.stateSent.promise, new Promise((r) => setTimeout(r, 1000))]);
       await new Promise((r) => setTimeout(r, 16));
       if (this.closed) return none;
-      const tree = new IncrementalTree(this.doc).build();
-      return await measureAhead(this.shared.engine, tree, getVars(this.doc), () => this.closed);
+      const doc = this.copy?.doc ?? this.doc;
+      const tree = new IncrementalTree(doc).build();
+      return await measureAhead(this.shared.engine, tree, getVars(doc), () => this.closed);
     } catch (e) {
       this.shared.log(`measuring text ahead failed: ${e instanceof Error ? e.message : String(e)}`);
       return none;
@@ -296,8 +315,16 @@ export class Editor implements FileTab {
     if (this.closed) return;
     // Load persisted comments now that `metaOf(this.doc)` (including `fileToken`) is hydrated.
     this.comments.load();
+    const copyMode = process.env.LEMON_WINDOW_COPY;
+    if (copyMode === "always" || (copyMode !== "never" && nodesOf(this.doc).size >= WINDOW_COPY_RECORDS && pageIds(this.doc).length > 1)) {
+      this.copy = new WindowCopy(this.doc, fromWindow);
+      // The window replicates the copy; the copy follows the document (and the document it).
+      this.copy.doc.on("update", (update: Uint8Array, origin: unknown) => {
+        if (origin !== fromWindow && origin !== PAGE_LOAD) this.toWindow.push(update);
+      });
+    }
     this.doc.on("update", (update: Uint8Array, origin: unknown, _doc: Y.Doc, tr: Y.Transaction) => {
-      if (origin !== fromWindow) this.toWindow.push(update);
+      if (!this.copy && origin !== fromWindow) this.toWindow.push(update);
       // Saved pictures leaving the document: nothing to repair, follow or save.
       if (origin === PICTURES_SAVED) return;
       // Showing another page changes nothing in the file.
@@ -327,6 +354,7 @@ export class Editor implements FileTab {
     this.pages.dispose();
     this.scripts.dispose();
     this.comments.dispose();
+    this.copy?.dispose();
     this.shared.runs?.forget?.(this.doc);
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -382,7 +410,8 @@ export class Editor implements FileTab {
 
   /** Applies a change made in the window. */
   push(update: Uint8Array): void {
-    Y.applyUpdate(this.doc, update, this.fromWindow);
+    if (this.copy) this.copy.push(update);
+    else Y.applyUpdate(this.doc, update, this.fromWindow);
   }
 
   info(): FileInfo {

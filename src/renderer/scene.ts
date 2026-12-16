@@ -4,7 +4,7 @@ import wasmUrl from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import selawik400 from "./ui-fonts/selawk.ttf?url";
 import selawik600 from "./ui-fonts/selawksb.ttf?url";
 import { createEngine, type Engine } from "../engine.js";
-import { getVars } from "../doc/store.js";
+import { currentPage, getVars } from "../doc/store.js";
 import { IncrementalTree, changedRecords } from "../doc/incremental.js";
 import { LOAD_ORIGIN, PERSON_EDIT, personClientId, personUndo, reconcileSelection } from "../doc/live.js";
 import { layoutIncremental, type Boxes, type LayoutReuse } from "../layout/layout.js";
@@ -88,6 +88,7 @@ export async function boot(): Promise<void> {
     ? Promise.race([bridge.measuredText().catch(() => undefined), new Promise<undefined>((r) => setTimeout(r, MEASURED_WAIT_MS))])
     : undefined;
   Y.applyUpdate(doc, loaded, LOAD_ORIGIN);
+  pagesHere.add(currentPage(doc));
   await started;
   const m = await measured;
   if (m?.keys.length) engine.text.addMeasured(m);
@@ -103,6 +104,22 @@ export async function boot(): Promise<void> {
     if (origin === PERSON_EDIT || origin === history) bridge.pushDocUpdate(update);
     changedSoon();
   });
+}
+
+/** Pages whose every node this window has (a big document comes a page at a time: doc/window-copy.ts). */
+const pagesHere = new Set<string>();
+
+/** Whether this window has every node of page `id`. */
+export const hasPage = (id: string): boolean => pagesHere.has(id) || !bridge.loadPage;
+
+/** Brings page `id`'s nodes to this window, if they aren't here yet. */
+export async function loadPage(id: string): Promise<void> {
+  if (hasPage(id)) return;
+  const update = await bridge.loadPage!(id);
+  // What the host sent before its answer goes first.
+  applyIncoming();
+  if (update) Y.applyUpdate(doc, update, LOAD_ORIGIN);
+  pagesHere.add(id);
 }
 
 /** Updates from the host waiting for the next frame. */

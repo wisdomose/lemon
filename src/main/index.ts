@@ -240,6 +240,8 @@ async function main() {
       return new Uint8Array();
     }
   });
+  // A page's records for a window about to show it (a big document comes to the window a page at a time).
+  ipcMain.handle("doc:load-page", async (e, id: string) => (await editorOf(e)?.loadPage(id)) ?? null);
   // The document's text, measured while the window started (text/measure-ahead.ts).
   ipcMain.handle("doc:measured-text", async (e) => (await editorOf(e)?.measuredText()) ?? { keys: [], sizes: new Float64Array() });
   // A picture's bytes, read from beside the file when the window draws it.
