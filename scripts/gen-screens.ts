@@ -6,7 +6,7 @@
 import { join, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { ensureScreensDesign, screensDesign, screensDesignName, writeJson } from "./screens-design.js";
+import { ensureScreensDesign, screensDesignName, writeScreensDesign } from "./screens-design.js";
 
 const { values } = parseArgs({
   options: {
@@ -22,6 +22,6 @@ if (values.out) {
   const out = resolve(values.out);
   mkdirSync(out, { recursive: true });
   const file = join(out, screensDesignName(options).replace(/\.v\d+\.pen$/, ".pen"));
-  writeJson(file, screensDesign(options));
+  writeScreensDesign(file, options);
   console.log(file);
 } else console.log(ensureScreensDesign(options));

@@ -5,7 +5,7 @@
 // and when the tab closes. A new file goes to the Drafts folder on its first change. The file's
 // picture for the Dashboard is redrawn a little after the saves stop, and on close.
 import { app, dialog, type BaseWindow, type WebContentsView } from "electron";
-import { appendFileSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import * as Y from "yjs";
@@ -35,9 +35,15 @@ import { measureAhead } from "../text/measure-ahead.js";
 import { PAGE_LOAD, WINDOW_COPY_RECORDS, WindowCopy, windowShare } from "../doc/window-copy.js";
 import { fillMeta, readPictures, type PenParts } from "../doc/file.js";
 import type { MeasuredText } from "../text/paragraph.js";
+import { LOADING, OnDemand, type Rect } from "../doc/on-demand.js";
+import { FileSource, indexFile, isHuge, keepIndex, memoryCap, writeHuge } from "./huge-file.js";
 
 /** How long after a change the file is written. */
 const SAVE_AFTER_MS = 1000;
+/** A huge file (doc/on-demand.ts) is written afresh each time, gigabytes of it: not as often. */
+const HUGE_SAVE_AFTER_MS = Number(process.env.LEMON_HUGE_SAVE_MS) || 30_000;
+/** How often a huge file's memory use is looked at (against the cap: main/huge-file.ts). */
+const MEMORY_EVERY_MS = 3000;
 /** How long after the last save the file's picture is redrawn. */
 const THUMB_AFTER_MS = 3000;
 /** Changes go to the window at most once a frame, merged. */
@@ -138,6 +144,14 @@ export class Editor implements FileTab {
   private readonly toWindow: UpdateBatcher;
   /** What the window has of a big document (its pages so far); undefined when it has all of it. */
   private copy: WindowCopy | undefined;
+  /** A file too big to read whole: what of it the document holds (doc/on-demand.ts). */
+  private od: OnDemand | undefined;
+  private odSource: FileSource | undefined;
+  /** The part of a page the window shows (a huge file reads what is there). */
+  private odView: { page: string; rect: Rect; view?: Rect | undefined } | undefined;
+  private memoryTimer: NodeJS.Timeout | undefined;
+  /** A huge file's index being kept after a save. */
+  private keeping: Promise<void> | undefined;
   /** Following the document once its changes pause: live pages, scripts, saving. */
   private readonly settled: Debounced;
   path: string | null;
@@ -307,6 +321,9 @@ export class Editor implements FileTab {
       const bytes = await readFile(path);
       if (this.closed) return;
       Y.applyUpdate(this.doc, bytes, LOAD_ORIGIN);
+    } else if (path && isHuge(statSync(path).size)) {
+      await this.openHuge(path);
+      addRecent(path);
     } else if (path) {
       const opened = performance.now();
       const parts = await readPenParts(path);
@@ -346,9 +363,11 @@ export class Editor implements FileTab {
     if (this.closed) return;
     // Load persisted comments now that `metaOf(this.doc)` (including `fileToken`) is hydrated.
     this.comments.load();
-    if (!this.copy && this.bigFile({ records: nodesOf(this.doc).size, pages: pageIds(this.doc).length })) this.startCopy(new WindowCopy(fromWindow, this.doc), fromWindow);
+    if (!this.copy && !this.od && this.bigFile({ records: nodesOf(this.doc).size, pages: pageIds(this.doc).length })) this.startCopy(new WindowCopy(fromWindow, this.doc), fromWindow);
     this.doc.on("update", (update: Uint8Array, origin: unknown, _doc: Y.Doc, tr: Y.Transaction) => {
       if (!this.copy && origin !== fromWindow) this.toWindow.push(update);
+      // A huge file's nodes read or let go: nothing changed.
+      if (origin === LOADING) return;
       // Saved pictures leaving the document: nothing to repair, follow or save.
       if (origin === PICTURES_SAVED) return;
       // Showing another page changes nothing in the file.
@@ -360,6 +379,103 @@ export class Editor implements FileTab {
     });
     // A copy made ahead (from the file): what the window did meanwhile comes now, as its changes.
     this.copy?.attach(this.doc);
+  }
+
+  /** Where huge files' indexes are kept between openings. */
+  private get indexDir(): string {
+    return join(app.getPath("userData"), "indexes");
+  }
+
+  /** Opens a file too big to read whole: its index, then its pages and components (doc/on-demand.ts). */
+  private async openHuge(path: string): Promise<void> {
+    const { log } = this.shared;
+    const opened = performance.now();
+    let told = 0;
+    const { index, kept } = await indexFile(path, {
+      cacheDir: this.indexDir,
+      worker: join(import.meta.dirname, "index-worker.js"),
+      log,
+      progress: (done) => {
+        if (reachable(this.page)) this.page.send("doc:opening", `Opening a ${(statSync(path).size / 2 ** 30).toFixed(1)} GB file: looking through it, ${Math.round(done * 100)}%. The next time it opens at once.`);
+        if (done - told < 0.1) return;
+        told = done;
+        log(`indexing ${Math.round(done * 100)}%`);
+      },
+    });
+    if (this.closed) return;
+    let nodes = 0;
+    let bytes = 0;
+    for (const p of index.pages) (nodes += p.nodes.length), (bytes += p.nodes.bytes);
+    const { cap, budget } = memoryCap(bytes);
+    log(`${kept ? "index kept from before" : "indexed"}: ${(index.size / 2 ** 30).toFixed(2)} GB, ${index.pages.length} pages, ${nodes} top-level nodes (index ${(bytes / 2 ** 20).toFixed(0)} MB) in ${Math.round(performance.now() - opened)} ms`);
+    log(`memory cap ${(cap / 2 ** 30).toFixed(1)} GB: holds up to ${(budget / 2 ** 20).toFixed(0)} MB of the file`);
+    this.odSource = await FileSource.open(path);
+    this.od = new OnDemand(this.doc, index, this.odSource, { budget });
+    await this.od.open();
+    log(`opened a part at a time in ${Math.round(performance.now() - opened)} ms (${this.od.stats().nodes} top-level nodes held)`);
+    this.watchMemory(cap, budget);
+  }
+
+  /** Keeps the app under its memory cap: past it, the document holds less (and more again once well under). */
+  private watchMemory(cap: number, budget: number): void {
+    this.memoryTimer = setInterval(() => {
+      const od = this.od;
+      if (!od || this.closed) return;
+      const used = app.getAppMetrics().reduce((n, m) => n + m.memory.workingSetSize * 1024, 0);
+      if (used > cap) {
+        od.budget = Math.max(4 << 20, Math.floor(od.budget * 0.75));
+        this.shared.log(`memory ${(used / 2 ** 30).toFixed(2)} GB is over the cap (${(cap / 2 ** 30).toFixed(1)} GB): holds up to ${(od.budget / 2 ** 20).toFixed(0)} MB of the file now`);
+        if (this.odView) void this.showPart(this.odView.page, this.odView.rect, this.odView.view);
+      } else if (used < cap * 0.6 && od.budget < budget) od.budget = Math.min(budget, Math.ceil(od.budget * 1.25));
+    }, MEMORY_EVERY_MS);
+  }
+
+  /** A huge file's pages, and what each one's nodes cover, for the window; null for any other file. */
+  async hugeInfo(): Promise<{ pages: { id: string; box: Rect | null }[] } | null> {
+    await this.ready;
+    const od = this.od;
+    if (!od) return null;
+    return { pages: pageIds(this.doc).map((id) => ({ id, box: od.pageBounds(id) ?? null })) };
+  }
+
+  /** The window shows `rect` of page `page`: what is there is read. Resolves to boxes for what isn't, once read. */
+  async showPart(page: string, rect: Rect, view?: Rect): Promise<Float32Array> {
+    await this.ready;
+    const od = this.od;
+    if (!od || this.closed) return new Float32Array();
+    this.odView = { page, rect, view };
+    await od.show(page, view ?? rect, view ? rect : undefined);
+    // What was read goes to the window before the boxes standing for it leave.
+    this.toWindow.flush();
+    return od.ghosts(page, rect);
+  }
+
+  /** Boxes for what of `rect` of page `page` the document doesn't hold (a huge file), at once. */
+  async ghosts(page: string, rect: Rect): Promise<Float32Array> {
+    await this.ready;
+    return this.od?.ghosts(page, rect) ?? new Float32Array();
+  }
+
+  /** Writes a huge document's file to `target` (main/huge-file.ts), then goes on from the new file. */
+  private async writeHugeFile(target: string, options: { all?: boolean } = {}): Promise<void> {
+    const od = this.od!;
+    const began = performance.now();
+    let index: Awaited<ReturnType<typeof writeHuge>> | undefined;
+    try {
+      await writePenAsync(target, this.doc, { ...options, text: async (temp) => void (index = await writeHuge(od, temp)) });
+    } catch (e) {
+      if (index) od.abandon();
+      throw e;
+    }
+    const source = await FileSource.open(target);
+    const old = this.odSource;
+    this.odSource = source;
+    od.adopt(index!, source);
+    await old?.close();
+    // Kept for the next opening (closing waits for it).
+    this.keeping = keepIndex(this.indexDir, target, index!);
+    this.lastSaveMs = performance.now() - began;
+    this.shared.log(`saved ${(index!.size / 2 ** 30).toFixed(2)} GB in ${Math.round(this.lastSaveMs)} ms`);
   }
 
   /** Whether the window gets the document a page at a time (doc/window-copy.ts). LEMON_WINDOW_COPY=always|never overrides. */
@@ -414,7 +530,27 @@ export class Editor implements FileTab {
     this.shared.runs?.forget?.(this.doc);
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (this.dirty && this.path) {
+    clearInterval(this.memoryTimer);
+    if (this.od) {
+      // A huge file is written afresh, gigabytes of it: the app waits for that before it quits.
+      const od = this.od;
+      const last = (async () => {
+        if (this.flushing) await this.flushing.catch(() => undefined);
+        if (this.dirty && this.path) {
+          try {
+            this.dirty = false;
+            await this.writeHugeFile(this.path);
+          } catch (e) {
+            this.shared.log(`save failed on close: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        od.dispose();
+        await this.keeping;
+        await this.odSource?.close();
+      })();
+      closeSaves.add(last);
+      void last.finally(() => closeSaves.delete(last));
+    } else if (this.dirty && this.path) {
       const target = this.path;
       if (!this.flushing) {
         try {
@@ -500,15 +636,22 @@ export class Editor implements FileTab {
     }
     this.dirty = true;
     if (this.state !== "saving") ((this.state = "saving"), this.tell());
-    this.timer ??= setTimeout(() => void this.autoFlush(), SAVE_AFTER_MS);
+    this.timer ??= setTimeout(() => void this.autoFlush(), this.saveAfter());
   }
+
+  /** How long after a change the file is written: a huge one's saves take minutes, so at most a tenth of the time goes to saving. */
+  private saveAfter(): number {
+    return this.od ? Math.max(HUGE_SAVE_AFTER_MS, this.lastSaveMs * 10) : SAVE_AFTER_MS;
+  }
+  /** How long the last save of a huge file took. */
+  private lastSaveMs = 0;
 
   /** Auto-save timer: defers briefly if edits are actively streaming, with a 5s max deferral cap. */
   private autoFlush(): Promise<void> {
     this.timer = undefined;
     if (!this.dirty || !this.path || this.closed) return Promise.resolve();
     const now = performance.now();
-    if (now - this.lastEditAt < 250 && now - this.firstUnflushedAt < 5000) {
+    if (now - this.lastEditAt < 250 && now - this.firstUnflushedAt < (this.od ? this.saveAfter() : 5000)) {
       this.timer = setTimeout(() => void this.autoFlush(), 250);
       return Promise.resolve();
     }
@@ -532,7 +675,8 @@ export class Editor implements FileTab {
           this.dirty = false;
           const target = this.path;
           try {
-            await writePenAsync(target, this.doc);
+            if (this.od) await this.writeHugeFile(target);
+            else await writePenAsync(target, this.doc);
             if (!this.dirty && !this.flushAgain) {
               this.state = "saved";
               this.error = undefined;
@@ -610,7 +754,8 @@ export class Editor implements FileTab {
     const writing = (async () => {
       try {
         // Every picture comes along (read from beside the file as it is now).
-        await writePenAsync(target, this.doc, { all: true });
+        if (this.od) await this.writeHugeFile(target, { all: true });
+        else await writePenAsync(target, this.doc, { all: true });
       } catch (error) {
         failure = { error };
       } finally {
