@@ -4,6 +4,8 @@ import * as pages from "../doc/pages.js";
 import { doc, edit, hasPage, laidOut, loadPage } from "./scene.js";
 import { store } from "./store.js";
 import { schedule, setView, view, zoomToFit } from "./canvas/canvas.js";
+import { toast } from "sonner";
+import { pageBox } from "./huge.js";
 
 /** Where the view was on each page this window has shown (not saved, as in Pen). */
 const views = new Map<string, { x: number; y: number; zoom: number }>();
@@ -45,6 +47,8 @@ function whenHere(id: string, then: () => void): void {
 }
 
 export function duplicatePage(id: string): void {
+  // A huge file's page is here only in part (doc/on-demand.ts): a copy would lose the rest.
+  if (pageBox(id)) return void toast("This page is too big to duplicate", { description: "The file is open a part at a time: only what is in view is here." });
   // Everything on it is copied: it must all be here.
   if (!hasPage(id)) return whenHere(id, () => duplicatePage(id));
   let copy = "";

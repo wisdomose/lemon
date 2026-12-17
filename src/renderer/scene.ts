@@ -6,6 +6,7 @@ import selawik600 from "./ui-fonts/selawksb.ttf?url";
 import { createEngine, type Engine } from "../engine.js";
 import { currentPage, getVars } from "../doc/store.js";
 import { IncrementalTree, changedRecords } from "../doc/incremental.js";
+import { startHuge } from "./huge.js";
 import { LOAD_ORIGIN, PERSON_EDIT, personClientId, personUndo, reconcileSelection } from "../doc/live.js";
 import { layoutIncremental, type Boxes, type LayoutReuse } from "../layout/layout.js";
 import { sameBox, sceneBounds, type Bounds, type BoundsCache } from "../render/damage.js";
@@ -87,6 +88,8 @@ export async function boot(): Promise<void> {
   const measured = bridge.measuredText
     ? Promise.race([bridge.measuredText().catch(() => undefined), new Promise<undefined>((r) => setTimeout(r, MEASURED_WAIT_MS))])
     : undefined;
+  // A huge file's window knows before it first draws (it fits the whole page, not what is read of it).
+  await startHuge(bridge);
   Y.applyUpdate(doc, loaded, LOAD_ORIGIN);
   pagesHere.add(currentPage(doc));
   await started;

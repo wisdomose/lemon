@@ -34,7 +34,7 @@ const settle = ({ screens = 10_000, pages = 1, columns }: ScreensOptions) => {
   return { screens, pages, perPage, columns: columns ?? (pages > 1 ? Math.ceil(Math.sqrt(perPage)) : 100) };
 };
 
-export function screensDesign(options: ScreensOptions = {}) {
+function designParts(options: ScreensOptions) {
   const { screens, pages, perPage, columns } = settle(options);
   const COLS = columns;
   const hue = (i: number) => `#${((i * 2654435761) >>> 8).toString(16).padStart(6, "0").slice(0, 6)}`;
@@ -184,21 +184,76 @@ export function screensDesign(options: ScreensOptions = {}) {
     ink: { type: "color", value: "#18181b" },
     muted: { type: "color", value: "#71717a" },
   };
-  if (pages <= 1) return { version: "2.21", variables, children: [listItem, ...Array.from({ length: screens }, (_, i) => screen(i))] };
+  if (pages <= 1) {
+    return { version: "2.21", variables, pages: [{ page: undefined, count: screens + 1, item: (k: number) => (k ? screen(k - 1) : listItem) }] };
+  }
   return {
     version: "2.28",
     variables,
-    children: Array.from({ length: pages }, (_, p) => {
+    pages: Array.from({ length: pages }, (_, p) => {
       const from = p * perPage;
       const to = Math.min(screens, from + perPage);
+      const first = p === 0 ? 1 : 0;
       return {
-        type: "page",
-        id: `page-${p + 1}`,
-        name: `Screens ${from}–${to - 1}`,
-        children: [...(p === 0 ? [listItem] : []), ...Array.from({ length: Math.max(0, to - from) }, (_, k) => screen(from + k))],
+        page: { type: "page", id: `page-${p + 1}`, name: `Screens ${from}–${to - 1}` },
+        count: first + Math.max(0, to - from),
+        item: (k: number) => (k < first ? listItem : screen(from + k - first)),
       };
     }),
   };
+}
+
+/** The whole design as one value (as its file reads). Fine for small designs; big ones: writeScreensDesign. */
+export function screensDesign(options: ScreensOptions = {}) {
+  const { version, variables, pages } = designParts(options);
+  const all = (p: (typeof pages)[number]) => Array.from({ length: p.count }, (_, k) => p.item(k));
+  if (!pages[0]!.page) return { version, variables, children: all(pages[0]!) };
+  return { version, variables, children: pages.map((p) => ({ ...p.page, children: all(p) })) };
+}
+
+/**
+ * Writes the design to `path` a screen at a time, never holding more than a few megabytes of it: the
+ * same bytes as JSON.stringify(screensDesign(options)), for designs of any size.
+ */
+export function writeScreensDesign(path: string, options: ScreensOptions = {}, progress?: (done: number, all: number) => void): void {
+  const { version, variables, pages } = designParts(options);
+  const all = pages.reduce((n, p) => n + p.count, 0);
+  const fd = openSync(path, "w");
+  let buf = "";
+  let done = 0;
+  const put = (s: string) => {
+    buf += s;
+    if (buf.length > 1 << 22) flush();
+  };
+  const flush = () => {
+    writeSync(fd, buf);
+    buf = "";
+  };
+  const list = (p: (typeof pages)[number]) => {
+    put("[");
+    for (let k = 0; k < p.count; k++) {
+      put(k ? `,${JSON.stringify(p.item(k))}` : JSON.stringify(p.item(k)));
+      if (++done % 100_000 === 0) progress?.(done, all);
+    }
+    put("]");
+  };
+  try {
+    put(`${JSON.stringify({ version, variables }).slice(0, -1)},"children":`);
+    if (!pages[0]!.page) list(pages[0]!);
+    else {
+      put("[");
+      pages.forEach((p, i) => {
+        put(`${i ? "," : ""}${JSON.stringify(p.page).slice(0, -1)},"children":`);
+        list(p);
+        put("}");
+      });
+      put("]");
+    }
+    put("}");
+    flush();
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** The design's file name: its screens, pages and columns, and the version (screens-10000-p10.v1.pen). */
@@ -215,36 +270,7 @@ export function ensureScreensDesign(options: ScreensOptions = {}, dir = BENCH_DI
   mkdirSync(dir, { recursive: true });
   // Written beside and then renamed: a run stopped halfway leaves no broken design behind.
   const part = `${file}.part`;
-  writeJson(part, screensDesign(options));
+  writeScreensDesign(part, options);
   renameSync(part, file);
   return file;
-}
-
-/**
- * Writes `JSON.stringify(value)` to `path` a piece at a time: a big design's text is longer than a
- * string can hold. The document's and its pages' children are written one by one.
- */
-export function writeJson(path: string, value: unknown): void {
-  const fd = openSync(path, "w");
-  try {
-    const MARK = "\u0000children\u0000";
-    // The document's children (pages) and theirs (screens), node by node; a screen in one piece.
-    const write = (v: unknown, depth = 0): void => {
-      const kids = depth < 2 && v && typeof v === "object" && !Array.isArray(v) ? (v as { children?: unknown }).children : undefined;
-      if (!Array.isArray(kids) || kids.length < 2) {
-        writeSync(fd, JSON.stringify(v));
-        return;
-      }
-      const [before, after] = JSON.stringify({ ...(v as object), children: MARK }).split(JSON.stringify(MARK));
-      writeSync(fd, `${before}[`);
-      kids.forEach((k, i) => {
-        if (i) writeSync(fd, ",");
-        write(k, depth + 1);
-      });
-      writeSync(fd, `]${after}`);
-    };
-    write(value);
-  } finally {
-    closeSync(fd);
-  }
 }
