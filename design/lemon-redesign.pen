@@ -170972,66 +170972,6 @@
           "children": [
             {
               "type": "frame",
-              "id": "Chz6a",
-              "layout": "horizontal",
-              "alignItems": "center",
-              "name": "Item Home",
-              "width": "fill_container",
-              "height": 28,
-              "padding": [
-                0,
-                8
-              ],
-              "gap": 8,
-              "cornerRadius": 5,
-              "interactions": [
-                {
-                  "trigger": "click",
-                  "action": "navigate",
-                  "destination": "xOLfR",
-                  "transition": "instant"
-                }
-              ],
-              "children": [
-                {
-                  "type": "icon",
-                  "id": "tpmoK",
-                  "width": 14,
-                  "height": 14,
-                  "library": "lucide",
-                  "icon": "house",
-                  "fill": "$ink2",
-                  "name": "house"
-                },
-                {
-                  "type": "text",
-                  "id": "xET6E",
-                  "content": "Home",
-                  "fontFamily": "$ui",
-                  "fontSize": 12.5,
-                  "fill": "$ink",
-                  "name": "Home"
-                },
-                {
-                  "type": "frame",
-                  "id": "jTSQ1",
-                  "name": "spacer",
-                  "width": "fill_container",
-                  "height": 1
-                },
-                {
-                  "type": "text",
-                  "id": "Q76Dk",
-                  "content": "⌘N",
-                  "fontFamily": "$mono",
-                  "fontSize": 10.5,
-                  "fill": "$ink3",
-                  "name": "⌘N"
-                }
-              ]
-            },
-            {
-              "type": "frame",
               "id": "vDuN8",
               "layout": "horizontal",
               "alignItems": "center",
@@ -174306,58 +174246,6 @@
           "children": [
             {
               "type": "frame",
-              "id": "n6cgw",
-              "layout": "horizontal",
-              "alignItems": "center",
-              "name": "Item Home",
-              "width": "fill_container",
-              "height": 28,
-              "padding": [
-                0,
-                8
-              ],
-              "gap": 8,
-              "cornerRadius": 5,
-              "children": [
-                {
-                  "type": "icon",
-                  "id": "Or0vZ",
-                  "width": 14,
-                  "height": 14,
-                  "library": "lucide",
-                  "icon": "house",
-                  "fill": "$ink2",
-                  "name": "house"
-                },
-                {
-                  "type": "text",
-                  "id": "9qF3T",
-                  "content": "Home",
-                  "fontFamily": "$ui",
-                  "fontSize": 12.5,
-                  "fill": "$ink",
-                  "name": "Home"
-                },
-                {
-                  "type": "frame",
-                  "id": "cVCzE",
-                  "name": "spacer",
-                  "width": "fill_container",
-                  "height": 1
-                },
-                {
-                  "type": "text",
-                  "id": "SGqmv",
-                  "content": "⌘N",
-                  "fontFamily": "$mono",
-                  "fontSize": 10.5,
-                  "fill": "$ink3",
-                  "name": "⌘N"
-                }
-              ]
-            },
-            {
-              "type": "frame",
               "id": "TMqBo",
               "layout": "horizontal",
               "alignItems": "center",
@@ -174870,7 +174758,7 @@
           "name": "Submenu Open recent",
           "width": 248,
           "x": 458,
-          "y": 143,
+          "y": 114,
           "children": [
             {
               "type": "frame",
@@ -175153,7 +175041,7 @@
           "stroke": "$canvas",
           "strokeWidth": 1.2,
           "x": 364,
-          "y": 156,
+          "y": 127,
           "fill": "$ink"
         }
       ]
@@ -176129,66 +176017,6 @@
           "x": 214,
           "y": 56,
           "children": [
-            {
-              "type": "frame",
-              "id": "auoiF",
-              "layout": "horizontal",
-              "alignItems": "center",
-              "name": "Item Home",
-              "width": "fill_container",
-              "height": 28,
-              "padding": [
-                0,
-                8
-              ],
-              "gap": 8,
-              "cornerRadius": 5,
-              "interactions": [
-                {
-                  "trigger": "click",
-                  "action": "navigate",
-                  "destination": "SPAWi",
-                  "transition": "instant"
-                }
-              ],
-              "children": [
-                {
-                  "type": "icon",
-                  "id": "ATYcK",
-                  "width": 14,
-                  "height": 14,
-                  "library": "lucide",
-                  "icon": "house",
-                  "fill": "$ink2",
-                  "name": "house"
-                },
-                {
-                  "type": "text",
-                  "id": "V4Spy",
-                  "content": "Home",
-                  "fontFamily": "$ui",
-                  "fontSize": 12.5,
-                  "fill": "$ink",
-                  "name": "Home"
-                },
-                {
-                  "type": "frame",
-                  "id": "SDiJl",
-                  "name": "spacer",
-                  "width": "fill_container",
-                  "height": 1
-                },
-                {
-                  "type": "text",
-                  "id": "1aDxR",
-                  "content": "⌘N",
-                  "fontFamily": "$mono",
-                  "fontSize": 10.5,
-                  "fill": "$ink3",
-                  "name": "⌘N"
-                }
-              ]
-            },
             {
               "type": "frame",
               "id": "vTyIw",
@@ -179465,58 +179293,6 @@
           "children": [
             {
               "type": "frame",
-              "id": "Oh9Lf",
-              "layout": "horizontal",
-              "alignItems": "center",
-              "name": "Item Home",
-              "width": "fill_container",
-              "height": 28,
-              "padding": [
-                0,
-                8
-              ],
-              "gap": 8,
-              "cornerRadius": 5,
-              "children": [
-                {
-                  "type": "icon",
-                  "id": "4zCDh",
-                  "width": 14,
-                  "height": 14,
-                  "library": "lucide",
-                  "icon": "house",
-                  "fill": "$ink2",
-                  "name": "house"
-                },
-                {
-                  "type": "text",
-                  "id": "9CfBK",
-                  "content": "Home",
-                  "fontFamily": "$ui",
-                  "fontSize": 12.5,
-                  "fill": "$ink",
-                  "name": "Home"
-                },
-                {
-                  "type": "frame",
-                  "id": "TpBxP",
-                  "name": "spacer",
-                  "width": "fill_container",
-                  "height": 1
-                },
-                {
-                  "type": "text",
-                  "id": "KHOnV",
-                  "content": "⌘N",
-                  "fontFamily": "$mono",
-                  "fontSize": 10.5,
-                  "fill": "$ink3",
-                  "name": "⌘N"
-                }
-              ]
-            },
-            {
-              "type": "frame",
               "id": "vG3NI",
               "layout": "horizontal",
               "alignItems": "center",
@@ -180029,7 +179805,7 @@
           "name": "Submenu Open recent",
           "width": 248,
           "x": 458,
-          "y": 143,
+          "y": 114,
           "children": [
             {
               "type": "frame",
@@ -180312,7 +180088,7 @@
           "stroke": "$canvas",
           "strokeWidth": 1.2,
           "x": 364,
-          "y": 156,
+          "y": 127,
           "fill": "$ink"
         }
       ]
@@ -180381,7 +180157,7 @@
                       "id": "l9XLK",
                       "name": "Stage",
                       "width": 476,
-                      "height": 337,
+                      "height": 308,
                       "layout": "none",
                       "clip": true,
                       "fill": "$canvas",
@@ -180825,58 +180601,6 @@
                           "x": 220,
                           "y": 16,
                           "children": [
-                            {
-                              "type": "frame",
-                              "id": "3KwzD",
-                              "layout": "horizontal",
-                              "alignItems": "center",
-                              "name": "Item Home",
-                              "width": "fill_container",
-                              "height": 28,
-                              "padding": [
-                                0,
-                                8
-                              ],
-                              "gap": 8,
-                              "cornerRadius": 5,
-                              "children": [
-                                {
-                                  "type": "icon",
-                                  "id": "rmJpT",
-                                  "width": 14,
-                                  "height": 14,
-                                  "library": "lucide",
-                                  "icon": "house",
-                                  "fill": "$ink2",
-                                  "name": "house"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "4Zm2L",
-                                  "content": "Home",
-                                  "fontFamily": "$ui",
-                                  "fontSize": 12.5,
-                                  "fill": "$ink",
-                                  "name": "Home"
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "nWKhA",
-                                  "name": "spacer",
-                                  "width": "fill_container",
-                                  "height": 1
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "SEM1T",
-                                  "content": "⌘N",
-                                  "fontFamily": "$mono",
-                                  "fontSize": 10.5,
-                                  "fill": "$ink3",
-                                  "name": "⌘N"
-                                }
-                              ]
-                            },
                             {
                               "type": "frame",
                               "id": "gGoAf",
@@ -181420,7 +181144,7 @@
                       "id": "9EZcq",
                       "name": "Stage",
                       "width": 634,
-                      "height": 337,
+                      "height": 308,
                       "layout": "none",
                       "clip": true,
                       "fill": "$canvas",
@@ -181864,58 +181588,6 @@
                           "x": 220,
                           "y": 16,
                           "children": [
-                            {
-                              "type": "frame",
-                              "id": "dwNPZ",
-                              "layout": "horizontal",
-                              "alignItems": "center",
-                              "name": "Item Home",
-                              "width": "fill_container",
-                              "height": 28,
-                              "padding": [
-                                0,
-                                8
-                              ],
-                              "gap": 8,
-                              "cornerRadius": 5,
-                              "children": [
-                                {
-                                  "type": "icon",
-                                  "id": "fDoG9",
-                                  "width": 14,
-                                  "height": 14,
-                                  "library": "lucide",
-                                  "icon": "house",
-                                  "fill": "$ink2",
-                                  "name": "house"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "tuMtP",
-                                  "content": "Home",
-                                  "fontFamily": "$ui",
-                                  "fontSize": 12.5,
-                                  "fill": "$ink",
-                                  "name": "Home"
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "xXSzb",
-                                  "name": "spacer",
-                                  "width": "fill_container",
-                                  "height": 1
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "HZees",
-                                  "content": "⌘N",
-                                  "fontFamily": "$mono",
-                                  "fontSize": 10.5,
-                                  "fill": "$ink3",
-                                  "name": "⌘N"
-                                }
-                              ]
-                            },
                             {
                               "type": "frame",
                               "id": "ppcTk",
@@ -182417,7 +182089,7 @@
                           "cornerRadius": 6,
                           "fill": "$ink",
                           "x": 468,
-                          "y": 140,
+                          "y": 111,
                           "children": [
                             {
                               "type": "text",
@@ -185110,7 +184782,7 @@
                       "id": "ShkRO",
                       "name": "Stage",
                       "width": 476,
-                      "height": 337,
+                      "height": 308,
                       "layout": "none",
                       "clip": true,
                       "fill": "$canvas",
@@ -185554,58 +185226,6 @@
                           "x": 220,
                           "y": 16,
                           "children": [
-                            {
-                              "type": "frame",
-                              "id": "oC8T9",
-                              "layout": "horizontal",
-                              "alignItems": "center",
-                              "name": "Item Home",
-                              "width": "fill_container",
-                              "height": 28,
-                              "padding": [
-                                0,
-                                8
-                              ],
-                              "gap": 8,
-                              "cornerRadius": 5,
-                              "children": [
-                                {
-                                  "type": "icon",
-                                  "id": "ctDoa",
-                                  "width": 14,
-                                  "height": 14,
-                                  "library": "lucide",
-                                  "icon": "house",
-                                  "fill": "$ink2",
-                                  "name": "house"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "OXcl3",
-                                  "content": "Home",
-                                  "fontFamily": "$ui",
-                                  "fontSize": 12.5,
-                                  "fill": "$ink",
-                                  "name": "Home"
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "vdni4",
-                                  "name": "spacer",
-                                  "width": "fill_container",
-                                  "height": 1
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "vvB2A",
-                                  "content": "⌘N",
-                                  "fontFamily": "$mono",
-                                  "fontSize": 10.5,
-                                  "fill": "$ink3",
-                                  "name": "⌘N"
-                                }
-                              ]
-                            },
                             {
                               "type": "frame",
                               "id": "MpTmd",
@@ -186149,7 +185769,7 @@
                       "id": "eW4Ag",
                       "name": "Stage",
                       "width": 634,
-                      "height": 337,
+                      "height": 308,
                       "layout": "none",
                       "clip": true,
                       "fill": "$canvas",
@@ -186593,58 +186213,6 @@
                           "x": 220,
                           "y": 16,
                           "children": [
-                            {
-                              "type": "frame",
-                              "id": "AG63m",
-                              "layout": "horizontal",
-                              "alignItems": "center",
-                              "name": "Item Home",
-                              "width": "fill_container",
-                              "height": 28,
-                              "padding": [
-                                0,
-                                8
-                              ],
-                              "gap": 8,
-                              "cornerRadius": 5,
-                              "children": [
-                                {
-                                  "type": "icon",
-                                  "id": "nq4OA",
-                                  "width": 14,
-                                  "height": 14,
-                                  "library": "lucide",
-                                  "icon": "house",
-                                  "fill": "$ink2",
-                                  "name": "house"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "zh3y3",
-                                  "content": "Home",
-                                  "fontFamily": "$ui",
-                                  "fontSize": 12.5,
-                                  "fill": "$ink",
-                                  "name": "Home"
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "6yGDg",
-                                  "name": "spacer",
-                                  "width": "fill_container",
-                                  "height": 1
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "8s5i5",
-                                  "content": "⌘N",
-                                  "fontFamily": "$mono",
-                                  "fontSize": 10.5,
-                                  "fill": "$ink3",
-                                  "name": "⌘N"
-                                }
-                              ]
-                            },
                             {
                               "type": "frame",
                               "id": "LfXlB",
@@ -187146,7 +186714,7 @@
                           "cornerRadius": 6,
                           "fill": "$ink",
                           "x": 468,
-                          "y": 140,
+                          "y": 111,
                           "children": [
                             {
                               "type": "text",

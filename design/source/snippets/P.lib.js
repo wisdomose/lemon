@@ -20,7 +20,7 @@ const fileMenu = (o = {}) => {
   const off = (k) => !!(o.home && ["Save", "Save as…", "Export selection", "Export snapshot…", "Close tab"].includes(k));
   const it = (l, k, x = {}) => mi(l, k, { ...x, off: off(l), on: o.hover === l });
   return sub("File", [
-    it("Home", "⌘N", { icon: "house" }), it("New file", "⇧⌘N", { icon: "file-plus" }), it("Open…", "⌘O", { icon: "folder-open" }), it("Open recent", "", { icon: "history", sub: true }),
+    it("New file", "⇧⌘N", { icon: "file-plus" }), it("Open…", "⌘O", { icon: "folder-open" }), it("Open recent", "", { icon: "history", sub: true }),
     gSep(),
     it("Save", "⌘S", { icon: "save" }), it("Save as…", "⇧⌘S", { icon: "save-all" }),
     gSep(),
@@ -30,7 +30,7 @@ const fileMenu = (o = {}) => {
   ], { w: FW });
 };
 // Item tops inside a menu (5 padding, 28 rows, 1 gap, separators take 2).
-const FY = { "Home": 5, "New file": 34, "Open…": 63, "Open recent": 92, "Save": 123, "Save as…": 152, "Import…": 183, "Export selection": 212, "Export snapshot…": 241, "Close tab": 272 };
+const FY = { "New file": 5, "Open…": 34, "Open recent": 63, "Save": 94, "Save as…": 123, "Import…": 154, "Export selection": 183, "Export snapshot…": 212, "Close tab": 243 };
 const recent = sub("Open recent", [mi("Torra — coffee app", "", { h: 38, path: "~/Design/torra" }), mi("Torra — website", "", { h: 38, path: "~/Design/torra" }), mi("Surf school — Ericeira", "", { h: 38, path: "~/Design" }), mi("brand.pen", "", { h: 38, path: "~/Downloads" }), gSep(), mi("Clear recent files", "", { icon: "eraser" })], { w: 248 });
 const exp = sub("Export selection", [gGroup("ORDER · 1 LAYER"), mi("PNG", "", { icon: "image" }), mi("JPEG", "", { icon: "image" }), mi("WebP", "", { icon: "image" }), mi("SVG", "", { icon: "pen-tool" }), mi("PDF", "", { icon: "file-text" }), gSep(), mi("Export settings…", "⇧⌘E", { icon: "sliders-horizontal" })]);
 const edit = sub("Edit", [mi("Undo", "⌘Z", { icon: "undo-2" }), mi("Redo", "⇧⌘Z", { icon: "redo-2" }), gSep(), mi("Cut", "⌘X", { icon: "scissors" }), mi("Copy", "⌘C", { icon: "copy" }), mi("Paste", "⌘V", { icon: "clipboard" }), mi("Duplicate", "⌘D", { icon: "copy-plus" }), mi("Delete", "Del", { icon: "trash-2" }), gSep(), mi("Select all", "⌘A", { icon: "square-dashed" })]);
