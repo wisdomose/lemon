@@ -82,6 +82,22 @@ jobs:
           cat smoke.log
           test -f smoke.png
           dist/linux-unpacked/resources/app.asar.unpacked/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex --version
+      # Install the .deb the way a user would (apt pulls its dependencies), then start the installed app
+      # from the `lemon` command and check the menu entry and the .pen file type are registered.
+      - name: Smoke test (Linux .deb)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./dist/*.deb desktop-file-utils
+          test -x /opt/Lemon/lemon
+          test "$(readlink -f /usr/bin/lemon)" = /opt/Lemon/lemon
+          desktop-file-validate /usr/share/applications/lemon.desktop
+          test "$(xdg-mime query filetype test/fixtures/sample.pen)" = application/x-lemon-pen
+          LEMON_OPEN=$PWD/test/fixtures/sample.pen LEMON_CAPTURE=$PWD/smoke-deb.png LEMON_LOG=$PWD/smoke-deb.log \
+            timeout 120 xvfb-run -a lemon --no-sandbox || true
+          cat smoke-deb.log
+          test -f smoke-deb.png
+          sudo apt-get remove -y lemon
+          test ! -e /usr/bin/lemon
 
       - uses: actions/upload-artifact@v7
         with:
@@ -89,6 +105,9 @@ jobs:
           path: |
             dist/*.exe
             dist/*.AppImage
+            dist/*.deb
             smoke.png
             smoke.log
+            smoke-deb.png
+            smoke-deb.log
           if-no-files-found: warn

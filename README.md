@@ -62,7 +62,7 @@ in chat. Team planning follows the selected provider.
 
 ## Releases
 
-The app (Windows installer, Linux AppImage) and the `lemon` command line (six platforms, see
+The app (Windows installer, Linux `.deb` and AppImage) and the `lemon` command line (six platforms, see
 `cli/README.md`) are built from the same commit and published together on one GitHub Release, tagged
 `v…`. Releases are made from `main` only (`.github/workflows/release.yml`).
 

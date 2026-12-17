@@ -167,7 +167,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           prerelease: ${{ needs.version.outputs.prerelease }}
           body: |
-            **The app:** the installer for Windows (`.exe`) or the AppImage for Linux.
+            **The app:** the installer for Windows (`.exe`); for Linux, the `.deb` (Debian, Ubuntu: `sudo apt install ./lemon-*.deb`) or the AppImage.
 
             **The `lemon` command line:** Lemon's agents, MCP tools and live preview, without the window.
             Download the archive for your computer, unpack it and run `lemon` inside (keep the `engine` folder beside it).
@@ -176,5 +176,6 @@ jobs:
           files: |
             app/dist/*.exe
             app/dist/*.AppImage
+            app/dist/*.deb
             cli/lemon-*
           fail_on_unmatched_files: true
