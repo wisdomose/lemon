@@ -226,7 +226,7 @@ export function PropertiesPanel() {
     );
 
   return (
-    <Island data-props className="absolute top-[59px] bottom-[9px] flex w-[221px] flex-col overflow-hidden" style={{ right }}>
+    <Island data-props className="absolute top-[60px] bottom-[10px] flex w-[254px] flex-col overflow-hidden" style={{ right }}>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="border-b border-line pt-2 pr-[13px] pb-2 pl-[11px]">
           <div className="flex h-6 items-center gap-2 text-[11px] text-foreground">

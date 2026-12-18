@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Toaster } from "sonner";
 import { attach, schedule, setZoom, zoomStep, zoomToFit } from "./canvas/canvas.js";
 import { attachGestures, canvasKey, canvasKeyUp } from "./canvas/gestures.js";
-import { ChatInput } from "./agent/ChatInput.js";
+import { AgentDock } from "./agent/AgentDock.js";
 import { LeftPanel } from "./chrome/LeftPanel.js";
 import { PropertiesPanel } from "./chrome/PropertiesPanel.js";
 import { ToolRail } from "./chrome/ToolRail.js";
@@ -22,7 +22,7 @@ import { BrowserLiveBar, BrowserUrlField, CardKindMenu } from "./chrome/CanvasFi
 import { pageKey } from "./canvas/live-pages.js";
 import { exportSelection, type ExportFormat } from "./export.js";
 import { exportSelectionPdf } from "./pdf.js";
-import { sharedCommand } from "./settings.js";
+import { sharedCommand, useSettings } from "./settings.js";
 import { CommentLayer, CommentsPanel } from "./chrome/Comments.js";
 import { ShortcutsDialog } from "./chrome/ShortcutsDialog.js";
 import { CommandPalette } from "./chrome/CommandPalette.js";
@@ -40,6 +40,7 @@ export function App({ initial }: { initial: string }) {
   // The Comment tool swaps the properties panel for the comments, as in Pen.
   const commenting = useEditor((s) => s.tool === "comment");
   const setPanelOpen = (fn: (o: boolean) => boolean) => store.set((s) => ({ panelOpen: fn(s.panelOpen) }));
+  const { theme } = useSettings();
   useEffect(() => {
     const detach = [attach(canvasRef.current!), attachGestures(canvasRef.current!)];
     startSidebar();
@@ -156,16 +157,10 @@ export function App({ initial }: { initial: string }) {
           {/* First, so the panels cover the pins (a pin's card still goes over them). */}
           <CommentLayer />
           <TopBar bridge={bridge} initial={initial} onPresent={() => startPresenting()} />
-          <ToolRail panelOpen={panelOpen} onTogglePanel={() => setPanelOpen((o) => !o)} />
-          {panelOpen && (
-            // The panel and the chat box share the left column: the chat box grows with its text up to
-            // half the column, and the panel gives up that space (measured from the reference).
-            <div className="absolute top-[58px] bottom-2 left-2 flex w-[378px] flex-col gap-2">
-              <LeftPanel />
-              <ChatInput />
-            </div>
-          )}
+          <ToolRail />
+          {panelOpen && <LeftPanel />}
           {commenting ? <CommentsPanel /> : <PropertiesPanel />}
+          <AgentDock />
           <CardKindMenu />
           <BrowserUrlField />
           <BrowserLiveBar />
@@ -178,7 +173,7 @@ export function App({ initial }: { initial: string }) {
         <Presentation />
         <BrowserPresentation />
       </div>
-      <Toaster position="bottom-center" theme="dark" />
+      <Toaster position="top-center" offset={64} theme={theme} />
     </TipProvider>
   );
 }

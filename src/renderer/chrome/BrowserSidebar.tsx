@@ -58,7 +58,7 @@ const SHOT_GAP = 40;
 
 /** How far from the window's right the right-hand panels sit: left of the sidebar while it is open, as in Pen. */
 export function useRightInset(): number {
-  return useEditor((st) => (st.sidebar?.open ? 8 + SIDEBAR_WIDTH + 8 : 8));
+  return useEditor((st) => (st.sidebar?.open ? 10 + SIDEBAR_WIDTH + 10 : 10));
 }
 
 /** Starts following the host's sidebar state. */
@@ -92,7 +92,7 @@ export function BrowserSidebar() {
   const page = s.url !== null;
   const pick = page ? s.pick : null;
   // Expanded, it covers the canvas from the left column (or the window's edge) to the right.
-  const place = s.expanded ? { left: panelOpen ? 394 : 8 } : { width: SIDEBAR_WIDTH };
+  const place = s.expanded ? { left: panelOpen ? 324 : 58 } : { width: SIDEBAR_WIDTH };
   const grip = (e: React.MouseEvent) => {
     const top = pageBox.current?.getBoundingClientRect().top;
     const panel = pageBox.current?.closest("[data-browser-sidebar]")?.getBoundingClientRect();
@@ -109,7 +109,7 @@ export function BrowserSidebar() {
     addEventListener("mouseup", up);
   };
   return (
-    <Island data-browser-sidebar className="absolute top-[58px] right-2 bottom-2 flex flex-col overflow-hidden" style={place}>
+    <Island data-browser-sidebar className="absolute top-[60px] right-[10px] bottom-[10px] flex flex-col overflow-hidden" style={place}>
       <Toolbar s={s} page={page} />
       {pick && <Crumbs pick={pick} />}
       <div className="h-px shrink-0 bg-[#202020]" />

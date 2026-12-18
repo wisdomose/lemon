@@ -714,7 +714,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
       w.lemon.scene.bridge.saveExport = async (bytes, _name, ext) => ((w.saved = { ext, text: new TextDecoder().decode(bytes) }), true);
     });
     await select("Open");
-    await page.getByRole("button", { name: "Slides" }).click();
+    await page.getByRole("tab", { name: "Slides" }).click();
     await page.locator("[data-export-pdf]").click();
     await page.getByRole("menuitem", { name: "Clickable prototype (HTML)" }).click();
     const read = () => page.evaluate(() => (window as unknown as { saved?: { ext: string; text: string } }).saved);
@@ -790,7 +790,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
       const s = scene.currentScene()!;
       return present.slides(s.tree).map((f) => s.boxes.get(f.id)!).map((b) => `/MediaBox [0 0 ${b.w} ${b.h}]`);
     });
-    await page.getByRole("button", { name: "Slides" }).click();
+    await page.getByRole("tab", { name: "Slides" }).click();
     await page.locator("[data-export-pdf]").click();
     await page.getByRole("menuitem", { name: "All slides" }).click();
     const read = () => page.evaluate(() => (window as unknown as { saved?: { name: string; ext: string; data: string } }).saved);

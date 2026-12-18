@@ -304,6 +304,7 @@
   .prompt-editor .ProseMirror { position: relative; min-height: 40px; outline: none; font-size: 13px; line-height: 1.5; color: var(--foreground); }
   .prompt-editor .ProseMirror p { margin: 0; }
   .prompt-editor.large .ProseMirror { font-size: 16px; min-height: 64px; }
+  .cmd-bar .prompt-editor .ProseMirror { min-height: 20px; font-size: 13.5px; line-height: 20px; }
   .prompt-editor .ProseMirror.is-empty::before {
     content: attr(data-placeholder);
     position: absolute;

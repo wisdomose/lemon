@@ -279,7 +279,7 @@ function actions(): Action[] {
     a("View", "Hide left sidebar", PanelLeft, { run: () => store.set((s) => ({ panelOpen: !s.panelOpen })) }),
     a("View", "Hide right sidebar", PanelRight, { blocked: NOT_YET }),
     a("View", "Hide UI", Eye, { keys: "Ctrl \\", run: () => store.set((s) => ({ panelOpen: !s.panelOpen })) }),
-    a("View", "Show agent chat", MessageCircle, { run: () => store.set({ tab: "agent", panelOpen: true }) }),
+    a("View", "Show agent chat", MessageCircle, { run: () => store.set({ threadOpen: true }) }),
     a("View", "Show layers", Layers, { run: () => store.set({ tab: "layers", panelOpen: true }) }),
     a("View", "Show slides", Presentation, { run: () => store.set({ tab: "slides", panelOpen: true }) }),
     a("View", "Show components", Component, { run: () => store.set({ tab: "components", panelOpen: true }) }),

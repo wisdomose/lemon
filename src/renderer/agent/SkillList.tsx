@@ -38,7 +38,7 @@ export function SkillList({
     <div
       // Clicks in the list mustn't take the caret out of the prompt.
       onMouseDown={(e) => e.preventDefault()}
-      className="absolute right-px bottom-[calc(100%+1px)] left-px rounded-b-[16px] bg-island px-[15px] pt-2 pb-0 text-[12px]"
+      className="absolute right-0 bottom-[calc(100%+8px)] left-0 rounded-[10px] bg-island px-[5px] py-[5px] text-[12.5px] shadow-island"
     >
       <div ref={setRows} role="listbox" aria-label="Skills" className="scroll-quiet max-h-[300px] overflow-y-auto">
         {skills.map((s, i) => (
@@ -87,7 +87,7 @@ export function FileList({ files, active, onActive, onPick }: { files: Workspace
   }, [rows, active]);
   if (!files.length) return null;
   return (
-    <div onMouseDown={(e) => e.preventDefault()} className="absolute right-px bottom-[calc(100%+1px)] left-px rounded-b-[16px] bg-island px-[15px] pt-2 pb-[9px] text-[12px]">
+    <div onMouseDown={(e) => e.preventDefault()} className="absolute right-0 bottom-[calc(100%+8px)] left-0 rounded-[10px] bg-island px-[5px] py-[5px] text-[12.5px] shadow-island">
       <div ref={setRows} role="listbox" aria-label="Files" className="scroll-quiet max-h-[300px] overflow-y-auto">
         {files.map((f, i) => {
           const at = f.path.lastIndexOf("/");
