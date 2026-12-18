@@ -100,7 +100,7 @@ function resolve(id: string) {
 /** A small avatar in a thread or a card: grey with the author's initial in white, as Pen's. */
 function Avatar({ name, size = 20 }: { name: string; size?: number }) {
   return (
-    <span className="flex shrink-0 items-center justify-center rounded-full bg-[#8e8f91] text-white" style={{ width: size, height: size, fontSize: Math.round(size / 2) }}>
+    <span className="flex shrink-0 items-center justify-center rounded-full bg-island3 font-semibold text-foreground" style={{ width: size, height: size, fontSize: Math.round(size / 2) }}>
       {initialOf(name)}
     </span>
   );
@@ -109,7 +109,7 @@ function Avatar({ name, size = 20 }: { name: string; size?: number }) {
 /** A pin on the canvas: Pen's white 26px disc with a dark ring and the author's initial, centred on its place. */
 function PinMark({ name }: { name: string }) {
   return (
-    <span className="flex h-[26px] w-[26px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[#323235] bg-white text-[12px] text-[#515153]">
+    <span className="flex h-[26px] w-[26px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-hairline bg-island text-[12px] font-semibold text-foreground shadow-island">
       {initialOf(name)}
     </span>
   );

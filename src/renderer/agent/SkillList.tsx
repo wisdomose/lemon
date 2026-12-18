@@ -50,7 +50,7 @@ export function SkillList({
             onClick={() => onPick(s)}
             className={cx("group flex h-[30px] cursor-default items-center gap-2 rounded-[6px] px-2.5", i === active && "bg-input")}
           >
-            <Box size={14} strokeWidth={1.5} className="shrink-0 text-[#c084fc]" />
+            <Box size={14} strokeWidth={1.5} className="shrink-0 text-ink2" />
             <span className="shrink-0 font-semibold text-foreground">{s.name}</span>
             <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{s.description}</span>
             {s.added && (

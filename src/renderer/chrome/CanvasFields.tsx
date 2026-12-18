@@ -100,7 +100,7 @@ export function BrowserUrlField() {
         } else if (e.key === "Escape") close();
       }}
       onBlur={close}
-      className="fixed bg-[#232426] text-[#d4d4d8] outline-none placeholder:text-[#656668]"
+      className="fixed bg-island2 text-foreground outline-none placeholder:text-ink3"
       style={{ left: place.left, top: place.top, width: place.width, height: place.height, fontSize: place.font }}
     />
   );
@@ -138,7 +138,7 @@ export function BrowserLiveBar() {
   return (
     <>
       <div
-        className="fixed flex h-[29px] items-center gap-1.5 rounded-[8px] border border-input bg-[#1f2022] pr-1.5 pl-1 text-[12px] text-foreground"
+        className="fixed flex h-[29px] items-center gap-1.5 rounded-[8px] border border-hairline bg-island shadow-island pr-1.5 pl-1 text-[12px] text-foreground"
         style={{ left: place.left, top: place.top - 35, width: place.width }}
       >
         <GripVertical size={13} strokeWidth={1.5} className="shrink-0 text-muted-foreground" />
@@ -157,13 +157,13 @@ export function BrowserLiveBar() {
         </button>
       </div>
       <div className="fixed flex -translate-x-1/2 items-center gap-1" style={{ left: place.left + place.width / 2, top: place.bottom + 6 }}>
-        <span aria-hidden className="flex h-[22px] w-[22px] items-center justify-center rounded-[5px] bg-[#00C787] text-black">
+        <span aria-hidden className="flex h-[22px] w-[22px] items-center justify-center rounded-[5px] bg-primary text-primary-foreground">
           <ImageDown size={12} strokeWidth={1.75} />
         </span>
-        <span aria-hidden className="flex h-[22px] w-[22px] items-center justify-center rounded-[5px] bg-[#00C787] text-black">
+        <span aria-hidden className="flex h-[22px] w-[22px] items-center justify-center rounded-[5px] bg-primary text-primary-foreground">
           <Camera size={12} strokeWidth={1.75} />
         </span>
-        <span aria-hidden className="flex h-[22px] items-center rounded-[5px] bg-[#00C787] px-2 text-[12px] font-semibold text-black">Import</span>
+        <span aria-hidden className="flex h-[22px] items-center rounded-[5px] bg-primary px-2 text-[12px] font-semibold text-primary-foreground">Import</span>
       </div>
     </>
   );

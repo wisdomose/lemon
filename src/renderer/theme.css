@@ -229,6 +229,7 @@
 
 @layer base {
   html, body, #root { height: 100%; margin: 0; overflow: hidden; }
+  :focus-visible { outline: 1.5px solid var(--g-select); outline-offset: 1px; }
   body {
     background: var(--canvas-bg);
     color: var(--foreground);
@@ -303,7 +304,11 @@
 @layer components {
   .prompt-editor .ProseMirror { position: relative; min-height: 40px; outline: none; font-size: 13px; line-height: 1.5; color: var(--foreground); }
   .prompt-editor .ProseMirror p { margin: 0; }
-  .prompt-editor.large .ProseMirror { font-size: 16px; min-height: 64px; }
+  .prompt-editor.large .ProseMirror { font-size: 15px; line-height: 22px; min-height: 52px; }
+  /* Settings rows next to each other read as one bordered group, rows split by a fainter line. */
+  .settings-row { border: 1px solid var(--g-line); border-top-width: 0; border-bottom-color: var(--g-line2); }
+  .settings-row:first-child, :not(.settings-row) + .settings-row { border-top-width: 1px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
+  .settings-row:last-child, .settings-row:has(+ :not(.settings-row)) { border-bottom-color: var(--g-line); border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
   .cmd-bar .prompt-editor .ProseMirror { min-height: 20px; font-size: 13.5px; line-height: 20px; }
   .prompt-editor .ProseMirror.is-empty::before {
     content: attr(data-placeholder);

@@ -2,9 +2,9 @@
 // of groups, every shortcut as key caps. The list is Pen's.
 import { useState, type ReactNode } from "react";
 import { Dialog as D } from "radix-ui";
-import { Circle, Frame, Hand, MessageCircle, MousePointer2, PenTool, Scaling, Scissors, Square, Type, ZoomIn, type LucideIcon } from "lucide-react";
+import { Circle, Frame, Hand, MessageCircle, MousePointer2, PenTool, Scaling, Scissors, Square, Type, X, ZoomIn, type LucideIcon } from "lucide-react";
 import { store, useEditor } from "../store.js";
-import { cx } from "../ui/kit.js";
+import { DIALOG_OVERLAY, cx } from "../ui/kit.js";
 
 /** Keys are caps; "or" joins alternatives; "Click", "Drag", "Scroll" and the like are caps too. */
 type Row = { label: string; keys: string[]; icon?: LucideIcon };
@@ -147,7 +147,7 @@ function Keys({ keys }: { keys: string[] }) {
             or
           </span>
         ) : (
-          <kbd key={i} className="flex h-[22px] min-w-[22px] items-center justify-center rounded-[5px] bg-input px-1.5 font-sans text-[11px] font-semibold text-foreground">
+          <kbd key={i} className="flex h-5 min-w-5 items-center justify-center rounded-[4px] border border-hairline bg-island2 px-1.5 font-mono text-[10.5px] text-ink2">
             {key.replace("·", " ")}
           </kbd>
         ),
@@ -161,10 +161,10 @@ function Column({ groups }: { groups: Group[] }): ReactNode {
     <div className="flex min-w-0 flex-col gap-3">
       {groups.map((g) => (
         <div key={g.title}>
-          <div className="mb-1 text-[13px] font-semibold text-foreground">{g.title}</div>
+          <div className="mb-1 font-mono text-[10px] tracking-[0.12em] text-ink3 uppercase">{g.title}</div>
           {g.rows.map((r, i) => (
-            <div key={i} className="flex h-[28px] items-center gap-2 text-[12px] text-muted-foreground">
-              {r.icon && <r.icon size={12} strokeWidth={1.5} className="shrink-0 text-muted-foreground" />}
+            <div key={i} className="flex h-[28px] items-center gap-2 border-b border-hairline2 text-[12.5px] text-foreground last:border-b-0">
+              {r.icon && <r.icon size={12} strokeWidth={1.5} className="shrink-0 text-ink3" />}
               <span className="min-w-0 flex-1 truncate">{r.label}</span>
               <Keys keys={r.keys} />
             </div>
@@ -182,30 +182,30 @@ export function ShortcutsDialog() {
   return (
     <D.Root open={open} onOpenChange={(o) => store.set({ shortcutsOpen: o })}>
       <D.Portal>
-        <D.Overlay className="fixed inset-0 z-40 bg-black/50" />
-        <D.Content className="fixed top-1/2 left-1/2 z-50 flex h-[490px] w-[660px] -translate-x-1/2 -translate-y-1/2 flex-col rounded-[12px] border border-border bg-background text-foreground outline-none">
-          <D.Title className="px-[17px] pt-[18px] text-[15px] font-semibold">Keyboard Shortcuts</D.Title>
+        <D.Overlay className={DIALOG_OVERLAY} />
+        <D.Content className="fixed top-1/2 left-1/2 z-50 flex h-[500px] w-[680px] -translate-x-1/2 -translate-y-1/2 flex-col rounded-[12px] bg-island text-foreground shadow-island outline-none">
+          <D.Title className="px-5 pt-[18px] text-[15px] font-semibold">Keyboard shortcuts</D.Title>
           <D.Description className="sr-only">Every shortcut, by what it is for.</D.Description>
-          <div className="mx-[8px] mt-[14px] flex h-[32px] rounded-[10px] bg-input/60 p-[2px]">
+          <div className="mx-5 mt-3.5 flex h-[30px] gap-px rounded-[7px] bg-island2 p-[3px]">
             {TABS.map((t, i) => (
               <button
                 key={t.name}
                 type="button"
                 onClick={() => setTab(i)}
-                className={cx("flex-1 rounded-[8px] text-[13px]", tab === i ? "border border-foreground/30 bg-background font-semibold text-foreground" : "text-muted-foreground hover:text-foreground")}
+                className={cx("flex-1 rounded-[5px] text-[12.5px]", tab === i ? "bg-island3 font-semibold text-foreground" : "text-ink2 hover:text-foreground")}
               >
                 {t.name}
               </button>
             ))}
           </div>
-          <div className="mt-[14px] min-h-0 flex-1 overflow-y-auto px-[17px] pb-4">
+          <div className="mt-4 min-h-0 flex-1 overflow-y-auto px-5 pb-5">
             <div className="grid grid-cols-2 gap-x-8">
               <Column groups={current.columns[0]} />
               <Column groups={current.columns[1]} />
             </div>
           </div>
-          <D.Close aria-label="Close" className="absolute top-[16px] right-[18px] rounded-sm text-muted-foreground hover:text-foreground">
-            <span className="text-[16px] leading-none">×</span>
+          <D.Close aria-label="Close" className="absolute top-3.5 right-3.5 flex h-7 w-7 items-center justify-center rounded-[6px] text-ink2 hover:bg-hover hover:text-foreground">
+            <X size={15} strokeWidth={1.5} />
           </D.Close>
         </D.Content>
       </D.Portal>

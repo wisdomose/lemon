@@ -640,7 +640,7 @@ function SlidesPanel() {
               onDragEnd={() => setDrag(null)}
               className={cx(
                 "relative flex h-[160px] cursor-default items-center justify-center rounded-[10px] bg-thumb outline-offset-[-2px]",
-                f.id === picked && "outline-2 outline-[#3d99ff] outline-solid",
+                f.id === picked && "outline-2 outline-select outline-solid",
                 drag?.id === f.id && "opacity-50",
               )}
             >

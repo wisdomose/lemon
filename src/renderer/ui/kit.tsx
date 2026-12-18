@@ -94,3 +94,19 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
 export function Divider({ className }: { className?: string }) {
   return <span className={cx("inline-block h-[16px] w-px shrink-0 bg-hairline", className)} />;
 }
+
+/** The main action: white in dark mode, black in light (the accent stays for selection and focus). */
+export const BUTTON_PRIMARY =
+  "flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[6px] bg-primary px-3.5 text-[12.5px] font-semibold text-primary-foreground outline-none transition-colors duration-150 hover:bg-primary-hover active:bg-primary-press focus-visible:ring-2 focus-visible:ring-select focus-visible:ring-offset-1 focus-visible:ring-offset-island disabled:cursor-default disabled:opacity-40";
+/** A quiet action beside the main one. */
+export const BUTTON_GHOST =
+  "flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[6px] border border-hairline bg-island2 px-3.5 text-[12.5px] font-semibold text-foreground outline-none transition-colors duration-150 hover:bg-hover focus-visible:ring-1 focus-visible:ring-select disabled:cursor-default disabled:opacity-40";
+/** An action that removes something for good. */
+export const BUTTON_DANGER =
+  "flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[6px] bg-danger px-3.5 text-[12.5px] font-semibold text-white outline-none transition-opacity duration-150 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-select focus-visible:ring-offset-1 focus-visible:ring-offset-island disabled:cursor-default disabled:opacity-40";
+/** A one-line text field. */
+export const TEXT_INPUT =
+  "h-8 w-full rounded-[6px] border border-hairline bg-island2 px-2.5 text-[13px] text-foreground outline-none placeholder:text-ink3 focus:border-select";
+/** A dialog's dimmed backdrop and its panel (centred; give it a width). */
+export const DIALOG_OVERLAY = "fixed inset-0 z-40 bg-black/45";
+export const DIALOG_PANEL = "fixed top-1/2 left-1/2 z-50 -translate-x-1/2 -translate-y-1/2 rounded-[12px] bg-island p-5 text-foreground shadow-island outline-none";

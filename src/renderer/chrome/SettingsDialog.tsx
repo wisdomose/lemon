@@ -8,7 +8,7 @@ import { MODELS } from "../../agent/models.js";
 import type { ProviderStatus } from "../../agent/codex.js";
 import { bridge } from "../bridge.js";
 import { setSetting, useSettings, type Settings } from "../settings.js";
-import { Tip, cx } from "../ui/kit.js";
+import { DIALOG_OVERLAY, Tip, cx } from "../ui/kit.js";
 import { EMPTY_SERVERS, MCP_CLIENTS, POPULAR_SERVERS, parseServers, type McpPage, type ServerStatus } from "../../mcp/settings.js";
 import { store } from "../store.js";
 import { AgentsPage, Field, GHOST, INPUT, PRIMARY, StatusPill } from "./providers.js";
@@ -50,41 +50,41 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
-        <D.Overlay className="fixed inset-0 z-40 bg-black/60" />
+        <D.Overlay className={DIALOG_OVERLAY} />
         <D.Content
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => e.preventDefault()}
-          className="fixed top-1/2 left-1/2 z-50 flex h-[696px] max-h-[calc(100vh-40px)] w-[1100px] max-w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[20px] bg-background text-foreground shadow-island outline-none"
+          className="fixed top-1/2 left-1/2 z-50 flex h-[680px] max-h-[calc(100vh-40px)] w-[1000px] max-w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[12px] bg-island text-foreground shadow-island outline-none"
         >
-          <nav className="flex w-[232px] shrink-0 flex-col bg-popover px-[21px] pt-[35px] pb-[38px]">
-            <D.Title className="mb-[18px] pl-[11px] text-[16px] font-semibold text-foreground">Settings</D.Title>
+          <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 border-r border-hairline2 bg-island2 px-2 pt-3 pb-4">
+            <D.Title className="px-2.5 pt-1 pb-2 font-mono text-[10px] font-normal tracking-[0.12em] text-ink3 uppercase">Settings</D.Title>
             {PAGES.map((p) => (
               <button
                 key={p.page}
                 type="button"
                 onClick={() => setPage(p.page)}
                 className={cx(
-                  "flex h-9 items-center gap-[10px] rounded-[8px] px-3 text-[13px]",
-                  p.page === page ? "bg-nav-active font-semibold text-foreground" : "text-foreground hover:bg-foreground/[0.04]",
+                  "group flex h-[30px] items-center gap-[9px] rounded-[6px] px-2.5 text-[12.5px] outline-none focus-visible:ring-1 focus-visible:ring-select",
+                  p.page === page ? "bg-island3 font-semibold text-foreground" : "text-ink2 hover:bg-hover hover:text-foreground",
                 )}
               >
-                <p.icon size={14} strokeWidth={1.5} /> {p.label}
+                <p.icon size={14} strokeWidth={1.5} className={p.page === page ? "text-foreground" : "text-ink3 group-hover:text-foreground"} /> {p.label}
               </button>
             ))}
-            <div className="mt-auto pl-3 text-[13px]">
+            <div className="mt-auto px-2.5 text-[12px]">
               {claude?.loggedIn ? (
                 <>
                   <div className="font-semibold text-foreground">Claude{claude.plan ? ` · ${claude.plan}` : ""}</div>
-                  <div className="mt-1 text-foreground">{claude.email}</div>
+                  <div className="mt-0.5 truncate font-mono text-[10.5px] text-ink3">{claude.email}</div>
                 </>
               ) : (
-                <div className="text-muted-foreground">Claude: not signed in</div>
+                <div className="text-ink3">Claude: not signed in</div>
               )}
             </div>
           </nav>
-          <div className="min-w-0 flex-1 overflow-y-auto pt-[33px] pr-[42px] pb-10 pl-[33px]">
-            <D.Close className="absolute top-[22px] right-[22px] flex h-6 w-6 items-center justify-center rounded-md text-foreground hover:bg-foreground/5" aria-label="Close">
-              <X size={16} strokeWidth={1.5} />
+          <div className="min-w-0 flex-1 overflow-y-auto px-7 pt-5 pb-6">
+            <D.Close className="absolute top-4 right-4 flex h-7 w-7 items-center justify-center rounded-[6px] text-ink2 outline-none hover:bg-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-select" aria-label="Close">
+              <X size={15} strokeWidth={1.5} />
             </D.Close>
             {page === "general" && <General />}
             {page === "agents" && <AgentsPage key={provider} claude={claude} codex={codex} onCodex={setCodex} provider={provider} />}
@@ -100,15 +100,16 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 }
 
 // ---- Pieces ---------------------------------------------------------------------------------------
-const H1 = ({ children }: { children: ReactNode }) => <h1 className="mb-[33px] text-[24px] leading-8 font-semibold text-foreground">{children}</h1>;
-const H2 = ({ children }: { children: ReactNode }) => <h2 className="mt-[19px] mb-[7px] text-[14px] font-semibold text-foreground first:mt-0">{children}</h2>;
+const H1 = ({ children }: { children: ReactNode }) => <h1 className="mb-4 text-[20px] leading-7 font-semibold tracking-[-0.025em] text-foreground">{children}</h1>;
+const H2 = ({ children }: { children: ReactNode }) => <h2 className="mt-5 mb-2 font-mono text-[10px] font-normal tracking-[0.12em] text-ink3 uppercase first:mt-0">{children}</h2>;
 
 function Row({ label, note, tall, children }: { label: string; note?: string; tall?: boolean; children: ReactNode }) {
   return (
-    <div className={cx("flex items-center border-b border-row-line py-[9px] last:border-b-0", tall ? "min-h-[45px]" : "min-h-[41px]")}>
+    // Rows next to each other form one bordered group (theme.css, .settings-row).
+    <div className={cx("settings-row flex items-center gap-3 px-[14px] py-[10px]", tall ? "min-h-[52px]" : "min-h-[44px]")}>
       <div className="min-w-0 flex-1">
         <div className="text-[13px] text-foreground">{label}</div>
-        {note && <div className="mt-0.5 text-[12px] text-muted-foreground">{note}</div>}
+        {note && <div className="mt-0.5 text-[12px] text-ink3">{note}</div>}
       </div>
       {children}
     </div>
@@ -125,9 +126,9 @@ function Switch({ checked, onChange }: { checked: boolean; onChange: (on: boolea
     <S.Root
       checked={checked}
       onCheckedChange={onChange}
-      className="relative h-4 w-7 rounded-full bg-switch-off transition-colors duration-150 data-[state=checked]:bg-foreground"
+      className="relative h-[15px] w-[26px] shrink-0 rounded-full bg-island3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-select data-[state=checked]:bg-primary"
     >
-      <S.Thumb className="block h-3 w-3 translate-x-0.5 rounded-full bg-background transition-transform duration-150 data-[state=checked]:translate-x-[14px]" />
+      <S.Thumb className="block h-[11px] w-[11px] translate-x-0.5 rounded-full bg-ink2 transition-transform duration-150 data-[state=checked]:translate-x-[13px] data-[state=checked]:bg-primary-foreground" />
     </S.Root>
   );
 }
@@ -135,16 +136,16 @@ function Switch({ checked, onChange }: { checked: boolean; onChange: (on: boolea
 function NumberBox<K extends "nudgeSmall" | "nudgeBig">({ k }: { k: K }) {
   const s = useSettings();
   return (
-    <label className="flex h-[30px] w-16 items-center justify-end gap-1 rounded-[6px] border border-input px-2 text-[12px]">
+    <label className="flex h-7 w-[70px] items-center justify-end gap-1 rounded-[6px] bg-island2 px-2 font-mono text-[11.5px] focus-within:ring-1 focus-within:ring-select">
       <input
         value={s[k]}
         onChange={(e) => {
           const n = parseInt(e.target.value, 10);
           if (n > 0 && n < 1000) setSetting(k, n);
         }}
-        className="w-8 bg-transparent text-right font-semibold text-foreground outline-none"
+        className="w-8 bg-transparent text-right text-foreground outline-none"
       />
-      <span className="text-muted-foreground">px</span>
+      <span className="text-ink3">px</span>
     </label>
   );
 }
@@ -152,13 +153,13 @@ function NumberBox<K extends "nudgeSmall" | "nudgeBig">({ k }: { k: K }) {
 function Choice<K extends "chatTextSize" | "cursorSize">({ k }: { k: K }) {
   const s = useSettings();
   return (
-    <div className="flex h-7 rounded-[6px] bg-popover p-0.5 text-[12px]">
+    <div className="flex h-7 gap-px rounded-[6px] bg-island2 p-[2px] text-[12px]">
       {(["small", "medium", "large"] as const).map((v) => (
         <button
           key={v}
           type="button"
           onClick={() => setSetting(k, v)}
-          className={cx("rounded-[4px] px-2 capitalize", s[k] === v ? "bg-background font-semibold text-foreground" : "text-muted-foreground")}
+          className={cx("rounded-[4px] px-2 capitalize", s[k] === v ? "bg-island3 font-semibold text-foreground" : "text-ink2 hover:text-foreground")}
         >
           {v}
         </button>
@@ -175,7 +176,7 @@ function General() {
       <H1>General</H1>
       <H2>Interface</H2>
       <Row label="Appearance">
-        <div className="flex h-7 rounded-[6px] bg-popover p-0.5 text-[12px]">
+        <div className="flex h-7 gap-px rounded-[6px] bg-island2 p-[2px] text-[12px]">
           {(["light", "dark"] as const).map((t) => (
             <button
               key={t}
@@ -183,7 +184,7 @@ function General() {
               onClick={() => setSetting("theme", t)}
               className={cx(
                 "flex items-center gap-1.5 rounded-[4px] px-2 capitalize",
-                s.theme === t ? "bg-background font-semibold text-foreground" : "text-muted-foreground",
+                s.theme === t ? "bg-island3 font-semibold text-foreground" : "text-ink2 hover:text-foreground",
               )}
             >
               {t === "light" ? <Sun size={12} strokeWidth={1.5} /> : <Moon size={12} strokeWidth={1.5} />} {t}
@@ -201,7 +202,7 @@ function General() {
       <Row label="Use scroll wheel to zoom"><Toggle k="wheelZooms" /></Row>
       <Row label="Invert zoom direction"><Toggle k="invertZoom" /></Row>
       <H2>Custom nudge amount</H2>
-      <p className="mb-2 text-[13px] text-foreground">How far selected objects move with the arrow keys</p>
+      <p className="mb-2 text-[12.5px] text-ink2">How far selected objects move with the arrow keys</p>
       <Row label="Small nudge"><NumberBox k="nudgeSmall" /></Row>
       <Row label="Big nudge"><NumberBox k="nudgeBig" /></Row>
       <H2>Import & generation</H2>
@@ -279,7 +280,7 @@ function ImagesPage() {
           Clear key
         </button>
       </div>
-      {error && <p role="alert" className="mt-2.5 text-[12px] text-destructive">{error}</p>}
+      {error && <p role="alert" className="mt-2.5 text-[12px] text-danger">{error}</p>}
     </>
   );
 }
@@ -377,7 +378,7 @@ function Mcp() {
       <H1>MCP</H1>
       <H2>Add MCP servers to {PRODUCT.name}</H2>
       <p className="-mt-1 mb-[13px] text-[12px] text-muted-foreground">Give the agents on the canvas tools from your own MCP servers.</p>
-      <div className="rounded-[10px] bg-popover">
+      <div className="rounded-[8px] border border-hairline bg-island2">
         <textarea
           value={text}
           spellCheck={false}
@@ -393,7 +394,7 @@ function Mcp() {
                 key={name}
                 type="button"
                 onClick={() => void togglePopular(name)}
-                className="group flex h-7 items-center gap-1.5 rounded-[6px] px-2 font-semibold text-foreground hover:bg-foreground/5"
+                className="group flex h-7 items-center gap-1.5 rounded-[6px] px-2 font-semibold text-foreground hover:bg-hover"
               >
                 {added ? (
                   <>
@@ -418,7 +419,7 @@ function Mcp() {
             }}
             className={cx(
               "ml-auto h-7 rounded-[6px] px-2",
-              confirming ? "border border-red-500/60 text-red-400 hover:bg-red-500/10" : "text-foreground hover:bg-foreground/5",
+              confirming ? "border border-danger/60 text-danger hover:bg-danger/10" : "text-foreground hover:bg-hover",
             )}
           >
             {confirming ? "Confirm reset" : "Reset"}
@@ -427,13 +428,13 @@ function Mcp() {
             type="button"
             disabled={text === saved}
             onClick={() => void save(formatted(text)).then((ok) => ok && toast.success("MCP servers saved"))}
-            className="h-7 rounded-[6px] bg-foreground px-2.5 font-semibold text-background disabled:bg-foreground/20 disabled:text-muted-foreground"
+            className="h-7 rounded-[6px] bg-primary px-2.5 font-semibold text-primary-foreground hover:bg-primary-hover disabled:bg-island3 disabled:text-ink3"
           >
             Save
           </button>
         </div>
       </div>
-      {problem && <p className="mt-2 text-[12px] text-red-400">{problem}</p>}
+      {problem && <p className="mt-2 text-[12px] text-danger">{problem}</p>}
       {Object.keys(servers).length > 0 && (
         <div className="mt-2">
           {Object.keys(servers).map((name) => (
@@ -455,7 +456,7 @@ function Mcp() {
         <button
           type="button"
           onClick={() => void bridge.mcp.copyConfig().then(() => toast.success("Copied MCP config to clipboard"))}
-          className="flex h-7 items-center gap-1.5 rounded-[6px] border border-input px-2.5 text-[12px] font-semibold text-foreground hover:bg-foreground/5"
+          className="flex h-7 items-center gap-1.5 rounded-[6px] border border-hairline px-2.5 text-[12px] font-semibold text-foreground hover:bg-hover"
         >
           <Copy size={12} strokeWidth={1.5} /> Copy MCP config
         </button>
@@ -477,7 +478,7 @@ const SIGN_IN_NOTES: Record<ServerStatus["state"], string> = {
 
 /** One added server: whether the agents can use it, and its sign-in. */
 function ServerRow({ label, status, signingIn, onSignIn, onSignOut }: { label: string; status?: ServerStatus; signingIn: boolean; onSignIn: () => void; onSignOut: () => void }) {
-  const pill = "flex h-6 items-center rounded-full border border-input px-2.5 text-[12px] text-foreground hover:bg-foreground/5 disabled:opacity-60";
+  const pill = "flex h-6 items-center rounded-full border border-hairline px-2.5 text-[12px] text-foreground hover:bg-hover disabled:opacity-60";
   return (
     <Row label={label} note={status ? (status.error ?? SIGN_IN_NOTES[status.state]) : "Checking…"}>
       {status?.state === "signed-in" ? (
