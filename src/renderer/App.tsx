@@ -9,7 +9,6 @@ import { LeftPanel } from "./chrome/LeftPanel.js";
 import { PropertiesPanel } from "./chrome/PropertiesPanel.js";
 import { ToolRail } from "./chrome/ToolRail.js";
 import { TopBar } from "./chrome/TopBar.js";
-import { ZoomControl } from "./chrome/ZoomControl.js";
 import { bridge, currentScene, history } from "./scene.js";
 import { store } from "./store.js";
 import { TipProvider } from "./ui/kit.js";
@@ -31,6 +30,7 @@ import { BrowserSidebar, startSidebar } from "./chrome/BrowserSidebar.js";
 import { Presentation } from "./chrome/Presentation.js";
 import { BrowserPresentation } from "./chrome/BrowserPresentation.js";
 import { startPresenting } from "./present.js";
+import { onPageCommand } from "./chrome/commands.js";
 import { duplicateSelection, frameSelection, groupSelection, onCopy, onPaste, pasteToReplace, ungroupSelection } from "./editing.js";
 
 export function App({ initial }: { initial: string }) {
@@ -83,11 +83,8 @@ export function App({ initial }: { initial: string }) {
       else if (mod && e.key === "Enter") (e.preventDefault(), startPresenting());
       else if (e.key === "Enter") (e.preventDefault(), reselect(e.shiftKey ? selectParents : selectChildren));
       else if (e.shiftKey && e.code === "Digit1") zoomToFit();
-      else if (e.shiftKey && e.code === "Digit2") {
-        const s = currentScene();
-        const box = s && unionBox(s.boxes, store.get().selection);
-        if (box) zoomToFit(true, box, 32);
-      } else if (!mod && e.key === "]") reorder(true);
+      else if (e.shiftKey && e.code === "Digit2") zoomToSelection();
+      else if (!mod && e.key === "]") reorder(true);
       else if (!mod && e.key === "[") reorder(false);
       else if (mod && (e.key === "=" || e.key === "+")) (e.preventDefault(), zoomStep(1));
       else if (mod && e.key === "-") (e.preventDefault(), zoomStep(-1));
@@ -101,12 +98,19 @@ export function App({ initial }: { initial: string }) {
       if (live) pageKey(live, e, "keyUp");
       else canvasKeyUp(e);
     };
-    // The menu bar's editing commands: in a text field they act on its text, elsewhere on the design.
-    bridge.onMenuCommand((command) => {
+    // The menu bar's and the Lemon ⌄ menu's commands: editing ones act on a text field's text while one
+    // is focused, elsewhere on the design.
+    onPageCommand((command) => {
       const target = document.activeElement as HTMLElement | null;
       const typing = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
       if (command === "settings") store.set({ settingsOpen: true });
+      else if (command === "shortcuts") store.set({ shortcutsOpen: true });
       else if (command === "toggle-ui") setPanelOpen((o) => !o);
+      else if (command === "zoom-fit") zoomToFit();
+      else if (command === "zoom-in" || command === "zoom-out") zoomStep(command === "zoom-in" ? 1 : -1);
+      else if (command === "zoom-50" || command === "zoom-100" || command === "zoom-200") setZoom(Number(command.slice(5)) / 100);
+      else if (command === "zoom-selection") zoomToSelection();
+      else if (command === "duplicate" && !typing) duplicateSelection();
       else if (sharedCommand(command)) return;
       else if (command === "export-pdf") void exportSelectionPdf();
       else if (command.startsWith("export-")) void exportSelection(command.slice(7) as ExportFormat);
@@ -165,7 +169,6 @@ export function App({ initial }: { initial: string }) {
           <CardKindMenu />
           <BrowserUrlField />
           <BrowserLiveBar />
-          <ZoomControl />
           {/* After the panels and the zoom pill: expanded, it covers them (as in Pen). */}
           <BrowserSidebar />
         </div>
@@ -178,6 +181,13 @@ export function App({ initial }: { initial: string }) {
       <Toaster position="bottom-center" theme="dark" />
     </TipProvider>
   );
+}
+
+/** Fits the view to the selection (Shift+2). */
+function zoomToSelection() {
+  const s = currentScene();
+  const box = s && unionBox(s.boxes, store.get().selection);
+  if (box) zoomToFit(true, box, 32);
 }
 
 /** Replaces the selection by a rule of canvas/pick.ts. */

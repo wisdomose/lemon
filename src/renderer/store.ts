@@ -13,6 +13,8 @@ import { overlay } from "./canvas/overlay.js";
 import type { Presenting } from "./present.js";
 
 export type Tab = "agent" | "layers" | "slides" | "components" | "libraries";
+/** The top bar's switch: what the right panel is for (designing, linking screens, reading the code). */
+export type Mode = "design" | "prototype" | "code";
 export type Tool = "move" | "rect" | "ellipse" | "polygon" | "icon" | "script" | "pen" | "text" | "frame" | "note" | "browser" | "hand" | "comment";
 
 /**
@@ -64,6 +66,7 @@ export type PendingAttachment = Attachment & { id: string };
 
 export interface EditorState {
   tab: Tab;
+  mode: Mode;
   tool: Tool;
   /** Selected nodes, in the order they were picked (the last is the one panels show first). */
   selection: string[];
@@ -142,6 +145,7 @@ export interface Session {
 
 const initial: EditorState = {
   tab: "agent",
+  mode: "design",
   tool: "move",
   selection: [],
   hover: null,

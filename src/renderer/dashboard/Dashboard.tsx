@@ -27,6 +27,7 @@ import { ParallelAgents, Variants } from "../agent/RunOptions.js";
 import { ModelPicker } from "../agent/ModelPicker.js";
 import { FileBrowser } from "./FileBrowser.js";
 import { TopBar } from "../chrome/TopBar.js";
+import { onPageCommand } from "../chrome/commands.js";
 
 /** The account's initial in the top bar (as the editor's page reads it). */
 const initial = new URLSearchParams(location.search).get("initial") ?? "Y";
@@ -41,7 +42,7 @@ export function Dashboard() {
     void bridge.dashboard.files().then(setFiles);
     bridge.dashboard.onFiles(setFiles);
     // Settings opens here too: File › Settings… and Ctrl+, (as in the editor).
-    bridge.onMenuCommand((command) => (command === "settings" ? setSettingsOpen(true) : sharedCommand(command)));
+    onPageCommand((command) => (command === "settings" ? setSettingsOpen(true) : sharedCommand(command)));
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === ",") (e.preventDefault(), setSettingsOpen(true));
     };
