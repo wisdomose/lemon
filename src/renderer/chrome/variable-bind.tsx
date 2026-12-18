@@ -37,13 +37,17 @@ const Swatch = ({ colour }: { colour: unknown }) => (
   <span className="h-3 w-3 shrink-0 rounded-[3px] border border-input" style={{ background: typeof colour === "string" ? colour : "transparent" }} />
 );
 
-const show = (v: VariableValue | undefined) => (v === undefined ? "" : typeof v === "number" ? String(Math.round(v * 100) / 100) : String(v));
+const show = (v: VariableValue | undefined) => {
+  const s = v === undefined ? "" : typeof v === "number" ? String(Math.round(v * 100) / 100) : String(v);
+  return s.length > 18 ? `${s.slice(0, 17)}…` : s;
+};
 
 /** The variables a property can follow, the one it follows ticked; detaching keeps its value. */
 function Menu({ bind, children }: { bind: Bind; children: ReactNode }) {
   const now = refName(bind.raw);
   const names = Object.entries(docStore.getVariables(doc))
-    .filter(([, def]) => def.type === bind.type)
+    // A name starting with a digit reads as text ("$4"), not a variable, in a text's content.
+    .filter(([name, def]) => def.type === bind.type && !(bind.type === "string" && /^\d/.test(name)))
     .map(([name]) => name);
   return (
     <DropdownMenu.Root>
@@ -73,13 +77,13 @@ function Menu({ bind, children }: { bind: Bind; children: ReactNode }) {
 }
 
 /** The button beside a field (shown while its row is hovered) that opens the variables menu. */
-export function ApplyVariable({ bind, className }: { bind: Bind; className?: string }) {
+export function ApplyVariable({ bind, className, label = "Apply variable" }: { bind: Bind; className?: string; label?: string }) {
   return (
     <Menu bind={bind}>
       <button
         type="button"
-        aria-label="Apply variable"
-        title="Apply variable"
+        aria-label={label}
+        title={label}
         className={cx("flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground hover:bg-foreground/10 hover:text-foreground data-[state=open]:opacity-100", className)}
       >
         <Hexagon size={12} strokeWidth={1.5} />

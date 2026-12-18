@@ -110,6 +110,7 @@ function app(): Uint8Array {
   setVariables(doc, { liked: { type: "boolean", value: false }, level: { type: "number", value: 0.2 } });
   add(plain, { type: "rectangle", name: "Heart", x: 250, y: 20, width: 100, height: 100, fill: "#e5534b", enabled: "$liked" });
   add(plain, { type: "rectangle", name: "Dim box", x: 250, y: 260, width: 100, height: 100, fill: "#000000", opacity: "$level" });
+  add(plain, { type: "text", name: "Caption", x: 20, y: 600, content: "Plain", fontSize: 16, fill: "#111111" });
   add(plain, { type: "rectangle", name: "Pulse", x: 20, y: 200, width: 200, height: 200, fill: { type: "shader", url: "./pulse.glsl" } });
   // A browser on the page (Present browser shows it), and one inside a screen (used live in Present).
   add(ROOT_ID, { type: "browser", name: "Site", x: 4200, y: 0, width: 800, height: 600, url: "https://example.com" });
@@ -1062,5 +1063,64 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await select("Hero");
     await page.waitForTimeout(100);
     writeFileSync(join(here, ".cache", "apply-variable.png"), await page.screenshot({ clip: { x: box.x, y: box.y, width: box.width, height: Math.min(box.height, 760) } }));
+  });
+
+  it("applies variables to a node's size, a text's font and the text itself", async () => {
+    const props = async (name: string) => {
+      const node = await id(name);
+      return page.evaluate(async (node: string) => {
+        const { currentScene } = (window as unknown as W).lemon.scene;
+        type N = { id: string; props: Record<string, unknown>; children: N[] };
+        const find = (n: N): N | undefined => (n.id === node ? n : n.children.map(find).find(Boolean));
+        return find(currentScene()!.tree as unknown as N)!.props;
+      }, node);
+    };
+    const width = async (name: string) => {
+      const node = await id(name);
+      return page.evaluate(async (node: string) => (window as unknown as W).lemon.scene.currentScene()!.boxes.get(node)!.w, node);
+    };
+    await page.evaluate(() => {
+      const { doc } = (window as unknown as W).lemon.scene;
+      doc.transact(() => {
+        const vars = doc.getMap("variables");
+        vars.set("size", { type: "number", value: 200 });
+        vars.set("label", { type: "string", value: "Hello there" });
+        vars.set("serif", { type: "string", value: "Georgia" });
+        // Reads as text in a text's content ("$4u"), so it isn't offered for it.
+        vars.set("4u", { type: "string", value: "four" });
+      });
+    });
+    const section = (title: string) => page.locator(`[data-props] [data-section="${title}"]`);
+    const pick = (name: string) => page.getByRole("menuitem", { name }).click();
+    // Width follows "size": the box is 200 wide.
+    await select("Hero");
+    const w = section("Layout").locator("label").first();
+    await w.hover();
+    await w.locator('button[aria-label="Apply variable"]').click();
+    await pick("size");
+    await expect.poll(async () => (await props("Hero")).width).toBe("$size");
+    await expect.poll(() => width("Hero")).toBe(200);
+    expect(await section("Layout").locator('[data-variable-chip="size"]').count()).toBe(1);
+    // The text follows "label", and is as wide as "Hello there" (wider than "Plain").
+    await select("Caption");
+    const before = await width("Caption");
+    await section("Typography").getByRole("button", { name: "Apply variable to the text" }).click();
+    expect(await page.getByRole("menuitem", { name: "4u" }).count()).toBe(0);
+    await pick("label");
+    await expect.poll(async () => (await props("Caption")).content).toBe("$label");
+    await expect.poll(() => width("Caption")).toBeGreaterThan(before * 1.5);
+    expect(await section("Typography").locator('[data-variable-chip="label"]').count()).toBe(1);
+    // The font follows "serif".
+    await section("Typography").locator("[data-font-row]").hover();
+    await section("Typography").getByRole("button", { name: "Apply variable to the font" }).click();
+    await pick("serif");
+    await expect.poll(async () => (await props("Caption")).fontFamily).toBe("$serif");
+    // Detached, the text keeps what it said.
+    const chip = section("Typography").locator('[data-variable-chip="label"]');
+    await chip.hover();
+    await chip.locator('button[aria-label="Detach variable"]').click();
+    await expect.poll(async () => (await props("Caption")).content).toBe("Hello there");
+    const box = (await page.locator("[data-props]").boundingBox())!;
+    writeFileSync(join(here, ".cache", "text-variables.png"), await page.screenshot({ clip: { x: box.x, y: box.y, width: box.width, height: Math.min(box.height, 760) } }));
   });
 });

@@ -367,12 +367,14 @@ export function PropertiesPanel() {
               disabled={isText && growth === "auto"}
               value={shared(ids, (id) => sizeNum((byId.get(id)?.props ?? store.propsOf(doc, id)).width, boxOf(id).w))}
               onCommit={(width) => set(ids, isText && growth === "auto" ? { width, textGrowth: "fixed-width" } : { width })}
+              variable={numberBind(node, ids, "width")}
             />
             <NumberField
               lead="H"
               disabled={isText && growth !== "fixed-width-height"}
               value={shared(ids, (id) => sizeNum((byId.get(id)?.props ?? store.propsOf(doc, id)).height, boxOf(id).h))}
               onCommit={(height) => set(ids, { height })}
+              variable={numberBind(node, ids, "height")}
             />
             <Check2 label="Fill Width" checked={sizeIs(p.width, "fill_container")} onChange={(v) => set(ids, { width: v ? "fill_container" : Math.round(box.w) })} />
             <Check2 label="Fill Height" checked={sizeIs(p.height, "fill_container")} onChange={(v) => set(ids, { height: v ? "fill_container" : Math.round(box.h) })} />
@@ -796,6 +798,9 @@ function Stroke({ node, ids }: { node: TreeNode; ids: string[] }) {
 function Typography({ node, ids }: { node: TreeNode; ids: string[] }) {
   const p = node.props;
   const family = typeof p.fontFamily === "string" ? p.fontFamily : "Inter";
+  const stringBind = (key: "fontFamily" | "content"): Bind => ({ raw: p[key], node: node.id, type: "string", apply: (v) => set(ids, { [key]: String(v) } as never) });
+  const familyBind = stringBind("fontFamily");
+  const contentBind = stringBind("content");
   const italic = p.fontStyle === "italic";
   const weight = typeof p.fontWeight === "string" && p.fontWeight.startsWith("$") ? undefined : weightOf(p.fontWeight);
   // The family's styles ("400", "700i", …) as weight choices, upright then italic.
@@ -807,8 +812,20 @@ function Typography({ node, ids }: { node: TreeNode; ids: string[] }) {
   });
   if (current && !styles.includes(current)) options.push({ value: current, label: `${WEIGHT_NAMES[weight!] ?? weight}${italic ? " Italic" : ""}` });
   return (
-    <Section title="Typography">
-      <FontPicker value={family} onChange={(fontFamily) => set(ids, { fontFamily })} />
+    <Section
+      title="Typography"
+      // The text itself can follow a string variable (a label written once, used everywhere).
+      action={!refName(p.content) && <ApplyVariable bind={contentBind} label="Apply variable to the text" />}
+    >
+      {refName(p.content) && <VariableChip bind={contentBind} lead="T" title="Text" />}
+      {refName(p.fontFamily) ? (
+        <VariableChip bind={familyBind} lead="F" title="Font" />
+      ) : (
+        <div data-font-row className="group/font flex items-center gap-1 [&>*:first-child]:min-w-0 [&>*:first-child]:flex-1">
+          <FontPicker value={family} onChange={(fontFamily) => set(ids, { fontFamily })} />
+          <ApplyVariable bind={familyBind} label="Apply variable to the font" className="hidden group-hover/font:flex data-[state=open]:flex" />
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-[6px]">
         <Dropdown value={current} options={options} onChange={(s) => set(ids, { fontWeight: String(parseInt(s, 10)), fontStyle: s.endsWith("i") ? "italic" : null } as never)} />
         <NumberField lead="Aa" title="Font size" value={shown(p.fontSize, 14)} onCommit={(fontSize) => set(ids, { fontSize: Math.max(1, fontSize) })} variable={numberBind(node, ids, "fontSize")} />
