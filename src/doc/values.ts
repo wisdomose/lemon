@@ -71,7 +71,8 @@ export function withTheme(vars: Vars, theme: Theme | undefined): Vars {
 /** Replaces a "$name" reference with the variable's value; other values pass through. */
 export function resolve<T>(value: T, vars: Vars): T | VariableValue {
   if (typeof value === "string" && value.startsWith("$")) {
-    const v = vars[value.slice(1)];
+    // Only the document's own variables: "$constructor" isn't one.
+    const v = Object.hasOwn(vars, value.slice(1)) ? vars[value.slice(1)] : undefined;
     if (v === undefined) throw new ValueError(`Unknown variable "${value}". Define it with SetVariables.`);
     return v;
   }
@@ -85,6 +86,19 @@ export function resolveOr<T, F>(value: T, vars: Vars, fallback: F): T | Variable
   } catch {
     return fallback;
   }
+}
+
+/**
+ * What a text node's `content` shows. Content that is a "$name" of one of the document's variables
+ * shows its value; anything else is the text itself, "$" and all: prices ("$49/month", "$9,870") and
+ * other text that happens to start with "$". A "$" then a digit is always text, even where a variable
+ * has a name like "4" (a spacing scale's), since that is how money is written.
+ */
+export function contentText(content: unknown, vars: Vars): string {
+  if (typeof content !== "string") return content === undefined || content === null ? "" : String(content);
+  const name = content.startsWith("$") ? content.slice(1) : "";
+  if (!name || /^\d/.test(name) || !Object.hasOwn(vars, name)) return content;
+  return String(vars[name]);
 }
 
 export function isVarRef(value: unknown): boolean {

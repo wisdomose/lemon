@@ -53,6 +53,7 @@ export default defineConfig({
           index: join(import.meta.dirname, "src/main/index.ts"),
           connector: join(import.meta.dirname, "src/mcp/connector.ts"),
           "script-worker": join(import.meta.dirname, "src/main/script-worker.ts"),
+          "index-worker": join(import.meta.dirname, "src/main/index-worker.ts"),
         },
       },
     },

@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import { addThread, reply, setResolved, threads, type CommentThread } from "../../doc/comments.js";
 import * as docStore from "../../doc/store.js";
 import { sendPrompt } from "../agent/chat.js";
-import { follow, schedule, toScreen, view } from "../canvas/canvas.js";
+import { follow, schedule, toScreen, view, wheelOnCanvas } from "../canvas/canvas.js";
 import { bridge, currentScene, doc, edit } from "../scene.js";
 import { store, useEditor } from "../store.js";
 import { Island, cx } from "../ui/kit.js";
@@ -48,10 +48,17 @@ function pinAt(t: { node?: string; x: number; y: number }): { x: number; y: numb
  * Something kept at a place on the page (a pin, or its thread beside it): moved by the canvas as it
  * draws, in the same frame, so it never trails panning or zooming.
  */
-function Pinned({ to, dx = 0, dy = 0, className, children }: { to: { node?: string; x: number; y: number }; dx?: number; dy?: number; className?: string; children: ReactNode }) {
+function Pinned({ to, dx = 0, dy = 0, className, wheelPans, children }: { to: { node?: string; x: number; y: number }; dx?: number; dy?: number; className?: string; wheelPans?: boolean; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const target = useRef(to);
   target.current = to;
+  // A pin slides under the pointer as the canvas scrolls: the wheel over it goes on scrolling the canvas.
+  useEffect(() => {
+    const el = box.current;
+    if (!wheelPans || !el) return;
+    el.addEventListener("wheel", wheelOnCanvas, { passive: false });
+    return () => el.removeEventListener("wheel", wheelOnCanvas);
+  }, [wheelPans]);
   useLayoutEffect(
     () =>
       follow(() => {
@@ -244,7 +251,7 @@ export function CommentLayer() {
         const isOpen = open === t.id;
         return (
           <div key={t.id} className="contents">
-            <Pinned to={t}>
+            <Pinned to={t} wheelPans>
               <button type="button" data-comment-ui title={t.messages.at(-1)?.text} onClick={() => (isOpen ? store.set({ commentOpen: null }) : openThread(t))} className="block rounded-full">
                 <PinMark name={t.messages[0]?.author ?? me} />
               </button>

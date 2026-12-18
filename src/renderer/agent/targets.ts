@@ -10,7 +10,7 @@ import type { Scene } from "../scene.js";
 
 export function targetPoint(t: Target, s: Scene): { x: number; y: number } | undefined {
   if ("id" in t) return s.boxes.get(t.id);
-  if (t.parent === ROOT_ID) return t.at ?? emptySpot(s.tree, s.boxes);
+  if (t.parent === ROOT_ID || t.parent === s.tree.id) return t.at ?? emptySpot(s.tree, s.boxes);
   const parent = findNode(s.tree, t.parent);
   const pb = s.boxes.get(t.parent);
   if (!parent || !pb) return undefined;

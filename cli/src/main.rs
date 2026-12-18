@@ -3,6 +3,18 @@
 //! The engine (layout, drawing, the sandbox, the agents) is Lemon's own TypeScript, run beside this
 //! program (see host.rs), so a design made here is the same as one made in the app.
 
+/// Every result line goes through this rather than std's `println!`, which panics once the reader of
+/// stdout has gone (`lemon inspect big.pen | head`): see `ui::out`. Defined before the modules, so it is
+/// the `println!` of all of them.
+macro_rules! println {
+    () => {
+        $crate::ui::out(format_args!(""))
+    };
+    ($($arg:tt)*) => {
+        $crate::ui::out(format_args!($($arg)*))
+    };
+}
+
 mod app;
 mod connect;
 mod host;
@@ -259,6 +271,11 @@ fn main() {
             1
         }
     };
+    quit(code);
+}
+
+/// Stops the engine, if it was started, and leaves.
+fn quit(code: i32) -> ! {
     if let Some(h) = HOST.get() {
         h.shutdown();
     }

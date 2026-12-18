@@ -26,6 +26,7 @@ export async function run(doc: Y.Doc, script: string) {
 
 /** Puts a node tree into `doc` as given, keeping its ids (so a test can name nodes), last under `parent`. */
 export function put(doc: Y.Doc, spec: PenNode, parent: string = ROOT_ID): string {
+  if (parent === ROOT_ID && spec.type !== "page") parent = store.ensurePage(doc);
   const siblings = store.childIds(doc, parent);
   const last = siblings.length ? (store.nodesOf(doc).get(siblings.at(-1)!)!.get("order") as string) : null;
   return store.insertAsIs(doc, parent, spec, generateKeyBetween(last, null));

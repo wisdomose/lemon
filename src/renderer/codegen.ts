@@ -1,5 +1,5 @@
 // The selection as HTML with CSS or Tailwind classes (the page's boxes give sizes and places).
-import { resolveOr, colorOf, withTheme, type RGBA } from "../doc/values.js";
+import { resolveOr, colorOf, contentText, withTheme, type RGBA } from "../doc/values.js";
 import type { NodeProps, TreeNode, Vars } from "../doc/schema.js";
 import { kindOf, type Box } from "../layout/layout.js";
 import { iconPathData, ICON_GRID, ICON_LINE } from "../render/icons.js";
@@ -244,7 +244,7 @@ function build(node: TreeNode, vars: Vars, boxes: Map<string, Box>, parent: { bo
       css["justify-content"] = p.textAlignVertical === "middle" ? "center" : "flex-end";
     }
     css["white-space"] = p.textGrowth === "auto" ? "pre" : "pre-wrap";
-    el.text = String(p.content ?? "");
+    el.text = contentText(p.content, vars);
     if (p.href) el.tag = "a";
     return el;
   }

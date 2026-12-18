@@ -10,6 +10,7 @@ import type { ProviderDraft, ProviderRecord } from "../agent/providers.js";
 import { BUILT_IN_PROVIDERS, builtInProvider } from "../agent/providers.js";
 import { DEFAULT_IMAGE_SERVER, type ImageSettings } from "../agent/image-gen.js";
 import type { FontFace } from "../text/fonts.js";
+import type { MeasuredText } from "../text/paragraph.js";
 import type { FileInfo, Notice, StartPrompt } from "../main/editor.js";
 import type { FileCard } from "../main/files.js";
 import type { WorkspaceFile } from "../main/workspace.js";
@@ -24,6 +25,23 @@ import { PRODUCT } from "../product.js";
 
 export interface Bridge {
   docState(): Promise<Uint8Array>;
+  /** The document's text as the host measured it while this window started (empty for small files). */
+  measuredText?(): Promise<MeasuredText>;
+  /**
+   * Page `id`'s records, as an update, when this window doesn't have them yet (a big document comes a
+   * page at a time); null when it has them.
+   */
+  loadPage?(id: string): Promise<Uint8Array | null>;
+  /** A file too big to read whole (doc/on-demand.ts): its pages and what each one's nodes cover; null for others. */
+  huge?(): Promise<{ pages: { id: string; box: { x: number; y: number; w: number; h: number } | null }[] } | null>;
+  /**
+   * This window shows `view` of page `page` (a huge file): what is there, and around it in `rect`, is
+   * read into the document. Resolves, once it is, to boxes (x, y, w, h each) standing for what of
+   * `rect` the document still doesn't hold.
+   */
+  showPart?(page: string, rect: { x: number; y: number; w: number; h: number }, view?: { x: number; y: number; w: number; h: number }): Promise<Float32Array>;
+  /** The boxes standing for what of `rect` the document doesn't hold, at once. */
+  ghosts?(page: string, rect: { x: number; y: number; w: number; h: number }): Promise<Float32Array>;
   onDocUpdate(fn: (update: Uint8Array) => void): void;
   /** Sends a change made in this window to the host's document. */
   pushDocUpdate(update: Uint8Array): void;
@@ -40,6 +58,8 @@ export interface Bridge {
   onAgentEvent(fn: (e: TaggedEvent, runId?: string) => void): void;
   /** An outside agent points the person at elements (its MCP highlight tool). */
   onHighlight(fn: (h: { ids: string[]; note?: string; who: string }) => void): void;
+  /** How opening the file is going, while the window waits for it (a huge file's first opening takes minutes). */
+  onOpening?(fn: (what: string) => void): void;
   canRunAgent: boolean;
   /** Whether Claude Code is signed in on this computer, and as whom. */
   claudeStatus(): Promise<{ loggedIn: boolean; email?: string; plan?: string }>;

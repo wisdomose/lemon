@@ -3,6 +3,13 @@
 //
 // Usage:
 //   ./node_modules/.bin/tsx scripts/bench-design.ts --dir <design-dir> [--baseline <json-file>] [--json [<out-file>]] [--quick]
+//
+// Any design: --files a.pen,b.pen benchmarks those files of --dir (the edit suite on the first).
+//
+// The 10,000-screen design (scripts/screens-design.ts), made in .cache/bench on the first run:
+//   npm run bench:10k                       (on Linux without a display: xvfb-run -a npm run bench:10k)
+//   npm run bench:10k-pages                 10 pages of 10,000 screens each (the first page shown)
+//   tsx scripts/bench-design.ts --screens 2000 [--pages 4]   (any number of screens and pages)
 import { spawn } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,15 +19,18 @@ import * as Y from "yjs";
 import { createEngine, type Engine } from "../src/engine.js";
 import { GoogleFonts } from "../src/text/google-fonts.js";
 import { assetLookup } from "../src/doc/assets.js";
-import { fileText, readFile } from "../src/doc/file.js";
+import { fileTextParts, fillMeta, parsePen, readPictures } from "../src/doc/file.js";
+import { WINDOW_COPY_RECORDS, WindowCopy, windowShare } from "../src/doc/window-copy.js";
+import { PersonChange } from "../src/doc/live.js";
 import { IncrementalTree, changedRecords } from "../src/doc/incremental.js";
 import { picturesBeside } from "../src/doc/picture-files.js";
 import type { TreeNode, Vars } from "../src/doc/schema.js";
-import { getVars } from "../src/doc/store.js";
+import { getVars, insertBatch, insertBatchSteps, pageIds, setCurrentPage } from "../src/doc/store.js";
 import * as layoutMod from "../src/layout/layout.js";
 import type { FontFace } from "../src/text/fonts.js";
 import { sceneBounds, type BoundsCache } from "../src/render/damage.js";
 import { screenshot } from "../src/render/screenshot.js";
+import { BENCH_DIR, ensureScreensDesign } from "./screens-design.js";
 
 interface FrameStats {
   frames: number;
@@ -48,6 +58,17 @@ interface NodeBench {
     boundsMs: number;
     openTotalMs: number;
     encodedMB: number;
+    /** A big file with pages: the window gets its share (readFileMs) before the whole document is made (this long after). */
+    wholeDocMs?: number;
+    windowRecords?: number;
+  };
+  /** A big file with pages: showing another page for the first time. */
+  pageSwitch?: {
+    loadMs: number;
+    applyMs: number;
+    treeMs: number;
+    layoutMs: number;
+    totalMs: number;
   };
   export: {
     singleFrameId: string;
@@ -112,6 +133,12 @@ const { values } = parseArgs({
     baseline: { type: "string" },
     json: { type: "string" },
     quick: { type: "boolean", default: false },
+    // Comma-separated .pen names in --dir: benchmarks only these (node and window), runs the edit suite
+    // on the first, and exports a stratified sample instead of every frame.
+    files: { type: "string" },
+    // The generated N-screen design instead of --dir/--files (made in .cache/bench if not there yet).
+    screens: { type: "string" },
+    pages: { type: "string" },
   },
   strict: false,
 });
@@ -120,11 +147,17 @@ const { values } = parseArgs({
 const rawArgv = process.argv.slice(2);
 const bareJsonFlag = rawArgv.includes("--json") && (typeof values.json !== "string" || values.json.startsWith("--"));
 
-if (!values.dir || typeof values.dir !== "string") throw new Error("--dir <design-dir> is required");
+const screensFile = typeof values.screens === "string" ? ensureScreensDesign({ screens: Number(values.screens), pages: Number(values.pages ?? 1) }) : undefined;
+if (screensFile) {
+  values.dir = BENCH_DIR;
+  values.files = basename(screensFile);
+}
+if (!values.dir || typeof values.dir !== "string") throw new Error("--dir <design-dir> or --screens <n> is required");
 
 const designDir = resolve(values.dir);
 const here = resolve(import.meta.dirname, "..");
 const quick = Boolean(values.quick);
+const only = typeof values.files === "string" ? values.files.split(",").filter(Boolean) : undefined;
 const ms = (t0: number) => +(performance.now() - t0).toFixed(2);
 const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
 
@@ -249,18 +282,50 @@ async function benchNodeFile(engine: Engine, filePath: string): Promise<{
   editTarget: ReturnType<typeof findEditableTarget>;
 }> {
   const fileName = basename(filePath);
-  const raw = readFileSync(filePath, "utf8");
-  const sizeMB = +(Buffer.byteLength(raw) / 2 ** 20).toFixed(2);
+  // As the app reads it (main/editor.ts): bytes (a huge board's file is longer than a string can be).
+  const raw = readFileSync(filePath);
+  const sizeMB = +(raw.byteLength / 2 ** 20).toFixed(2);
   const reader = picturesBeside(() => filePath);
 
   const mainDoc = new Y.Doc();
   const tRead = performance.now();
-  readFile(raw, mainDoc, reader);
-  const readFileMs = ms(tRead);
-
-  const tEnc = performance.now();
-  const encoded = Y.encodeStateAsUpdate(mainDoc);
-  const encodeStateMs = ms(tEnc);
+  const parts = parsePen(raw);
+  // A big file with pages: the window's share is made first, from the file, and the whole document after.
+  const paged = parts.records >= WINDOW_COPY_RECORDS && parts.children.filter((c) => c.type === "page").length > 1;
+  let copy: WindowCopy | undefined;
+  let encoded: Uint8Array;
+  let encodeStateMs: number;
+  let readFileMs: number;
+  let wholeDocMs: number | undefined;
+  if (paged) {
+    const { page, keep } = windowShare(parts.children);
+    copy = WindowCopy.ahead(new PersonChange(0), page, (d) => {
+      for (const _ of insertBatchSteps(d, parts.children, keep)) void _;
+      fillMeta(d, parts);
+    });
+    readFileMs = ms(tRead);
+    const tEnc = performance.now();
+    encoded = copy.state();
+    encodeStateMs = ms(tEnc);
+    const tWhole = performance.now();
+    mainDoc.transact(() => {
+      insertBatch(mainDoc, parts.children);
+      fillMeta(mainDoc, parts);
+    });
+    readPictures(mainDoc, parts, reader);
+    copy.attach(mainDoc);
+    wholeDocMs = ms(tWhole);
+  } else {
+    mainDoc.transact(() => {
+      insertBatch(mainDoc, parts.children);
+      fillMeta(mainDoc, parts);
+    });
+    readPictures(mainDoc, parts, reader);
+    readFileMs = ms(tRead);
+    const tEnc = performance.now();
+    encoded = Y.encodeStateAsUpdate(mainDoc);
+    encodeStateMs = ms(tEnc);
+  }
 
   const winDoc = new Y.Doc();
   const incTree = new IncrementalTree(winDoc);
@@ -290,6 +355,30 @@ async function benchNodeFile(engine: Engine, filePath: string): Promise<{
 
   const openTotalMs = +(readFileMs + encodeStateMs + applyStateMs + treeBuildMs + fontsEnsureMs + layoutMs + boundsMs).toFixed(2);
 
+  // Another page, shown for the first time: its records come from the copy, the tree and layout follow.
+  let pageSwitch: NodeBench["pageSwitch"];
+  const otherPage = paged ? pageIds(winDoc)[1] : undefined;
+  if (copy && otherPage) {
+    const t0 = performance.now();
+    const update = copy.loadPage(otherPage);
+    const loadMs = ms(t0);
+    const tA = performance.now();
+    if (update) Y.applyUpdate(winDoc, update, "page-arrived");
+    winDoc.transact(() => setCurrentPage(winDoc, otherPage));
+    const applyMs = ms(tA);
+    const tT = performance.now();
+    const pageTree = incTree.build();
+    const treeMs = ms(tT);
+    await engine.fonts.ensure(layoutMod.facesUsed(pageTree, vars));
+    const tL = performance.now();
+    runLayoutCompat(pageTree, vars, engine, reuse);
+    const pageLayoutMs = ms(tL);
+    pageSwitch = { loadMs, applyMs, treeMs, layoutMs: pageLayoutMs, totalMs: ms(t0) };
+    // Back to the first page for the rest.
+    winDoc.transact(() => setCurrentPage(winDoc, pageIds(winDoc)[0]!));
+    incTree.build();
+  }
+
   // Export benchmarks
   const assets = assetLookup(mainDoc);
   const pop = findPopulatedFrame(tree, boxes);
@@ -305,7 +394,7 @@ async function benchNodeFile(engine: Engine, filePath: string): Promise<{
 
   let allMs = stratifiedMs;
   let allCount = strat.length;
-  if (!(quick && fileName === "user-deck-management.pen")) {
+  if (!only && !(quick && fileName === "user-deck-management.pen")) {
     if (tree.children.length === strat.length) {
       allMs = stratifiedMs;
       allCount = strat.length;
@@ -318,7 +407,10 @@ async function benchNodeFile(engine: Engine, filePath: string): Promise<{
   }
 
   const tSave = performance.now();
-  fileText(mainDoc);
+  // Piece by piece, as the app writes it (the whole text of a huge board is longer than a string can be).
+  let saved = 0;
+  for (const piece of fileTextParts(mainDoc)) saved += piece.length;
+  void saved;
   const fileTextMs = ms(tSave);
 
   return {
@@ -336,7 +428,9 @@ async function benchNodeFile(engine: Engine, filePath: string): Promise<{
         boundsMs,
         openTotalMs,
         encodedMB: +(encoded.byteLength / 2 ** 20).toFixed(2),
+        ...(wholeDocMs !== undefined ? { wholeDocMs, windowRecords: copy!.stats().records } : {}),
       },
+      ...(pageSwitch ? { pageSwitch } : {}),
       export: {
         singleFrameId: singleId,
         singlePngMs,
@@ -817,14 +911,20 @@ async function main() {
     .sort((a, b) => (a === "user-deck-management.pen" ? -1 : b === "user-deck-management.pen" ? 1 : a.localeCompare(b)));
 
   const quickSet = new Set(["user-deck-management.pen", "hit-the-mole.pen", "enhanced-decks.pen"]);
-  const nodeFiles = quick ? allFiles.filter((f) => quickSet.has(f)) : allFiles;
+  const nodeFiles = only ?? (quick ? allFiles.filter((f) => quickSet.has(f)) : allFiles);
 
   // Pre-flight font check: ensure every font used across target .pen files is cached in .cache/fonts
   const neededFaces = new Map<string, FontFace>();
   for (const f of nodeFiles) {
     const filePath = join(designDir, f);
+    // What the window starts with (a big file with pages: its first page and components).
+    const parts = parsePen(readFileSync(filePath));
+    const keep = parts.records >= WINDOW_COPY_RECORDS ? windowShare(parts.children).keep : undefined;
     const doc = new Y.Doc();
-    readFile(readFileSync(filePath, "utf8"), doc);
+    doc.transact(() => {
+      for (const _ of insertBatchSteps(doc, parts.children, keep)) void _;
+      fillMeta(doc, parts);
+    });
     const tree = new IncrementalTree(doc).build();
     const vars = getVars(doc);
     for (const face of layoutMod.facesUsed(tree, vars)) {
@@ -844,12 +944,14 @@ async function main() {
     metaByFile.set(f, { focusBox: res.focusBox, editTarget: res.editTarget });
     if (!bareJsonFlag) {
       console.log(
-        `[node] ${f}: open=${res.bench.open.openTotalMs}ms (read=${res.bench.open.readFileMs}, layout=${res.bench.open.layoutMs}, bounds=${res.bench.open.boundsMs}), export(${res.bench.export.allCount})=${res.bench.export.allMs}ms, save=${res.bench.save.fileTextMs}ms`,
+        `[node] ${f}: open=${res.bench.open.openTotalMs}ms (read=${res.bench.open.readFileMs}, layout=${res.bench.open.layoutMs}, bounds=${res.bench.open.boundsMs}), export(${res.bench.export.allCount})=${res.bench.export.allMs}ms, save=${res.bench.save.fileTextMs}ms${res.bench.open.wholeDocMs !== undefined ? `, wholeDoc=${res.bench.open.wholeDocMs}ms` : ""}${res.bench.pageSwitch ? `, pageSwitch=${res.bench.pageSwitch.totalMs}ms (load=${res.bench.pageSwitch.loadMs}, apply=${res.bench.pageSwitch.applyMs}, tree=${res.bench.pageSwitch.treeMs}, layout=${res.bench.pageSwitch.layoutMs})` : ""}`,
       );
     }
   }
 
-  const electronFiles = quick
+  const electronFiles = only
+    ? only
+    : quick
     ? ["user-deck-management.pen", "hit-the-mole.pen"]
     : ["user-deck-management.pen", "enhanced-decks.pen", "hit-the-mole.pen", "live-chat.pen", "install-and-phone-setup.pen"];
 
@@ -863,7 +965,7 @@ async function main() {
       filePath,
       meta?.focusBox,
       meta?.editTarget,
-      f === "user-deck-management.pen",
+      only ? f === only[0] : f === "user-deck-management.pen",
       port++,
       !bareJsonFlag,
     );

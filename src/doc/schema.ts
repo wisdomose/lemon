@@ -1,4 +1,4 @@
-// The shape of a document: Pen's .pen schema (version 2.21), property for property. A node in memory
+// The shape of a document: Pen's .pen schema (version 2.28), property for property. A node in memory
 // carries exactly the properties it has in the file, under the same names, so a file reads and saves
 // without losing anything — including properties this version doesn't draw yet.
 //
@@ -7,7 +7,9 @@
 // the agent's scripts and the file.
 
 export type NodeType =
+  | "page"
   | "frame"
+  | "variants"
   | "group"
   | "rectangle"
   | "ellipse"
@@ -23,7 +25,9 @@ export type NodeType =
   | "browser"
   | "ref";
 export const NODE_TYPES: readonly NodeType[] = [
+  "page",
   "frame",
+  "variants",
   "group",
   "rectangle",
   "ellipse",
@@ -40,8 +44,12 @@ export const NODE_TYPES: readonly NodeType[] = [
   "ref",
 ];
 
-/** Only frames and groups have children of their own (a ref shows its component's). */
-export const canHaveChildren = (type: NodeType | undefined) => type === "frame" || type === "group";
+/**
+ * Only pages, frames, groups and variants have children of their own (a ref shows its component's).
+ * A page is the root of one canvas: a child of the document with only a name and its children. A
+ * `variants` node is a frame holding the variants of one component (see `reusable`).
+ */
+export const canHaveChildren = (type: NodeType | undefined) => type === "frame" || type === "group" || type === "page" || type === "variants";
 
 /** A variable reference: "$name". */
 export type Variable = string;
@@ -165,8 +173,14 @@ export interface NodeProps {
   name?: string;
   /** What the node is for, in words (Pen uses it to describe components). */
   context?: string;
-  /** A component: other places can show it through `ref` nodes. */
-  reusable?: boolean;
+  /**
+   * A component: other places can show it through `ref` nodes. On a `variants` node, its axes and
+   * their values ({ size: ["sm", "lg"] }, the first being the default); on a variant inside one, the
+   * value it has on each axis ({ size: "lg" }; an axis left out matches every value).
+   */
+  reusable?: boolean | Record<string, string | string[]>;
+  /** On a ref to a `variants` node: the variant it shows, by axis (an axis left out takes its first value). */
+  variant?: Record<string, string>;
   /** Theme values for this node and everything inside it. */
   theme?: Theme;
   /** False hides the node (and takes it out of layout). */
@@ -321,8 +335,17 @@ export type Transition =
   | "push-up"
   | "push-down";
 
-/** The page itself (Pen's `document`): the parent of every top-level node. Never stored as a record. */
+/**
+ * The document itself (Pen's `document`): the parent of the pages. Never stored as a record. A node
+ * is "top level" when its parent is a page: the canvas shows one page at a time (store.currentPage).
+ */
 export const ROOT_ID = "document";
+/** The id Pen gives the page of a new document, and the page an older file's nodes are put on. */
+export const FIRST_PAGE_ID = "page";
+export const FIRST_PAGE_NAME = "Page 1";
+
+/** Whether a tree node is the root of a canvas: a page, or the document (whose canvas shows all pages). */
+export const isCanvasRoot = (n: { id: string; type: NodeType } | undefined) => !!n && (n.type === "page" || n.id === ROOT_ID);
 
 export interface TreeNode {
   id: string;
@@ -366,7 +389,7 @@ export type Themes = Record<string, string[]>;
 export type Vars = Record<string, VariableValue>;
 
 /** The .pen version this writes. */
-export const PEN_VERSION = "2.21";
+export const PEN_VERSION = "2.28";
 
 /** The file's top level: everything but `children`. */
 export interface PenDocument {

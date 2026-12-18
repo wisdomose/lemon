@@ -3,7 +3,7 @@
 
 use base64::Engine;
 use serde_json::Value;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -35,6 +35,26 @@ pub fn yellow(s: &str) -> String {
 }
 pub fn lemon(s: &str) -> String {
     paint("38;5;220", s)
+}
+
+/// A line of the result, on stdout (main.rs's `println!`). When whatever reads it stops early (`| head`,
+/// `| grep -m1`), there is no one left to tell: stop quietly, as other command-line tools do, instead of
+/// std's panic over the broken pipe.
+pub fn out(line: std::fmt::Arguments) {
+    let mut stdout = std::io::stdout().lock();
+    let written = stdout.write_fmt(line).and_then(|_| stdout.write_all(b"\n"));
+    match written {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {
+            drop(stdout);
+            crate::quit(0)
+        }
+        Err(e) => {
+            drop(stdout);
+            eprintln!("{} couldn't write the result: {e}", red("error:"));
+            crate::quit(1)
+        }
+    }
 }
 
 /// A line about what is happening (stderr, so stdout stays the result).

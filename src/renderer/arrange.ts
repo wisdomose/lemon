@@ -20,7 +20,7 @@
 import type * as Y from "yjs";
 import * as docStore from "../doc/store.js";
 import { nodeAsPen } from "../doc/file.js";
-import { ROOT_ID, type PenNode, type TreeNode } from "../doc/schema.js";
+import { isCanvasRoot, type PenNode, type TreeNode } from "../doc/schema.js";
 import type { Box } from "../layout/layout.js";
 import { type Laid } from "./canvas/pick.js";
 import { flows, frameAt, originIn } from "./canvas/place.js";
@@ -42,7 +42,7 @@ export interface Clip {
 /** Nodes the person can move about: their own records (not parts of an instance or a script's output). */
 function movable(doc: Y.Doc, id: string): boolean {
   const rec = docStore.nodesOf(doc).get(id);
-  return id !== ROOT_ID && !!rec && !rec.has("replaces");
+  return !!rec && rec.get("type") !== "page" && !rec.has("replaces");
 }
 
 /** The selection's movable nodes in the document's order (bottom to top), parents before children dropped. */
@@ -180,7 +180,7 @@ export function duplicateNodes(doc: Y.Doc, s: Laid, ids: string[]): string[] {
     let spot: { x: number; y: number } | undefined;
     const pid = up.get(id)?.id ?? docStore.parentOf(doc, id);
     const type = byId.get(id)?.type ?? docStore.typeOf(doc, id);
-    if (pid === ROOT_ID && type === "frame" && box) {
+    if (docStore.isTopParent(doc, pid) && type === "frame" && box) {
       spot = besideFree(box, taken);
       taken.push({ ...box, ...spot });
     }
@@ -238,7 +238,7 @@ export function pasteNodes(doc: Y.Doc, s: Laid, clip: Clip, selection: string[],
   } else if (first) parent = up.get(first)!;
   // Into a frame (not beside the copied node itself): centred in it.
   let shift = { x: 0, y: 0 };
-  const into = parent.id !== ROOT_ID && !(here && first && clip.ids.includes(first));
+  const into = !isCanvasRoot(parent) && !(here && first && clip.ids.includes(first));
   if (into) {
     const pb = s.boxes.get(parent.id)!;
     shift = { x: pb.x + (pb.w - all.w) / 2 - all.x, y: pb.y + (pb.h - all.h) / 2 - all.y };

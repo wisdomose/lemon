@@ -5,11 +5,12 @@
 // and when the tab closes. A new file goes to the Drafts folder on its first change. The file's
 // picture for the Dashboard is redrawn a little after the saves stop, and on close.
 import { app, dialog, type BaseWindow, type WebContentsView } from "electron";
-import { appendFileSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import * as Y from "yjs";
 import { LOAD_ORIGIN, PersonChange, REPAIR, agentClientId, repairTree, touchesTree } from "../doc/live.js";
+import { getVars, insertBatch, insertBatchSteps, nodesOf, onlyView, pageIds } from "../doc/store.js";
 import { PRODUCT } from "../product.js";
 import type { Engine } from "../engine.js";
 import type { Sandbox } from "../sandbox/sandbox.js";
@@ -21,7 +22,7 @@ import { runTeam, type TaggedEvent } from "../agent/team.js";
 import type { ServerSignIns } from "../agent/mcp-servers.js";
 import { resolveProviderModel } from "./provider-store.js";
 import { thumbnail } from "../render/thumbnail.js";
-import { EXT, addRecent, displayName, isDraft, newDraftPath, readPenAsync, withoutExt, writePen, writePenAsync, writeThumb, writeThumbAsync } from "./files.js";
+import { EXT, addRecent, displayName, isDraft, newDraftPath, readPenParts, withoutExt, writePen, writePenAsync, writeThumb, writeThumbAsync } from "./files.js";
 import { PICTURES_SAVED, assetsOf, setPictureReader } from "../doc/assets.js";
 import { pictureFile, picturesBeside } from "../doc/picture-files.js";
 import { page, reachable, type FileTab, type TabInfo } from "./shell.js";
@@ -29,9 +30,20 @@ import { BrowserPages } from "./browser-pages.js";
 import { Scripts } from "./scripts.js";
 import { Comments } from "./comments.js";
 import { Debounced, UpdateBatcher } from "./coalesce.js";
+import { IncrementalTree } from "../doc/incremental.js";
+import { measureAhead } from "../text/measure-ahead.js";
+import { PAGE_LOAD, WINDOW_COPY_RECORDS, WindowCopy, windowShare } from "../doc/window-copy.js";
+import { fillMeta, readPictures, type PenParts } from "../doc/file.js";
+import type { MeasuredText } from "../text/paragraph.js";
+import { LOADING, OnDemand, type Rect } from "../doc/on-demand.js";
+import { FileSource, indexFile, isHuge, keepIndex, memoryCap, writeHuge } from "./huge-file.js";
 
 /** How long after a change the file is written. */
 const SAVE_AFTER_MS = 1000;
+/** A huge file (doc/on-demand.ts) is written afresh each time, gigabytes of it: not as often. */
+const HUGE_SAVE_AFTER_MS = Number(process.env.LEMON_HUGE_SAVE_MS) || 30_000;
+/** How often a huge file's memory use is looked at (against the cap: main/huge-file.ts). */
+const MEMORY_EVERY_MS = 3000;
 /** How long after the last save the file's picture is redrawn. */
 const THUMB_AFTER_MS = 3000;
 /** Changes go to the window at most once a frame, merged. */
@@ -117,6 +129,9 @@ export class Editor implements FileTab {
   readonly view: WebContentsView;
   /** Resolves once the initial document load & hydration completes (parallel with renderer boot). */
   readonly ready: Promise<void>;
+  /** Resolves once the window can have the document: a big file's window gets its share before the whole document is made. */
+  readonly windowReady: Promise<void>;
+  private windowIsReady!: () => void;
   /** The live pages of the file's browser nodes. */
   readonly pages: BrowserPages;
   /** The file's script nodes, run beside it. */
@@ -127,6 +142,16 @@ export class Editor implements FileTab {
   readonly fromWindow: PersonChange;
   /** Changes on their way to the window. */
   private readonly toWindow: UpdateBatcher;
+  /** What the window has of a big document (its pages so far); undefined when it has all of it. */
+  private copy: WindowCopy | undefined;
+  /** A file too big to read whole: what of it the document holds (doc/on-demand.ts). */
+  private od: OnDemand | undefined;
+  private odSource: FileSource | undefined;
+  /** The part of a page the window shows (a huge file reads what is there). */
+  private odView: { page: string; rect: Rect; view?: Rect | undefined } | undefined;
+  private memoryTimer: NodeJS.Timeout | undefined;
+  /** A huge file's index being kept after a save. */
+  private keeping: Promise<void> | undefined;
   /** Following the document once its changes pause: live pages, scripts, saving. */
   private readonly settled: Debounced;
   path: string | null;
@@ -214,6 +239,13 @@ export class Editor implements FileTab {
       if (docLoaded && !this.closed) scheduleSyncPage();
     });
 
+    let windowFailed!: (e: unknown) => void;
+    this.windowReady = new Promise<void>((resolve, reject) => ((this.windowIsReady = resolve), (windowFailed = reject)));
+    this.windowReady.catch(() => undefined);
+    // The window shapes the same text again unless it is measured here while it starts (big files).
+    void this.windowReady.then(() => {
+      if (!this.closed) this.measuring = this.measureText();
+    });
     this.ready = this.loadInitial(path, seed, fromWindow).then(() => {
       if (this.closed) return;
       docLoaded = true;
@@ -223,6 +255,63 @@ export class Editor implements FileTab {
         void this.flush();
       }
     });
+    this.ready.then(this.windowIsReady, windowFailed);
+  }
+
+  /** Resolved once the window has been sent the document (see docState). */
+  private readonly stateSent = (() => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => (resolve = r));
+    return { promise, resolve };
+  })();
+
+  /** The document as an update, for the window to start from. */
+  async docState(): Promise<Uint8Array> {
+    await this.windowReady;
+    const state = this.copy ? this.copy.state() : Y.encodeStateAsUpdate(this.doc);
+    this.shared.log(`document sent to the window (${(state.byteLength / 2 ** 20).toFixed(1)} MB)`);
+    this.stateSent.resolve();
+    return state;
+  }
+
+  /**
+   * Page `id`'s records for a window about to show it, as an update, when it doesn't have them yet
+   * (a big document: doc/window-copy.ts). What was on its way to the window goes first.
+   */
+  async loadPage(id: string): Promise<Uint8Array | undefined> {
+    await this.ready;
+    if (!this.copy || this.closed) return undefined;
+    this.toWindow.flush();
+    return this.copy.loadPage(id);
+  }
+
+  /** The document's text measured for the window as it starts (see text/measure-ahead.ts), until it takes it. */
+  private measuring: Promise<MeasuredText> | undefined;
+
+  private async measureText(): Promise<MeasuredText> {
+    const none: MeasuredText = { keys: [], sizes: new Float64Array() };
+    try {
+      // The window's document goes first: it waits for that, and only then for this (or up to a second,
+      // for a window that asks late).
+      await Promise.race([this.stateSent.promise, new Promise((r) => setTimeout(r, 1000))]);
+      await new Promise((r) => setTimeout(r, 16));
+      if (this.closed) return none;
+      const doc = this.copy?.doc ?? this.doc;
+      const tree = new IncrementalTree(doc).build();
+      return await measureAhead(this.shared.engine, tree, getVars(doc), () => this.closed);
+    } catch (e) {
+      this.shared.log(`measuring text ahead failed: ${e instanceof Error ? e.message : String(e)}`);
+      return none;
+    }
+  }
+
+  /** The text measured for the window as it opens, once (later asks, a reloaded window, get none). */
+  async measuredText(): Promise<MeasuredText> {
+    const none: MeasuredText = { keys: [], sizes: new Float64Array() };
+    await this.windowReady.catch(() => undefined);
+    const m = this.measuring;
+    this.measuring = undefined;
+    return m ? await m : none;
   }
 
   private async loadInitial(path: string | undefined, seed: Seed | undefined, fromWindow: PersonChange): Promise<void> {
@@ -232,9 +321,37 @@ export class Editor implements FileTab {
       const bytes = await readFile(path);
       if (this.closed) return;
       Y.applyUpdate(this.doc, bytes, LOAD_ORIGIN);
+    } else if (path && isHuge(statSync(path).size)) {
+      await this.openHuge(path);
+      addRecent(path);
     } else if (path) {
-      const report = await readPenAsync(path, this.doc, () => this.path);
+      const opened = performance.now();
+      const parts = await readPenParts(path);
       if (this.closed) return;
+      this.shared.log(`read ${parts.records} nodes in ${Math.round(performance.now() - opened)} ms`);
+      if (this.bigFile(parts)) {
+        // The window's share first (the page it shows, the components), from the file: it opens on
+        // that while the whole document is made here, a little at a time.
+        const { page, keep } = windowShare(parts.children);
+        this.startCopy(
+          WindowCopy.ahead(fromWindow, page, (d) => {
+            for (const _ of insertBatchSteps(d, parts.children, keep)) void _;
+            fillMeta(d, parts);
+          }),
+          fromWindow,
+        );
+        this.windowIsReady();
+        this.shared.log(`window's share (${this.copy!.stats().records} records) ready in ${Math.round(performance.now() - opened)} ms`);
+        await this.fillInSteps(parts);
+        if (this.closed) return;
+        this.shared.log(`whole document made in ${Math.round(performance.now() - opened)} ms`);
+      } else {
+        this.doc.transact(() => {
+          insertBatch(this.doc, parts.children);
+          fillMeta(this.doc, parts);
+        });
+      }
+      const report = readPictures(this.doc, parts, picturesBeside(() => this.path));
       if (report.missingPictures.length) {
         this.notice = {
           title: `${report.missingPictures.length} picture${report.missingPictures.length > 1 ? "s" : ""} not found`,
@@ -246,15 +363,149 @@ export class Editor implements FileTab {
     if (this.closed) return;
     // Load persisted comments now that `metaOf(this.doc)` (including `fileToken`) is hydrated.
     this.comments.load();
+    if (!this.copy && !this.od && this.bigFile({ records: nodesOf(this.doc).size, pages: pageIds(this.doc).length })) this.startCopy(new WindowCopy(fromWindow, this.doc), fromWindow);
     this.doc.on("update", (update: Uint8Array, origin: unknown, _doc: Y.Doc, tr: Y.Transaction) => {
-      if (origin !== fromWindow) this.toWindow.push(update);
+      if (!this.copy && origin !== fromWindow) this.toWindow.push(update);
+      // A huge file's nodes read or let go: nothing changed.
+      if (origin === LOADING) return;
       // Saved pictures leaving the document: nothing to repair, follow or save.
       if (origin === PICTURES_SAVED) return;
+      // Showing another page changes nothing in the file.
+      if (onlyView(this.doc, tr)) return;
       // Concurrent edits can leave nodes inside a deleted frame, or two frames inside each other: only
       // a change that deleted, moved or added a node can.
       if (origin !== REPAIR && touchesTree(this.doc, tr)) repairTree(this.doc);
       this.settled.call();
     });
+    // A copy made ahead (from the file): what the window did meanwhile comes now, as its changes.
+    this.copy?.attach(this.doc);
+  }
+
+  /** Where huge files' indexes are kept between openings. */
+  private get indexDir(): string {
+    return join(app.getPath("userData"), "indexes");
+  }
+
+  /** Opens a file too big to read whole: its index, then its pages and components (doc/on-demand.ts). */
+  private async openHuge(path: string): Promise<void> {
+    const { log } = this.shared;
+    const opened = performance.now();
+    let told = 0;
+    const { index, kept } = await indexFile(path, {
+      cacheDir: this.indexDir,
+      worker: join(import.meta.dirname, "index-worker.js"),
+      log,
+      progress: (done) => {
+        if (reachable(this.page)) this.page.send("doc:opening", `Opening a ${(statSync(path).size / 2 ** 30).toFixed(1)} GB file: looking through it, ${Math.round(done * 100)}%. The next time it opens at once.`);
+        if (done - told < 0.1) return;
+        told = done;
+        log(`indexing ${Math.round(done * 100)}%`);
+      },
+    });
+    if (this.closed) return;
+    let nodes = 0;
+    let bytes = 0;
+    for (const p of index.pages) (nodes += p.nodes.length), (bytes += p.nodes.bytes);
+    const { cap, budget } = memoryCap(bytes);
+    log(`${kept ? "index kept from before" : "indexed"}: ${(index.size / 2 ** 30).toFixed(2)} GB, ${index.pages.length} pages, ${nodes} top-level nodes (index ${(bytes / 2 ** 20).toFixed(0)} MB) in ${Math.round(performance.now() - opened)} ms`);
+    log(`memory cap ${(cap / 2 ** 30).toFixed(1)} GB: holds up to ${(budget / 2 ** 20).toFixed(0)} MB of the file`);
+    this.odSource = await FileSource.open(path);
+    this.od = new OnDemand(this.doc, index, this.odSource, { budget });
+    await this.od.open();
+    log(`opened a part at a time in ${Math.round(performance.now() - opened)} ms (${this.od.stats().nodes} top-level nodes held)`);
+    this.watchMemory(cap, budget);
+  }
+
+  /** Keeps the app under its memory cap: past it, the document holds less (and more again once well under). */
+  private watchMemory(cap: number, budget: number): void {
+    this.memoryTimer = setInterval(() => {
+      const od = this.od;
+      if (!od || this.closed) return;
+      const used = app.getAppMetrics().reduce((n, m) => n + m.memory.workingSetSize * 1024, 0);
+      if (used > cap) {
+        od.budget = Math.max(4 << 20, Math.floor(od.budget * 0.75));
+        this.shared.log(`memory ${(used / 2 ** 30).toFixed(2)} GB is over the cap (${(cap / 2 ** 30).toFixed(1)} GB): holds up to ${(od.budget / 2 ** 20).toFixed(0)} MB of the file now`);
+        if (this.odView) void this.showPart(this.odView.page, this.odView.rect, this.odView.view);
+      } else if (used < cap * 0.6 && od.budget < budget) od.budget = Math.min(budget, Math.ceil(od.budget * 1.25));
+    }, MEMORY_EVERY_MS);
+  }
+
+  /** A huge file's pages, and what each one's nodes cover, for the window; null for any other file. */
+  async hugeInfo(): Promise<{ pages: { id: string; box: Rect | null }[] } | null> {
+    await this.ready;
+    const od = this.od;
+    if (!od) return null;
+    return { pages: pageIds(this.doc).map((id) => ({ id, box: od.pageBounds(id) ?? null })) };
+  }
+
+  /** The window shows `rect` of page `page`: what is there is read. Resolves to boxes for what isn't, once read. */
+  async showPart(page: string, rect: Rect, view?: Rect): Promise<Float32Array> {
+    await this.ready;
+    const od = this.od;
+    if (!od || this.closed) return new Float32Array();
+    this.odView = { page, rect, view };
+    await od.show(page, view ?? rect, view ? rect : undefined);
+    // What was read goes to the window before the boxes standing for it leave.
+    this.toWindow.flush();
+    return od.ghosts(page, rect);
+  }
+
+  /** Boxes for what of `rect` of page `page` the document doesn't hold (a huge file), at once. */
+  async ghosts(page: string, rect: Rect): Promise<Float32Array> {
+    await this.ready;
+    return this.od?.ghosts(page, rect) ?? new Float32Array();
+  }
+
+  /** Writes a huge document's file to `target` (main/huge-file.ts), then goes on from the new file. */
+  private async writeHugeFile(target: string, options: { all?: boolean } = {}): Promise<void> {
+    const od = this.od!;
+    const began = performance.now();
+    let index: Awaited<ReturnType<typeof writeHuge>> | undefined;
+    try {
+      await writePenAsync(target, this.doc, { ...options, text: async (temp) => void (index = await writeHuge(od, temp)) });
+    } catch (e) {
+      if (index) od.abandon();
+      throw e;
+    }
+    const source = await FileSource.open(target);
+    const old = this.odSource;
+    this.odSource = source;
+    od.adopt(index!, source);
+    await old?.close();
+    // Kept for the next opening (closing waits for it).
+    this.keeping = keepIndex(this.indexDir, target, index!);
+    this.lastSaveMs = performance.now() - began;
+    this.shared.log(`saved ${(index!.size / 2 ** 30).toFixed(2)} GB in ${Math.round(this.lastSaveMs)} ms`);
+  }
+
+  /** Whether the window gets the document a page at a time (doc/window-copy.ts). LEMON_WINDOW_COPY=always|never overrides. */
+  private bigFile(file: PenParts | { records: number; pages: number }): boolean {
+    const mode = process.env.LEMON_WINDOW_COPY;
+    if (mode === "always" || mode === "never") return mode === "always";
+    const pages = "pages" in file ? file.pages : file.children.filter((c) => c.type === "page").length;
+    return file.records >= WINDOW_COPY_RECORDS && pages > 1;
+  }
+
+  /** The window replicates `copy`; the copy follows the document (and the document it). */
+  private startCopy(copy: WindowCopy, fromWindow: PersonChange): void {
+    this.copy = copy;
+    copy.doc.on("update", (update: Uint8Array, origin: unknown) => {
+      if (origin !== fromWindow && origin !== PAGE_LOAD) this.toWindow.push(update);
+    });
+  }
+
+  /** Makes the document from a read file a little at a time, so the window (and all else here) goes on meanwhile. */
+  private async fillInSteps(parts: PenParts): Promise<void> {
+    const steps = insertBatchSteps(this.doc, parts.children, undefined, 2_000);
+    for (let done = false; !done; ) {
+      const until = performance.now() + 40;
+      this.doc.transact(() => {
+        while (!done && performance.now() < until) done = !!steps.next().done;
+      });
+      if (this.closed) return;
+      if (!done) await new Promise((r) => setImmediate(r));
+    }
+    this.doc.transact(() => fillMeta(this.doc, parts));
   }
 
   /** The tab's page. */
@@ -275,10 +526,31 @@ export class Editor implements FileTab {
     this.pages.dispose();
     this.scripts.dispose();
     this.comments.dispose();
+    this.copy?.dispose();
     this.shared.runs?.forget?.(this.doc);
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (this.dirty && this.path) {
+    clearInterval(this.memoryTimer);
+    if (this.od) {
+      // A huge file is written afresh, gigabytes of it: the app waits for that before it quits.
+      const od = this.od;
+      const last = (async () => {
+        if (this.flushing) await this.flushing.catch(() => undefined);
+        if (this.dirty && this.path) {
+          try {
+            this.dirty = false;
+            await this.writeHugeFile(this.path);
+          } catch (e) {
+            this.shared.log(`save failed on close: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        od.dispose();
+        await this.keeping;
+        await this.odSource?.close();
+      })();
+      closeSaves.add(last);
+      void last.finally(() => closeSaves.delete(last));
+    } else if (this.dirty && this.path) {
       const target = this.path;
       if (!this.flushing) {
         try {
@@ -330,7 +602,8 @@ export class Editor implements FileTab {
 
   /** Applies a change made in the window. */
   push(update: Uint8Array): void {
-    Y.applyUpdate(this.doc, update, this.fromWindow);
+    if (this.copy) this.copy.push(update);
+    else Y.applyUpdate(this.doc, update, this.fromWindow);
   }
 
   info(): FileInfo {
@@ -363,15 +636,22 @@ export class Editor implements FileTab {
     }
     this.dirty = true;
     if (this.state !== "saving") ((this.state = "saving"), this.tell());
-    this.timer ??= setTimeout(() => void this.autoFlush(), SAVE_AFTER_MS);
+    this.timer ??= setTimeout(() => void this.autoFlush(), this.saveAfter());
   }
+
+  /** How long after a change the file is written: a huge one's saves take minutes, so at most a tenth of the time goes to saving. */
+  private saveAfter(): number {
+    return this.od ? Math.max(HUGE_SAVE_AFTER_MS, this.lastSaveMs * 10) : SAVE_AFTER_MS;
+  }
+  /** How long the last save of a huge file took. */
+  private lastSaveMs = 0;
 
   /** Auto-save timer: defers briefly if edits are actively streaming, with a 5s max deferral cap. */
   private autoFlush(): Promise<void> {
     this.timer = undefined;
     if (!this.dirty || !this.path || this.closed) return Promise.resolve();
     const now = performance.now();
-    if (now - this.lastEditAt < 250 && now - this.firstUnflushedAt < 5000) {
+    if (now - this.lastEditAt < 250 && now - this.firstUnflushedAt < (this.od ? this.saveAfter() : 5000)) {
       this.timer = setTimeout(() => void this.autoFlush(), 250);
       return Promise.resolve();
     }
@@ -395,7 +675,8 @@ export class Editor implements FileTab {
           this.dirty = false;
           const target = this.path;
           try {
-            await writePenAsync(target, this.doc);
+            if (this.od) await this.writeHugeFile(target);
+            else await writePenAsync(target, this.doc);
             if (!this.dirty && !this.flushAgain) {
               this.state = "saved";
               this.error = undefined;
@@ -473,7 +754,8 @@ export class Editor implements FileTab {
     const writing = (async () => {
       try {
         // Every picture comes along (read from beside the file as it is now).
-        await writePenAsync(target, this.doc, { all: true });
+        if (this.od) await this.writeHugeFile(target, { all: true });
+        else await writePenAsync(target, this.doc, { all: true });
       } catch (error) {
         failure = { error };
       } finally {

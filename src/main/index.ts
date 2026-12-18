@@ -1,6 +1,7 @@
 // Electron's main process: owns the window (shell.ts: Home and a tab per open file), the documents (one
 // per file tab, editor.ts), the fonts and the agents. Tabs show their document and receive every change
 // as a Yjs update.
+import type { Rect } from "../doc/on-demand.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, safeStorage, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { pathToFileURL } from "node:url";
 import { execFile } from "node:child_process";
@@ -235,18 +236,25 @@ async function main() {
     const editor = editorOf(e);
     if (!editor) return new Uint8Array();
     try {
-      await editor.ready;
+      return await editor.docState();
     } catch {
       return new Uint8Array();
     }
-    return Y.encodeStateAsUpdate(editor.doc);
   });
+  // A page's records for a window about to show it (a big document comes to the window a page at a time).
+  ipcMain.handle("doc:load-page", async (e, id: string) => (await editorOf(e)?.loadPage(id)) ?? null);
+  // A file too big to read whole (doc/on-demand.ts): its pages' extents; what is in view is read as it is shown.
+  ipcMain.handle("doc:huge", async (e) => (await editorOf(e)?.hugeInfo()) ?? null);
+  ipcMain.handle("doc:show-part", async (e, page: string, rect: Rect, view?: Rect) => (await editorOf(e)?.showPart(page, rect, view)) ?? new Float32Array());
+  ipcMain.handle("doc:ghosts", async (e, page: string, rect: Rect) => (await editorOf(e)?.ghosts(page, rect)) ?? new Float32Array());
+  // The document's text, measured while the window started (text/measure-ahead.ts).
+  ipcMain.handle("doc:measured-text", async (e) => (await editorOf(e)?.measuredText()) ?? { keys: [], sizes: new Float64Array() });
   // A picture's bytes, read from beside the file when the window draws it.
   ipcMain.handle("picture:read", async (e, url: string) => {
     const editor = editorOf(e);
     if (!editor) return null;
     try {
-      await editor.ready;
+      await editor.windowReady;
     } catch {
       return null;
     }

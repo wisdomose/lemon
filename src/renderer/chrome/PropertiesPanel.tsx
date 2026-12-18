@@ -58,7 +58,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import * as store from "../../doc/store.js";
-import { ROOT_ID, type Effect, type Fill, type NodeProps, type Padding, type Size, type Theme, type TreeNode } from "../../doc/schema.js";
+import { isCanvasRoot, type Effect, type Fill, type NodeProps, type Padding, type Size, type Theme, type TreeNode } from "../../doc/schema.js";
 import { isVarRef } from "../../doc/values.js";
 import { DropdownMenu } from "radix-ui";
 import { MenuContent, MenuItem, MenuSeparator } from "../ui/menu.js";
@@ -160,14 +160,14 @@ export function PropertiesPanel() {
   const boxOf = (id: string) => scene.boxes.get(id) ?? { x: 0, y: 0, w: 0, h: 0 };
   const parentBoxOf = (id: string) => {
     const pid = up.get(id)?.id ?? store.parentOf(doc, id);
-    return pid && pid !== ROOT_ID ? boxOf(pid) : { x: 0, y: 0, w: 0, h: 0 };
+    return pid && !store.isTopParent(doc, pid) ? boxOf(pid) : { x: 0, y: 0, w: 0, h: 0 };
   };
   const p = node.props;
   const box = scene.boxes.get(node.id) ?? { x: 0, y: 0, w: 0, h: 0 };
   const parentNode = up.get(node.id);
   const parent = parentNode?.id ?? store.parentOf(doc, node.id);
-  const topLevel = parent === ROOT_ID;
-  const parentFrame = parentNode && parentNode.id !== ROOT_ID ? parentNode : parent && parent !== ROOT_ID ? byId.get(parent) : undefined;
+  const topLevel = store.isTopParent(doc, parent);
+  const parentFrame = parentNode && !isCanvasRoot(parentNode) ? parentNode : parent && !store.isTopParent(doc, parent) ? byId.get(parent) : undefined;
   const parentBox = parentFrame ? scene.boxes.get(parentFrame.id) : undefined;
   const isFrame = node.type === "frame";
   const isText = node.type === "text";

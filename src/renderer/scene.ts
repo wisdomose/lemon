@@ -4,8 +4,9 @@ import wasmUrl from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import selawik400 from "./ui-fonts/selawk.ttf?url";
 import selawik600 from "./ui-fonts/selawksb.ttf?url";
 import { createEngine, type Engine } from "../engine.js";
-import { getVars } from "../doc/store.js";
+import { currentPage, getVars } from "../doc/store.js";
 import { IncrementalTree, changedRecords } from "../doc/incremental.js";
+import { startHuge } from "./huge.js";
 import { LOAD_ORIGIN, PERSON_EDIT, personClientId, personUndo, reconcileSelection } from "../doc/live.js";
 import { layoutIncremental, type Boxes, type LayoutReuse } from "../layout/layout.js";
 import { sameBox, sceneBounds, type Bounds, type BoundsCache } from "../render/damage.js";
@@ -50,14 +51,22 @@ export function edit(fn: () => void): void {
 /** Every font family the window can use (Google Fonts and the icon fonts), for the font picker. */
 export let fontFamilies: string[] = [];
 
+/** The longest the window waits, once it has the document, for the host's measurements of its text. */
+const MEASURED_WAIT_MS = 4000;
+
 export async function boot(): Promise<void> {
-  const catalogue = await bridge.fontCatalogue();
-  fontFamilies = Object.keys(catalogue).sort((a, b) => a.localeCompare(b));
-  engine = await createEngine({ styles: (f) => catalogue[f], load: (face) => bridge.loadFont(face) }, () => wasmUrl);
-  const [regular, semibold] = await Promise.all([selawik400, selawik600].map((u) => fetch(u).then((r) => r.arrayBuffer())));
-  engine.fonts.addLocal({ family: CANVAS_UI_FONT, weight: 400, italic: false }, regular!);
-  engine.fonts.addLocal({ family: CANVAS_UI_FONT, weight: 600, italic: false }, semibold!);
-  await engine.fonts.ensure([{ family: DEFAULT_FONT, weight: 400, italic: false }]);
+  // The document is asked for first: it travels, and is applied, while CanvasKit and the fonts start.
+  const state = bridge.docState();
+  const started = (async () => {
+    const catalogue = await bridge.fontCatalogue();
+    fontFamilies = Object.keys(catalogue).sort((a, b) => a.localeCompare(b));
+    engine = await createEngine({ styles: (f) => catalogue[f], load: (face) => bridge.loadFont(face) }, () => wasmUrl);
+    const [regular, semibold] = await Promise.all([selawik400, selawik600].map((u) => fetch(u).then((r) => r.arrayBuffer())));
+    engine.fonts.addLocal({ family: CANVAS_UI_FONT, weight: 400, italic: false }, regular!);
+    engine.fonts.addLocal({ family: CANVAS_UI_FONT, weight: 600, italic: false }, semibold!);
+    await engine.fonts.ensure([{ family: DEFAULT_FONT, weight: 400, italic: false }]);
+  })();
+  started.catch(() => undefined); // awaited below; not unhandled meanwhile
 
   // A script's new output is laid out and drawn again, as a change to the document is.
   onScriptOutput((id) => {
@@ -73,7 +82,19 @@ export async function boot(): Promise<void> {
     } else if (!changed.size) return;
     tree.mark(changed);
   });
-  Y.applyUpdate(doc, await bridge.docState(), LOAD_ORIGIN);
+  const loaded = await state;
+  // Asked for before the document is applied: the host has been measuring its text meanwhile.
+  // Not waited for long: whatever the host hasn't measured by then, this window measures itself.
+  const measured = bridge.measuredText
+    ? Promise.race([bridge.measuredText().catch(() => undefined), new Promise<undefined>((r) => setTimeout(r, MEASURED_WAIT_MS))])
+    : undefined;
+  // A huge file's window knows before it first draws (it fits the whole page, not what is read of it).
+  await startHuge(bridge);
+  Y.applyUpdate(doc, loaded, LOAD_ORIGIN);
+  pagesHere.add(currentPage(doc));
+  await started;
+  const m = await measured;
+  if (m?.keys.length) engine.text.addMeasured(m);
   store.set({ file: await bridge.fileInfo() });
   bridge.onFileInfo((file) => store.set({ file }));
   // The host sends changes as they come (at most one merged update a frame); they are applied together
@@ -86,6 +107,25 @@ export async function boot(): Promise<void> {
     if (origin === PERSON_EDIT || origin === history) bridge.pushDocUpdate(update);
     changedSoon();
   });
+}
+
+/** The origin of a page's nodes arriving from the host. */
+const PAGE_ARRIVED = "page-arrived";
+/** Pages whose every node this window has (a big document comes a page at a time: doc/window-copy.ts). */
+const pagesHere = new Set<string>();
+
+/** Whether this window has every node of page `id`. */
+export const hasPage = (id: string): boolean => pagesHere.has(id) || !bridge.loadPage;
+
+/** Brings page `id`'s nodes to this window, if they aren't here yet. */
+export async function loadPage(id: string): Promise<void> {
+  if (hasPage(id)) return;
+  const update = await bridge.loadPage!(id);
+  // What the host sent before its answer goes first.
+  applyIncoming();
+  // Not as a load (which rebuilds and lays out everything): the page shown stays as it is.
+  if (update) Y.applyUpdate(doc, update, PAGE_ARRIVED);
+  pagesHere.add(id);
 }
 
 /** Updates from the host waiting for the next frame. */
@@ -145,6 +185,8 @@ let cachedVars: Vars | undefined;
 let baseSpatial: { spatial: SpatialIndex<TreeNode>; tops: readonly TreeNode[]; boxes: Boxes } | undefined;
 /** Fonts arrived: lay out again, though the tree is the same. */
 let relayout = false;
+/** The last layout waited for fonts: the scene is still the one before (another page's, say). */
+let behind = false;
 let loadingFonts = false;
 const waiting = new Set<() => void>();
 
@@ -201,7 +243,11 @@ function resolveSpatial(root: TreeNode, boxes: Boxes): SpatialIndex<TreeNode> {
 
 /** The current scene, or the previous one while fonts for the new one load (`onReady` fires after). */
 export function currentScene(onReady?: () => void): Scene | undefined {
-  if (scene && !tree.stale && !relayout) return scene;
+  if (scene && !tree.stale && !relayout) {
+    // Still the scene from before, while fonts load for the new one: hear when they have.
+    if (behind && onReady) waiting.add(onReady);
+    return scene;
+  }
   const root = tree.build();
   const vars = (cachedVars ??= getVars(doc));
   try {
@@ -221,8 +267,10 @@ export function currentScene(onReady?: () => void): Scene | undefined {
       spatial,
     };
     relayout = false;
+    behind = false;
   } catch (e) {
     if (!(e instanceof FontsNeeded)) throw e;
+    behind = true;
     if (onReady) waiting.add(onReady);
     if (!loadingFonts) {
       loadingFonts = true;
@@ -247,7 +295,7 @@ export async function laidOut(): Promise<Scene> {
     let ready!: () => void;
     const fontsLoaded = new Promise<void>((r) => (ready = r));
     const s = currentScene(ready);
-    if (s && !tree.stale && !relayout) return s;
+    if (s && !tree.stale && !relayout && !behind) return s;
     await fontsLoaded;
   }
 }
