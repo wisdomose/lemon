@@ -1,8 +1,8 @@
 // The window's connection to the document and the drawing engine, set up once before the UI renders.
 import * as Y from "yjs";
 import wasmUrl from "canvaskit-wasm/bin/canvaskit.wasm?url";
-import selawik400 from "./ui-fonts/selawk.ttf?url";
-import selawik600 from "./ui-fonts/selawksb.ttf?url";
+import geist400 from "./ui-fonts/Geist-Regular.ttf?url";
+import geist600 from "./ui-fonts/Geist-SemiBold.ttf?url";
 import { createEngine, type Engine } from "../engine.js";
 import { getVars } from "../doc/store.js";
 import { IncrementalTree, changedRecords } from "../doc/incremental.js";
@@ -39,8 +39,11 @@ pictureBytes.onArrive(() => {
   store.set((s) => ({ docVersion: s.docVersion + 1 }));
 });
 
-/** The UI font family on the canvas (frame names, size pills, cursor labels): Segoe UI's open twin. */
-export const CANVAS_UI_FONT = "Selawik";
+/**
+ * The UI font family on the canvas (frame names, size pills, cursor labels): Geist, as in the window.
+ * Its own name, so a design that uses Geist from Google Fonts gets that one.
+ */
+export const CANVAS_UI_FONT = "Lemon UI";
 
 /** Changes the document from this window (one undo step, sent to the host). */
 export function edit(fn: () => void): void {
@@ -60,7 +63,7 @@ export async function boot(): Promise<void> {
     const catalogue = await bridge.fontCatalogue();
     fontFamilies = Object.keys(catalogue).sort((a, b) => a.localeCompare(b));
     engine = await createEngine({ styles: (f) => catalogue[f], load: (face) => bridge.loadFont(face) }, () => wasmUrl);
-    const [regular, semibold] = await Promise.all([selawik400, selawik600].map((u) => fetch(u).then((r) => r.arrayBuffer())));
+    const [regular, semibold] = await Promise.all([geist400, geist600].map((u) => fetch(u).then((r) => r.arrayBuffer())));
     engine.fonts.addLocal({ family: CANVAS_UI_FONT, weight: 400, italic: false }, regular!);
     engine.fonts.addLocal({ family: CANVAS_UI_FONT, weight: 600, italic: false }, semibold!);
     await engine.fonts.ensure([{ family: DEFAULT_FONT, weight: 400, italic: false }]);
