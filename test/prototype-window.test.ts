@@ -818,6 +818,8 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
       }, node);
     };
     await select("Logo");
+    // Interactions are edited in Prototype mode.
+    await page.getByRole("radio", { name: "Prototype" }).click();
     await page.getByRole("button", { name: "Add interaction" }).click();
     await expect.poll(async () => (await props("Logo")).interactions).toMatchObject([{ trigger: "click", action: "navigate" }]);
     // Navigate to → Open overlay.

@@ -7,6 +7,7 @@ import { useEditor, store, type ChatItem } from "../store.js";
 import { IconButton, Island, Tip, cx } from "../ui/kit.js";
 import { useRightInset } from "../chrome/BrowserSidebar.js";
 import { COMMENTS_PANEL_WIDTH } from "../chrome/Comments.js";
+import { CODE_PANEL_WIDTH } from "../chrome/CodePanel.js";
 import { AgentThread, agentColor, lastAgent } from "./AgentPanel.js";
 import { ChatInput } from "./ChatInput.js";
 import { formatDuration, stopAgent } from "./chat.js";
@@ -25,9 +26,10 @@ export function AgentDock() {
   const threadOpen = useEditor((s) => s.threadOpen);
   const commenting = useEditor((s) => s.tool === "comment");
   const inspector = useEditor((s) => s.selection.length > 0);
+  const code = useEditor((s) => s.mode === "code");
   const inset = useRightInset();
   const left = (panelOpen ? PANEL_RIGHT : RAIL_RIGHT) + GAP;
-  const right = inset + (commenting ? COMMENTS_PANEL_WIDTH : inspector ? INSPECTOR_WIDTH : 0) + GAP;
+  const right = inset + (commenting ? COMMENTS_PANEL_WIDTH : code ? CODE_PANEL_WIDTH : inspector ? INSPECTOR_WIDTH : 0) + GAP;
   return (
     <div data-agent-dock className="!pointer-events-none absolute top-[60px] bottom-[10px] flex flex-col items-center justify-end gap-3" style={{ left, right }}>
       <div className="flex min-h-0 w-full max-w-[560px] flex-1 flex-col justify-end gap-3">

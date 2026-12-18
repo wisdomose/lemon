@@ -7,6 +7,7 @@ import { attachGestures, canvasKey, canvasKeyUp } from "./canvas/gestures.js";
 import { AgentDock } from "./agent/AgentDock.js";
 import { LeftPanel } from "./chrome/LeftPanel.js";
 import { PropertiesPanel } from "./chrome/PropertiesPanel.js";
+import { CodePanel } from "./chrome/CodePanel.js";
 import { ToolRail } from "./chrome/ToolRail.js";
 import { TopBar } from "./chrome/TopBar.js";
 import { bridge, currentScene, history } from "./scene.js";
@@ -39,6 +40,7 @@ export function App({ initial }: { initial: string }) {
   const panelOpen = useEditor((s) => s.panelOpen);
   // The Comment tool swaps the properties panel for the comments, as in Pen.
   const commenting = useEditor((s) => s.tool === "comment");
+  const mode = useEditor((s) => s.mode);
   const setPanelOpen = (fn: (o: boolean) => boolean) => store.set((s) => ({ panelOpen: fn(s.panelOpen) }));
   const { theme } = useSettings();
   useEffect(() => {
@@ -159,7 +161,7 @@ export function App({ initial }: { initial: string }) {
           <TopBar bridge={bridge} initial={initial} onPresent={() => startPresenting()} />
           <ToolRail />
           {panelOpen && <LeftPanel />}
-          {commenting ? <CommentsPanel /> : <PropertiesPanel />}
+          {commenting ? <CommentsPanel /> : mode === "code" ? <CodePanel /> : <PropertiesPanel />}
           <AgentDock />
           <CardKindMenu />
           <BrowserUrlField />

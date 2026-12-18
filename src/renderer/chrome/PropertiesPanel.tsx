@@ -42,12 +42,10 @@ import {
   LayoutGrid,
   LayoutPanelLeft,
   MoveHorizontal,
-  PanelRight,
   Plus,
   RotateCw,
   RotateCcw,
   Scan,
-  Settings,
   Smile,
   Square,
   SquareDashed,
@@ -65,9 +63,8 @@ import { bridge, currentScene, doc, edit, engine } from "../scene.js";
 import { store as editorStore, useEditor } from "../store.js";
 import { scriptOutput } from "../scripts.js";
 import { Island, Tip, cx } from "../ui/kit.js";
-import { COPY_COLOUR, detachSelected, goToMain, kindOf, makeComponents, unmakeComponent } from "../components.js";
+import { detachSelected, goToMain, kindOf, makeComponents, unmakeComponent } from "../components.js";
 import { placedFreely } from "../canvas/place.js";
-import { copyAsHtml, exportHtml } from "../copyAs.js";
 import {
   ButtonGroup,
   Check2,
@@ -88,7 +85,7 @@ import {
   shared,
 } from "./panel-parts.js";
 import { shownUrl } from "./CanvasFields.js";
-import { toggleSidebar, useRightInset } from "./BrowserSidebar.js";
+import { useRightInset } from "./BrowserSidebar.js";
 import { exportSelection } from "../export.js";
 
 function typeInfo(n: TreeNode): { icon: LucideIcon; label: string } {
@@ -137,7 +134,7 @@ const WEIGHT_NAMES: Record<number, string> = {
 export function PropertiesPanel() {
   const selection = useEditor((s) => s.selection);
   const right = useRightInset();
-  const codeStyle = useEditor((s) => s.codeStyle);
+  const mode = useEditor((s) => s.mode);
   const exportScale = useEditor((s) => s.exportScale);
   const exportFormat = useEditor((s) => s.exportFormat);
   useEditor((s) => s.docVersion);
@@ -228,56 +225,55 @@ export function PropertiesPanel() {
   return (
     <Island data-props className="absolute top-[60px] bottom-[10px] flex w-[254px] flex-col overflow-hidden" style={{ right }}>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="border-b border-line pt-2 pr-[13px] pb-2 pl-[11px]">
-          <div className="flex h-6 items-center gap-2 text-[11px] text-foreground">
+        <div className={mode === "design" ? "pb-2.5" : ""}>
+          <div className="flex h-11 items-center gap-[7px] pr-1.5 pl-3">
             {many ? (
-              <span className="flex min-w-0 items-center gap-2 pl-1">
-                <Copy size={16} strokeWidth={1.5} /> <span className="truncate">{ids.length} selected</span>
-              </span>
+              <>
+                <Copy size={14} strokeWidth={1.5} className="shrink-0 text-ink2" />
+                <span className="truncate text-[13px] font-semibold text-foreground">{ids.length} selected</span>
+              </>
             ) : (
-              <span
-                className={cx(
-                  "flex h-6 min-w-0 flex-1 items-center gap-2 rounded-md pl-1",
-                  // A main component's name sits on a violet tint; a copy's in a dashed violet outline.
-                  kind === "main" && "bg-[#3d3955] pl-[5px]",
-                  (kind === "instance" || kind === "part") && "border border-dashed pl-1",
+              <>
+                <info.icon size={14} strokeWidth={1.5} className={cx("shrink-0", kind ? "text-select" : "text-ink2")} />
+                <span className="min-w-0 truncate text-[13px] font-semibold text-foreground">{p.name ?? info.label}</span>
+                {kind && (
+                  <span
+                    className={cx(
+                      "shrink-0 rounded-[3px] px-[5px] py-px font-mono text-[9.5px] tracking-[0.1em] uppercase",
+                      kind === "main" ? "bg-select-soft text-select" : "border border-dashed border-select/60 text-select",
+                    )}
+                  >
+                    {kind === "main" ? "main" : kind === "part" ? "part" : "copy"}
+                  </span>
                 )}
-                style={kind ? { color: COPY_COLOUR, borderColor: kind === "main" ? undefined : `${COPY_COLOUR}b3` } : undefined}
-              >
-                <info.icon size={16} strokeWidth={1.5} /> <span className="truncate">{p.name ?? info.label}</span>
-              </span>
+                {!kind && <span className="shrink-0 font-mono text-[10px] tracking-[0.1em] text-ink3 uppercase">{info.label}</span>}
+              </>
             )}
-            <PanelRight size={16} strokeWidth={1.5} className="ml-auto shrink-0 text-muted-foreground" />
           </div>
-          {!many && (
-            <div className="mt-[11px] flex h-6 items-center gap-1">
+          {!many && mode === "design" && (
+            <div className="flex items-center gap-1 px-3">
               {kind === "main" ? (
-                <button type="button" onClick={() => unmakeComponent(node.id)} className="flex h-6 w-full items-center justify-center gap-2 rounded-md bg-field text-[11px] text-foreground hover:bg-foreground/10">
-                  <DiamondMinus size={14} strokeWidth={1.5} /> Detach Component
+                <button type="button" onClick={() => unmakeComponent(node.id)} className="flex h-7 items-center justify-center gap-1.5 rounded-[6px] border border-hairline bg-island2 text-[12px] font-semibold text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-select disabled:opacity-50 w-full">
+                  <DiamondMinus size={14} strokeWidth={1.5} className="text-ink2" /> Detach component
                 </button>
               ) : (
                 <>
                   {node.instance && (
                     <Tip label="Go to main component">
-                      <button type="button" aria-label="Go to main component" onClick={() => goToMain(node.id)} className="flex h-6 w-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground">
+                      <button type="button" aria-label="Go to main component" onClick={() => goToMain(node.id)} className="flex h-7 w-7 items-center justify-center rounded-[6px] text-ink2 hover:bg-hover hover:text-foreground">
                         <Focus size={14} strokeWidth={1.5} />
                       </button>
                     </Tip>
                   )}
                   {kind === "instance" && !store.isPart(node.id) && (
                     <Tip label="Detach instance" keys="Ctrl Alt X">
-                      <button type="button" aria-label="Detach instance" onClick={detachSelected} className="flex h-6 w-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground">
+                      <button type="button" aria-label="Detach instance" onClick={detachSelected} className="flex h-7 w-7 items-center justify-center rounded-[6px] text-ink2 hover:bg-hover hover:text-foreground">
                         <DiamondMinus size={14} strokeWidth={1.5} />
                       </button>
                     </Tip>
                   )}
-                  <button
-                    type="button"
-                    disabled={store.isPart(node.id)}
-                    onClick={makeComponents}
-                    className="ml-auto flex h-6 flex-1 items-center justify-center gap-2 rounded-md bg-field text-[11px] text-foreground hover:bg-foreground/10 disabled:opacity-50"
-                  >
-                    <DiamondPlus size={14} strokeWidth={1.5} /> Create Component
+                  <button type="button" disabled={store.isPart(node.id)} onClick={makeComponents} className="flex h-7 items-center justify-center gap-1.5 rounded-[6px] border border-hairline bg-island2 text-[12px] font-semibold text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-select disabled:opacity-50 ml-auto flex-1">
+                    <DiamondPlus size={14} strokeWidth={1.5} className="text-ink2" /> Create Component
                   </button>
                 </>
               )}
@@ -285,6 +281,14 @@ export function PropertiesPanel() {
           )}
         </div>
 
+        {mode === "prototype" ? (
+          many ? (
+            <p className="border-t border-hairline2 px-3 py-3 text-[12px] text-ink3">Select one layer to add interactions.</p>
+          ) : (
+            <InteractionsSection key={`links-${node.id}`} node={node} />
+          )
+        ) : (
+        <>
         {!many && <Section title="Context" action={<ChevronDown size={14} strokeWidth={1.5} />} />}
 
         <Section title="Alignment">
@@ -335,7 +339,7 @@ export function PropertiesPanel() {
 
         <Section
           title={flex ? "Flex Layout" : "Layout"}
-          action={isFrame && <LayoutPanelLeft size={16} strokeWidth={1.5} className={cx(flex && "rounded bg-[#1d4ed8]/40 text-[#60a5fa]")} />}
+          action={isFrame && <LayoutPanelLeft size={16} strokeWidth={1.5} className={cx(flex && "rounded bg-select-soft text-select")} />}
         >
           {isFrame && (
             <Segmented
@@ -442,31 +446,6 @@ export function PropertiesPanel() {
 
         <EffectsSection effects={listOf<Effect>(p.effect)} onChange={(list) => set(ids, { effect: fromList(list) } as never)} />
 
-        {!many && <InteractionsSection key={`links-${node.id}`} node={node} />}
-
-        <Section title="Code" action={<Settings size={16} strokeWidth={1.5} />}>
-          <Dropdown
-            value={codeStyle}
-            onChange={(v) => editorStore.set({ codeStyle: v })}
-            options={[
-              { value: "tailwind", label: "HTML + Tailwind" },
-              { value: "css", label: "HTML + CSS" },
-            ]}
-          />
-          <div className="grid grid-cols-2 gap-[6px]">
-            <button type="button" className={cx(FIELD, "justify-center hover:bg-foreground/10")} onClick={() => void copyAsHtml(codeStyle)}>
-              Copy HTML
-            </button>
-            <button type="button" className={cx(FIELD, "justify-center hover:bg-foreground/10")} onClick={() => void exportHtml(codeStyle)}>
-              Export HTML
-            </button>
-          </div>
-          {/* The browser sidebar, which opens on Pen's "Import from the web" when no page is open. */}
-          <button type="button" className={cx(FIELD, "w-full justify-center hover:bg-foreground/10")} onClick={() => toggleSidebar(true)}>
-            Import Web via Browser
-          </button>
-        </Section>
-
         <Section title="Export" last>
           <div className="grid grid-cols-2 gap-[6px]">
             <Dropdown
@@ -486,10 +465,12 @@ export function PropertiesPanel() {
               ]}
             />
           </div>
-          <button type="button" className={cx(FIELD, "w-full justify-center hover:bg-foreground/10")} onClick={() => void exportSelection(exportFormat, exportScale)}>
+          <button type="button" className="flex h-7 w-full items-center justify-center rounded-[6px] border border-hairline bg-island2 text-[12px] font-semibold text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-select" onClick={() => void exportSelection(exportFormat, exportScale)}>
             {ids.length > 1 ? "Export layers" : "Export layer"}
           </button>
         </Section>
+        </>
+        )}
       </div>
     </Island>
   );
@@ -560,7 +541,7 @@ function FlexControls({ node, ids }: { node: TreeNode; ids: string[] }) {
           {[0, 1, 2].map((r) =>
             [0, 1, 2].map((c) => (
               <button key={`${r}${c}`} type="button" onClick={() => pick(c, r)} className="group flex h-full w-full items-center justify-center">
-                <span className={at(c, r) ? "h-2 w-2 rounded-[2px] bg-[#3b82f6]" : "h-[3px] w-[3px] rounded-full bg-muted-foreground group-hover:h-2 group-hover:w-2 group-hover:rounded-[2px] group-hover:bg-[#3b82f6]/50"} />
+                <span className={at(c, r) ? "h-2 w-2 rounded-[2px] bg-select" : "h-[3px] w-[3px] rounded-full bg-muted-foreground group-hover:h-2 group-hover:w-2 group-hover:rounded-[2px] group-hover:bg-select/50"} />
               </button>
             )),
           )}
@@ -782,7 +763,7 @@ function ScriptSection({ node, ids }: { node: TreeNode; ids: string[] }) {
   return (
     <Section title="Script">
       <div className="flex gap-1.5">
-        <label className={cx(FIELD, "flex-1 focus-within:ring-1 focus-within:ring-[#3b82f6]")}>
+        <label className={cx(FIELD, "flex-1 focus-within:ring-1 focus-within:ring-select")}>
           <TextProp key={uri} value={uri.replace(/^\.\//, "")} placeholder="path to .js file" onSet={(v) => set(ids, { scriptUri: v ? (/^(\.|\/|[A-Za-z]:)/.test(v) ? v : `./${v}`) : null } as never)} />
         </label>
         {uri && (
@@ -809,7 +790,7 @@ function ScriptSection({ node, ids }: { node: TreeNode; ids: string[] }) {
         if (i.type === "color") return row(i.name, <ColourRow bare value={String(v ?? "#000000")} onChange={(c) => typeof c === "string" && setInput(i.name, c)} />);
         return row(
           i.name,
-          <label className={cx(FIELD, "focus-within:ring-1 focus-within:ring-[#3b82f6]")}>
+          <label className={cx(FIELD, "focus-within:ring-1 focus-within:ring-select")}>
             <TextProp key={String(v ?? "")} value={String(v ?? "")} placeholder="" onSet={(t) => setInput(i.name, t)} />
           </label>,
         );
@@ -868,7 +849,7 @@ function BrowserSection({ node, ids }: { node: TreeNode; ids: string[] }) {
     <Section title="Browser">
       {row(
         "URL",
-        <label className={cx(FIELD, "focus-within:ring-1 focus-within:ring-[#3b82f6]")}>
+        <label className={cx(FIELD, "focus-within:ring-1 focus-within:ring-select")}>
           <TextProp key={String(p.url ?? "")} value={shownUrl(String(p.url ?? ""))} placeholder="Enter a URL" onSet={(v) => set(ids, { url: v || null } as never)} />
         </label>,
       )}
@@ -891,7 +872,7 @@ function IconSection({ node, ids }: { node: TreeNode; ids: string[] }) {
   const [name, setName] = useState(String(p.icon ?? ""));
   return (
     <Section title="Icon">
-      <label className={cx(FIELD, "focus-within:ring-1 focus-within:ring-[#3b82f6]")}>
+      <label className={cx(FIELD, "focus-within:ring-1 focus-within:ring-select")}>
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
