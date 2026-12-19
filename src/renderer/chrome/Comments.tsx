@@ -1,7 +1,7 @@
 // Comments, as Pen's: with the Comment tool (C) a click on the canvas places a pin and opens a box to
 // write in; a pin (or its card in the panel) opens its thread (replies, Apply, resolve), and a press
 // anywhere else closes it; the Comments panel takes the place of the properties panel and lists the
-// open and resolved threads. Apply hands a comment to the agent. Pins show unless hidden (Shift+C, or
+// open and resolved threads. Apply hands a comment to the agent, which replies and resolves it when done. Pins show unless hidden (Shift+C, or
 // the panel's eye). Sizes and colours are measured from Pen (dark theme).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowUp, Check, Ellipsis, Eye, EyeOff, MessageCircle, Plus, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
@@ -79,16 +79,18 @@ function Pinned({ to, dx = 0, dy = 0, className, wheelPans, children }: { to: { 
   );
 }
 
-/** Hands a comment (or several) to the agent, with the node it is on. */
+/** Hands a comment (or several) to the agent, with the node it is on and its thread's id, to reply and resolve. */
 function apply(list: CommentThread[]) {
   const byId = currentScene()?.index.byId;
   const lines = list.map((t) => {
     const node = t.node ? byId?.get(t.node) : undefined;
     const name = node ? (node.props.name ?? t.node) : t.node && docStore.exists(doc, t.node) ? (docStore.propsOf(doc, t.node).name ?? t.node) : null;
-    const text = t.messages.map((m) => m.text).join("\n");
-    return name ? `On "${name}" (${t.node}): ${text}` : text;
+    const text = t.messages.map((m) => (t.messages.length > 1 ? `${m.author}: ${m.text}` : m.text)).join("\n");
+    return `Thread ${t.id}${name ? `, on "${name}" (${t.node})` : ""}: ${text}`;
   });
-  sendPrompt(list.length > 1 ? `Apply this feedback:\n${lines.map((l) => `- ${l}`).join("\n")}` : `Apply this feedback: ${lines[0]}`);
+  const after =
+    "When it's done, reply to the thread with reply_comment, saying in a line what you changed, and resolve it in the same call. If it isn't clear what the person wants, ask in your reply and leave the thread open.";
+  sendPrompt(list.length > 1 ? `Apply this feedback from comments:\n${lines.map((l) => `- ${l}`).join("\n")}\n\n${after.replace("the thread", "each thread")}` : `Apply this feedback from a comment. ${lines[0]}\n\n${after}`);
 }
 
 function resolve(id: string) {
