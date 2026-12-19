@@ -2,9 +2,12 @@
 // column with a header, a hero picture, a list of cards built from a shared component, and a button bar.
 // Every tenth screen is laid out by hand. About 30 nodes a screen, so 10,000 screens is ~300,000 nodes.
 //
+// With `pages`, the screens are shared out over that many pages (pen.dev 2.28), each laid out from its
+// own top left; the list-item component is on the first page and used on all of them.
+//
 // The design is the same every time it is made, so it isn't kept in the repository: benchmarks make it
 // into .cache/bench the first time (ensureScreensDesign).
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, renameSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 /** Raise when the design changes, so a design made before is made again. */
@@ -17,7 +20,22 @@ const W = 390;
 const H = 844;
 const GAP = 120;
 
-export function screensDesign(screens = 10_000, columns = 100) {
+export interface ScreensOptions {
+  /** How many screens in all (default 10,000). */
+  screens?: number;
+  /** Pages to share them out over (default 1: no pages, a 2.21 file as before). */
+  pages?: number;
+  /** Screens a row (default 100 on one page, else about as many as rows on each page). */
+  columns?: number;
+}
+
+const settle = ({ screens = 10_000, pages = 1, columns }: ScreensOptions) => {
+  const perPage = Math.ceil(screens / pages);
+  return { screens, pages, perPage, columns: columns ?? (pages > 1 ? Math.ceil(Math.sqrt(perPage)) : 100) };
+};
+
+function designParts(options: ScreensOptions) {
+  const { screens, pages, perPage, columns } = settle(options);
   const COLS = columns;
   const hue = (i: number) => `#${((i * 2654435761) >>> 8).toString(16).padStart(6, "0").slice(0, 6)}`;
 
@@ -55,14 +73,16 @@ export function screensDesign(screens = 10_000, columns = 100) {
   };
 
   /** Every tenth screen is laid out by hand (free layout), as a canvas being edited is. */
+  // Where a screen goes: by its index on its page.
+  const at = (i: number) => (pages > 1 ? i % perPage : i);
   function freeScreen(i: number) {
     const id = `s${i}`;
     return {
       type: "frame",
       id,
       name: `Screen ${i}`,
-      x: (i % COLS) * (W + GAP),
-      y: Math.floor(i / COLS) * (H + GAP),
+      x: (at(i) % COLS) * (W + GAP),
+      y: Math.floor(at(i) / COLS) * (H + GAP),
       width: W + 10,
       height: H,
       clip: true,
@@ -78,8 +98,8 @@ export function screensDesign(screens = 10_000, columns = 100) {
 
   function screen(i: number) {
     if (i % 10 === 0) return freeScreen(i);
-    const col = i % COLS;
-    const row = Math.floor(i / COLS);
+    const col = at(i) % COLS;
+    const row = Math.floor(at(i) / COLS);
     const id = `s${i}`;
     return {
       type: "frame",
@@ -158,29 +178,99 @@ export function screensDesign(screens = 10_000, columns = 100) {
     };
   }
 
+  const variables = {
+    surface: { type: "color", value: "#fafafa" },
+    border: { type: "color", value: "#e4e4e7" },
+    ink: { type: "color", value: "#18181b" },
+    muted: { type: "color", value: "#71717a" },
+  };
+  if (pages <= 1) {
+    return { version: "2.21", variables, pages: [{ page: undefined, count: screens + 1, item: (k: number) => (k ? screen(k - 1) : listItem) }] };
+  }
   return {
-    version: "2.21",
-    variables: {
-      surface: { type: "color", value: "#fafafa" },
-      border: { type: "color", value: "#e4e4e7" },
-      ink: { type: "color", value: "#18181b" },
-      muted: { type: "color", value: "#71717a" },
-    },
-    children: [listItem, ...Array.from({ length: screens }, (_, i) => screen(i))],
+    version: "2.28",
+    variables,
+    pages: Array.from({ length: pages }, (_, p) => {
+      const from = p * perPage;
+      const to = Math.min(screens, from + perPage);
+      const first = p === 0 ? 1 : 0;
+      return {
+        page: { type: "page", id: `page-${p + 1}`, name: `Screens ${from}–${to - 1}` },
+        count: first + Math.max(0, to - from),
+        item: (k: number) => (k < first ? listItem : screen(from + k - first)),
+      };
+    }),
   };
 }
 
-/** The file name of the design with this many screens (its version in the name). */
-export const screensDesignName = (screens = 10_000) => `screens-${screens}.v${SCREENS_DESIGN_VERSION}.pen`;
+/** The whole design as one value (as its file reads). Fine for small designs; big ones: writeScreensDesign. */
+export function screensDesign(options: ScreensOptions = {}) {
+  const { version, variables, pages } = designParts(options);
+  const all = (p: (typeof pages)[number]) => Array.from({ length: p.count }, (_, k) => p.item(k));
+  if (!pages[0]!.page) return { version, variables, children: all(pages[0]!) };
+  return { version, variables, children: pages.map((p) => ({ ...p.page, children: all(p) })) };
+}
 
-/** The path of the design with this many screens in `dir`, made first if it isn't there. */
-export function ensureScreensDesign(screens = 10_000, dir = BENCH_DIR, columns = 100): string {
-  const file = join(dir, screensDesignName(screens));
+/**
+ * Writes the design to `path` a screen at a time, never holding more than a few megabytes of it: the
+ * same bytes as JSON.stringify(screensDesign(options)), for designs of any size.
+ */
+export function writeScreensDesign(path: string, options: ScreensOptions = {}, progress?: (done: number, all: number) => void): void {
+  const { version, variables, pages } = designParts(options);
+  const all = pages.reduce((n, p) => n + p.count, 0);
+  const fd = openSync(path, "w");
+  let buf = "";
+  let done = 0;
+  const put = (s: string) => {
+    buf += s;
+    if (buf.length > 1 << 22) flush();
+  };
+  const flush = () => {
+    writeSync(fd, buf);
+    buf = "";
+  };
+  const list = (p: (typeof pages)[number]) => {
+    put("[");
+    for (let k = 0; k < p.count; k++) {
+      put(k ? `,${JSON.stringify(p.item(k))}` : JSON.stringify(p.item(k)));
+      if (++done % 100_000 === 0) progress?.(done, all);
+    }
+    put("]");
+  };
+  try {
+    put(`${JSON.stringify({ version, variables }).slice(0, -1)},"children":`);
+    if (!pages[0]!.page) list(pages[0]!);
+    else {
+      put("[");
+      pages.forEach((p, i) => {
+        put(`${i ? "," : ""}${JSON.stringify(p.page).slice(0, -1)},"children":`);
+        list(p);
+        put("}");
+      });
+      put("]");
+    }
+    put("}");
+    flush();
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The design's file name: its screens, pages and columns, and the version (screens-10000-p10.v1.pen). */
+export function screensDesignName(options: ScreensOptions = {}): string {
+  const { screens, pages, columns } = settle(options);
+  const defaults = settle({ screens, pages });
+  return `screens-${screens}${pages > 1 ? `-p${pages}` : ""}${columns !== defaults.columns ? `-c${columns}` : ""}.v${SCREENS_DESIGN_VERSION}.pen`;
+}
+
+/** The path of the design in `dir`, made first if it isn't there. */
+export function ensureScreensDesign(options: ScreensOptions = {}, dir = BENCH_DIR): string {
+  const file = join(dir, screensDesignName(options));
   if (existsSync(file)) return file;
   mkdirSync(dir, { recursive: true });
   // Written beside and then renamed: a run stopped halfway leaves no broken design behind.
   const part = `${file}.part`;
-  writeFileSync(part, JSON.stringify(screensDesign(screens, columns)));
+  writeScreensDesign(part, options);
   renameSync(part, file);
   return file;
 }

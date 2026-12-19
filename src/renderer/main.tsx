@@ -7,7 +7,10 @@ import type { TaggedEvent } from "../agent/team.js";
 import { App } from "./App.js";
 import { handleAgentEvent, loadHistory, sendPrompt } from "./agent/chat.js";
 import { canvasState, highlight, setView, zoomToFit } from "./canvas/canvas.js";
-import { boot, bridge, laidOut } from "./scene.js";
+import { boot, bridge, doc, edit, laidOut } from "./scene.js";
+import { childIds, currentPage, pageIds, update } from "../doc/store.js";
+import { hugeState } from "./huge.js";
+import { showPage } from "./pages.js";
 import { store, type Tab } from "./store.js";
 import { applyTheme, setSetting } from "./settings.js";
 
@@ -20,7 +23,13 @@ if (historyUrl) {
   localStorage.setItem("agent-history", await (await fetch(historyUrl)).text());
   loadHistory();
 }
+// A huge file's first opening is a scan of all of it (minutes): what it has got to, until it opens.
+const opening = document.createElement("div");
+opening.style.cssText = "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font:13px system-ui;color:#888;pointer-events:none";
+document.body.append(opening);
+bridge.onOpening?.((what) => (opening.textContent = what));
 await boot();
+opening.remove();
 const firstScene = await laidOut();
 bridge.onAgentEvent(handleAgentEvent);
 bridge.onHighlight((h) => highlight(h.ids, h.note, h.who));
@@ -33,14 +42,25 @@ store.subscribe(() => {
 });
 
 // Benchmarks drive the canvas from outside (over the DevTools protocol).
-(window as unknown as { __lemon?: unknown }).__lemon = { setView, zoomToFit, canvasState };
+(window as unknown as { __lemon?: unknown }).__lemon = {
+  setView,
+  zoomToFit,
+  canvasState,
+  showPage,
+  pages: () => ({ ids: pageIds(doc), current: currentPage(doc) }),
+  // A huge file: what stands in for what isn't read, what is, and a change to one of its nodes.
+  huge: () => ({ ...hugeState(), held: childIds(doc, currentPage(doc)).length }),
+  rename: (id: string, name: string) => edit(() => update(doc, id, { name })),
+};
 // Headless checks set up a state from the address: ?view=x,y,zoom&select=id&tab=layers&chat=events.jsonl
 const q = new URLSearchParams(location.search);
 const initial = q.get("initial") ?? "Y";
 createRoot(document.getElementById("root")!).render(<App initial={initial} />);
-// What an import brought over (and what it couldn't), shown for a while.
-const notice = await bridge.notice();
-if (notice) toast(notice.title, { description: notice.details.join("\n"), duration: notice.details.length ? 30000 : 8000, closeButton: true, className: "whitespace-pre-line" });
+// What an import brought over (and what it couldn't), shown for a while. Not waited for: a big file's
+// window works while the host is still making the whole document, and the notice comes after that.
+void bridge.notice().then((notice) => {
+  if (notice) toast(notice.title, { description: notice.details.join("\n"), duration: notice.details.length ? 30000 : 8000, closeButton: true, className: "whitespace-pre-line" });
+});
 // A file started from the Dashboard's prompt: the agent starts on it here, so the chat shows it.
 const start = await bridge.startPrompt();
 if (start) {

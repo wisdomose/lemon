@@ -101,6 +101,18 @@ describe("execute (the agent's tool)", () => {
     expect(r.value).toEqual(["Top", "Header", "Hero", "Footer"]);
   });
 
+  it("runs function declarations, as it does const arrow functions", async () => {
+    const doc = new Y.Doc();
+    const r = await run(doc, `
+      const page = Insert(document, { type: "frame", name: "Page" });
+      function card(name) { return Insert(page, { type: "frame", name }); }
+      card("A");
+      card("B");
+      return Get(page, { depth: 1 }).children.map((c) => c.name);
+    `);
+    expect(r.ok && r.value).toEqual(["A", "B"]);
+  });
+
   it("visits a subtree with bounds and problems, and resolves variables when asked", async () => {
     const doc = new Y.Doc();
     const r = await run(doc, `

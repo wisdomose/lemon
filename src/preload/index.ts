@@ -5,6 +5,10 @@ import type { Bridge } from "../renderer/bridge.js";
 const bridge: Bridge = {
   docState: () => ipcRenderer.invoke("doc:state"),
   measuredText: () => ipcRenderer.invoke("doc:measured-text"),
+  loadPage: (id) => ipcRenderer.invoke("doc:load-page", id),
+  huge: () => ipcRenderer.invoke("doc:huge"),
+  showPart: (page, rect, view) => ipcRenderer.invoke("doc:show-part", page, rect, view),
+  ghosts: (page, rect) => ipcRenderer.invoke("doc:ghosts", page, rect),
   onDocUpdate: (fn) => {
     ipcRenderer.on("doc:update", (_e, update: Uint8Array) => fn(update));
   },
@@ -19,6 +23,9 @@ const bridge: Bridge = {
   },
   onHighlight: (fn) => {
     ipcRenderer.on("canvas:highlight", (_e, h) => fn(h));
+  },
+  onOpening: (fn) => {
+    ipcRenderer.on("doc:opening", (_e, what: string) => fn(what));
   },
   canRunAgent: true,
   claudeStatus: () => ipcRenderer.invoke("claude:status"),

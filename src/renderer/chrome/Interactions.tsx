@@ -6,7 +6,7 @@
 // makes "on click → go to" links by dragging onto a frame.
 import { Minus, MousePointer2, MousePointerClick, Plus, Timer } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ROOT_ID, type Interaction, type OverlayPosition, type Transition, type TreeNode, type VariableType, type VariableValue } from "../../doc/schema.js";
+import { type Interaction, type OverlayPosition, type Transition, type TreeNode, type VariableType, type VariableValue } from "../../doc/schema.js";
 import * as docStore from "../../doc/store.js";
 import { mainComponents } from "../components.js";
 import { LEADS, interactionsOf, newLink, screenOf, setInteractions, viewportOf } from "../prototype.js";
@@ -54,7 +54,7 @@ export function InteractionsSection({ node }: { node: TreeNode }) {
   const list = interactionsOf(node);
   const own = screenOf(tree, node.id);
   const parent = docStore.parentOf(doc, node.id);
-  const topLevel = parent === ROOT_ID && node.type === "frame";
+  const topLevel = docStore.isTopParent(doc, parent) && node.type === "frame";
   const ownBox = boxes.get(node.id);
   const parentFrame = own && parent === own.id ? own : undefined;
   const parentScrolls = !!parentFrame && !!boxes.get(parentFrame.id) && !!viewportOf(parentFrame, boxes.get(parentFrame.id)!);

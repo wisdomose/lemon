@@ -12,8 +12,10 @@ import {
   Diamond,
   Eye,
   EyeOff,
+  File,
   Hash,
   Play,
+  Plus,
   Presentation,
   Search,
   Square,
@@ -26,12 +28,13 @@ import type { TreeNode } from "../../doc/schema.js";
 import { screenshot } from "../../render/screenshot.js";
 import { assets, assetsVersion, currentScene, doc, edit, engine } from "../scene.js";
 import * as docStore from "../../doc/store.js";
-import { ROOT_ID } from "../../doc/schema.js";
+import { isCanvasRoot } from "../../doc/schema.js";
 import { store, useEditor, type Tab } from "../store.js";
 import { schedule } from "../canvas/canvas.js";
 import { Island, Tip, cx } from "../ui/kit.js";
 import { COMPONENT_DRAG, COPY_COLOUR, mainComponents, makeComponents, reveal } from "../components.js";
-import { ContextRoot, ContextTrigger, MenuContent, MenuItem, MenuSeparator } from "../ui/menu.js";
+import { ContextContent, ContextItem, ContextRoot, ContextSeparator, ContextTrigger, MenuContent, MenuItem, MenuSeparator } from "../ui/menu.js";
+import { deletePage, duplicatePage, movePage, newPage, renamePage, showPage } from "../pages.js";
 import { DropdownMenu } from "radix-ui";
 import { exportSlidesPdf } from "../pdf.js";
 import { sharePrototype } from "../share.js";
@@ -87,7 +90,12 @@ export function LeftPanel() {
           </button>
         </Tip>
       </div>
-      {tab === "layers" && <LayersPanel />}
+      {tab === "layers" && (
+        <>
+          <PagesSection />
+          <LayersPanel />
+        </>
+      )}
       {tab === "slides" && <SlidesPanel />}
       {tab === "components" && <ComponentsPanel />}
       {tab === "libraries" && <LibrariesPanel />}
@@ -108,6 +116,100 @@ function VariablesFoot() {
       <Braces size={13} strokeWidth={1.5} className="text-ink3" />
       {count} variable{count === 1 ? "" : "s"}
       {themes > 0 && ` · ${themes} theme${themes === 1 ? "" : "s"}`}
+    </div>
+  );
+}
+
+// ---- Pages ----------------------------------------------------------------------------------------
+// The document's pages above its layers (as in Pen): the one the canvas shows is highlighted; click
+// to show another, double-click to rename, drag to reorder, right-click to duplicate or delete.
+
+function PagesSection() {
+  useEditor((s) => s.docVersion);
+  const [naming, setNaming] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [over, setOver] = useState<{ id: string; after: boolean } | null>(null);
+  const ids = docStore.pageIds(doc);
+  const current = docStore.currentPage(doc);
+  const drop = (onto: string, after: boolean) => {
+    if (!dragging || dragging === onto) return;
+    const others = ids.filter((p) => p !== dragging);
+    movePage(dragging, others.indexOf(onto) + (after ? 1 : 0));
+  };
+  return (
+    <div className="mb-1 shrink-0 border-b border-hairline2 px-1.5 pb-2" data-pages>
+      <div className="flex h-7 items-center justify-between pr-0.5 pl-2.5 font-mono text-[10px] tracking-[0.12em] text-ink3 uppercase">
+        <span>Pages</span>
+        <button
+          type="button"
+          aria-label="Add page"
+          onClick={newPage}
+          className="flex h-6 w-6 items-center justify-center rounded-[5px] text-ink2 hover:bg-hover hover:text-foreground"
+        >
+          <Plus size={14} strokeWidth={1.5} />
+        </button>
+      </div>
+      <div className="max-h-[168px] overflow-y-auto">
+        {ids.map((id, i) => {
+          const name = docStore.propsOf(doc, id).name || `Page ${i + 1}`;
+          const shown = id === current;
+          return (
+            <ContextRoot key={id}>
+              <ContextTrigger asChild>
+                <div
+                  data-page={id}
+                  draggable={naming !== id}
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setDragImage(NO_DRAG_IMAGE, 0, 0);
+                    setDragging(id);
+                  }}
+                  onDragOver={(e) => {
+                    if (!dragging) return;
+                    e.preventDefault();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    const after = e.clientY > r.top + r.height / 2;
+                    if (over?.id !== id || over.after !== after) setOver({ id, after });
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (over) drop(over.id, over.after);
+                    setDragging(null);
+                    setOver(null);
+                  }}
+                  onDragEnd={() => (setDragging(null), setOver(null))}
+                  onClick={() => showPage(id)}
+                  onDoubleClick={() => setNaming(id)}
+                  className={cx(
+                    "relative flex h-[26px] cursor-default items-center rounded-[5px] pr-[10px] pl-[7px] text-[12px]",
+                    shown ? "bg-select-soft font-medium text-foreground" : "text-ink2 hover:bg-hover hover:text-foreground",
+                  )}
+                >
+                  <File size={14} strokeWidth={1.5} className="mr-[10px] shrink-0 text-ink3" />
+                  {naming === id ? (
+                    <NameField
+                      initial={name}
+                      onDone={(n) => {
+                        if (n !== null) renamePage(id, n);
+                        setNaming(null);
+                      }}
+                    />
+                  ) : (
+                    <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">{name}</span>
+                  )}
+                  {over?.id === id && <span className={cx("pointer-events-none absolute right-0 left-0 h-px", over.after ? "bottom-0" : "top-0")} style={{ background: DROP }} />}
+                </div>
+              </ContextTrigger>
+              <ContextContent>
+                <ContextItem label="Rename" onSelect={() => setNaming(id)} />
+                <ContextItem label="Duplicate" onSelect={() => duplicatePage(id)} />
+                <ContextSeparator />
+                <ContextItem label="Delete" danger onSelect={() => deletePage(id)} />
+              </ContextContent>
+            </ContextRoot>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -136,9 +238,9 @@ function stacks(type: string | undefined, layout: unknown): boolean {
 }
 // A script's output isn't listed (it isn't in the document); groups and free frames list top first.
 const listed = (n: TreeNode): TreeNode[] =>
-  n.type === "script" ? [] : n.id === ROOT_ID || stacks(n.type, n.props.layout) ? [...n.children].reverse() : n.children;
+  n.type === "script" ? [] : isCanvasRoot(n) || stacks(n.type, n.props.layout) ? [...n.children].reverse() : n.children;
 const stacksIn = (id: string) => {
-  if (id === ROOT_ID) return true;
+  if (docStore.isTopParent(doc, id)) return true;
   const n = currentScene()?.index.byId.get(id);
   return n ? stacks(n.type, n.props.layout) : stacks(docStore.typeOf(doc, id), docStore.propsOf(doc, id).layout);
 };
@@ -185,7 +287,7 @@ function dropLayers(dragged: string[], row: TreeNode, zone: Zone) {
   // The parts of a copy of a component keep their places, and a copy takes no new ones.
   if (dragged.some(docStore.isPart) || docStore.isPart(parent) || isInst) return;
   // Nothing goes inside itself.
-  for (let p: string | undefined = parent; p && p !== ROOT_ID; p = s?.index.parentOf.get(p)?.id ?? docStore.parentOf(doc, p)) {
+  for (let p: string | undefined = parent; p && !docStore.isTopParent(doc, p); p = s?.index.parentOf.get(p)?.id ?? docStore.parentOf(doc, p)) {
     if (dragged.includes(p)) return;
   }
   // In a stacking parent the list runs last child first, so below a row means before it in the document.
@@ -259,7 +361,7 @@ function LayersPanel() {
     const up = scene.index.parentOf;
     const missing: string[] = [];
     for (const id of selection) {
-      for (let p = up.get(id); p && p.id !== ROOT_ID; p = up.get(p.id)) {
+      for (let p = up.get(id); p && !isCanvasRoot(p); p = up.get(p.id)) {
         if (!open.has(p.id)) missing.push(p.id);
       }
     }
@@ -606,10 +708,11 @@ function SlidesPanel() {
     const order = slides(scene.tree).map((f) => f.id);
     if (order[at] === id || order[at - 1] === id) return;
     // Slides and other top-level layers share the page's order: land just before the slide aimed at.
-    const siblings = docStore.childIds(doc, ROOT_ID).filter((c) => c !== id);
+    const page = docStore.currentPage(doc);
+    const siblings = docStore.childIds(doc, page).filter((c) => c !== id);
     const target = order[at];
     const i = target ? siblings.indexOf(target) : siblings.indexOf(order.at(-1)!) + 1;
-    edit(() => docStore.move(doc, id, ROOT_ID, i));
+    edit(() => docStore.move(doc, id, page, i));
   };
 
   return (

@@ -143,7 +143,7 @@ describe("people and agents editing at once", () => {
     t.release();
     for (const d of [t.main, t.win]) {
       expect(store.toTree(d).children).toHaveLength(0);
-      expect(store.nodesOf(d).size).toBe(0); // no leftovers
+      expect(store.nodesOf(d).size).toBe(1); // no leftovers: only the page is left
     }
   });
 
@@ -158,7 +158,7 @@ describe("people and agents editing at once", () => {
     Y.applyUpdate(main, Y.encodeStateAsUpdate(other));
     expect(repairTree(main)).toBe(true);
     const names = (n: ReturnType<typeof store.toTree>): string[] => [n.props.name ?? "", ...n.children.flatMap(names)];
-    expect(names(store.toTree(main)).filter(Boolean).sort()).toEqual(["A", "B"]);
+    expect(store.toTree(main).children.flatMap(names).filter(Boolean).sort()).toEqual(["A", "B"]);
   });
 
   it("the selection is kept while the node exists and cleared when the agent deletes it", async () => {

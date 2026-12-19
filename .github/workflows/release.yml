@@ -1,0 +1,180 @@
+name: Release
+
+# The app and the `lemon` command line, built from the same commit and put on one GitHub Release, so
+# the two always share an engine. Releases are made from main only:
+#
+# - Every push to main (every merged pull request) releases the next version, unless its commit
+#   message says [skip release] (put it in the pull request's title):
+#   - package.json's version, when it's higher than the newest v* release, so a pull request can pick
+#     the version its merge releases (0.3.0 → v0.3.0);
+#   - a pre-release, when package.json's version is one of a version higher than the newest release
+#     (0.3.0-beta or 0.3.0-beta.1): v0.3.0-beta.1, then v0.3.0-beta.2 on the next merge, and so on;
+#   - otherwise the newest release with its patch counted up (v0.2.0 → v0.2.1), or v0.1.0 when
+#     there is none yet.
+# - Run by hand (Actions > Release > Run workflow, on main): the same, but pick patch, minor or major
+#   for the count, or type an exact version.
+# - Push a tag v* on a commit that's on main: that exact version.
+#   (The tags this workflow makes itself don't start it again: GitHub ignores pushes by its own token.)
+#
+# A version with a suffix (0.3.0-beta.1) is always a pre-release. The version is written into
+# package.json and cli/Cargo.toml for the build; nothing is committed back.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Part of the newest release's version to count up (unless package.json is higher)"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: "Or an exact version, e.g. 0.2.0 or 0.3.0-beta.1 (leave empty to use the choice above)"
+        required: false
+        default: ""
+      prerelease:
+        description: "Mark it as a pre-release (always so for a version with a suffix)"
+        type: boolean
+        default: false
+
+# One release at a time, whatever started it, so each one sees the tags of the one before.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # The version, checked once for both builds. Skipping it skips the whole release.
+  version:
+    if: ${{ !(github.ref_type == 'branch' && github.event_name == 'push' && contains(github.event.head_commit.message, '[skip release]')) }}
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      # For the repo's tags and package.json.
+      - uses: actions/checkout@v7
+      - id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_BUMP: ${{ inputs.bump || 'patch' }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease || false }}
+        run: |
+          # Releases come from main only. A tag must be on a commit that's in main's history.
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+            if [[ "$status" != identical && "$status" != behind ]]; then
+              echo "::error::$GITHUB_REF_NAME is on a commit that isn't on main; releases are made from main only"; exit 1
+            fi
+          elif [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Releases are made from main only; run this on main, not $GITHUB_REF_NAME"; exit 1
+          fi
+
+          # Whether a is a higher X.Y.Z than b (b may be empty).
+          higher() { [[ -z "$2" || ( "$1" != "$2" && "$(printf '%s\n' "$1" "$2" | sort -V | tail -n1)" == "$1" ) ]]; }
+
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tags=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||')
+            # The newest release without a suffix; pre-releases don't count.
+            latest=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" | sort -V | tail -n1 || true)
+            latest="${latest#v}"
+            wanted=$(node -p 'require("./package.json").version')
+            if [[ -n "$INPUT_VERSION" ]]; then
+              tag="v${INPUT_VERSION#v}"
+            elif [[ "$wanted" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && higher "$wanted" "$latest"; then
+              tag="v$wanted"
+              echo "Newest release: ${latest:+v}${latest:-none}; package.json says $wanted → $tag"
+            elif [[ "$wanted" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-([0-9A-Za-z-]+)(\.([0-9]+))?$ ]] && higher "${BASH_REMATCH[1]}" "$latest"; then
+              # A pre-release of a version to come: the next number after the newest one released.
+              base="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
+              asked="${BASH_REMATCH[4]:-0}"
+              last=$(grep -E "^v${base//./\\.}\.[0-9]+$" <<< "$tags" | sed 's/.*\.//' | sort -n | tail -n1 || true)
+              last="${last:-0}"
+              if (( asked > last )); then n=$asked; else n=$((last + 1)); fi
+              tag="v$base.$n"
+              echo "Newest release: ${latest:+v}${latest:-none}; package.json says $wanted, newest of those: ${last/#0/none} → $tag"
+            elif [[ -z "$latest" ]]; then
+              tag="v0.1.0"
+              echo "No release yet → $tag"
+            else
+              IFS=. read -r major minor patch <<< "$latest"
+              case "$INPUT_BUMP" in
+                major) tag="v$((major + 1)).0.0" ;;
+                minor) tag="v$major.$((minor + 1)).0" ;;
+                *) tag="v$major.$minor.$((patch + 1))" ;;
+              esac
+              echo "Newest release: v$latest; $INPUT_BUMP → $tag"
+            fi
+            if grep -qx "$tag" <<< "$tags"; then
+              echo "::error::$tag is already released; pick another version"; exit 1
+            fi
+          fi
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$tag' is not a version like v0.2.0 or v0.2.0-beta.1"; exit 1
+          fi
+          # A version with a suffix (v0.3.0-beta.1) is always a pre-release.
+          if [[ "$tag" == *-* || "$INPUT_PRERELEASE" == true ]]; then prerelease=true; else prerelease=false; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  # The app's tests, executables and smoke tests (build.yml), with the version in package.json.
+  app:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  # The CLI for every platform, with its smoke tests (cli-release.yml), with the version in Cargo.toml.
+  # Its own release job only runs for lemon-cli-v* tags, so it's skipped here, but a called job can't
+  # ask for more than it is given.
+  cli:
+    needs: version
+    uses: ./.github/workflows/cli-release.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    permissions:
+      contents: write
+
+  release:
+    needs: [version, app, cli]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: app-*
+          merge-multiple: true
+          path: app
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: cli
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: Lemon ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ needs.version.outputs.prerelease }}
+          body: |
+            **The app:** the installer for Windows (`.exe`) or the AppImage for Linux.
+
+            **The `lemon` command line:** Lemon's agents, MCP tools and live preview, without the window.
+            Download the archive for your computer, unpack it and run `lemon` inside (keep the `engine` folder beside it).
+            Node comes with it. For agents, have Claude Code (`claude`) or Codex (`codex`) installed and signed in: `lemon status` checks.
+            On macOS, the first time: `xattr -dr com.apple.quarantine lemon-macos-*` (the build isn't signed yet).
+          files: |
+            app/dist/*.exe
+            app/dist/*.AppImage
+            cli/lemon-*
+          fail_on_unmatched_files: true

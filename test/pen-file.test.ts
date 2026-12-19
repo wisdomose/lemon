@@ -97,7 +97,9 @@ describe(".pen files", () => {
     // The picture stays in its file: the document carries none of it, and reads it when asked.
     expect(assetsOf(doc).size).toBe(0);
     expect(assetLookup(doc)("./images/a.png")).toEqual(png);
-    expect(normal(JSON.parse(fileText(doc)))).toEqual(normal(FIXTURE));
+    // A 2.21 file has no pages: its nodes are written on one page, "Page 1", as Pen converts them
+    // (this file already has a node "page", so the page's id is the next free one).
+    expect(normal(JSON.parse(fileText(doc)))).toEqual(normal({ ...FIXTURE, version: "2.28", children: [{ type: "page", id: "page2", name: "Page 1", children: FIXTURE.children }] }));
     // And again from what was written.
     const again = new Y.Doc();
     readFile(fileText(doc), again);
@@ -127,7 +129,7 @@ describe(".pen files", () => {
     expect(store.toTree(doc, "c2").children[0]!.id).toBe(r);
     store.remove(doc, "c1/title");
     expect(store.propsOf(doc, "c1/title").enabled).toBe(false);
-    const pen = toPen(doc).children[1]!.children!;
+    const pen = toPen(doc).children[0]!.children![1]!.children!;
     expect(pen[1]!.descendants).toMatchObject({ body: { children: [{ type: "text", content: "New" }] }, title: { type: "text", content: "Swapped" } });
     expect(pen[0]!.descendants!.title).toEqual({ content: "Annual", enabled: false });
   });
@@ -151,7 +153,7 @@ describe(".pen files", () => {
     expect(dark).toMatchObject({ surface: "#111111", border: "#eeeeee" });
   });
 
-  it("brings older files up to 2.21", () => {
+  it("brings older files up to 2.21, on a page", () => {
     const { doc } = open({
       version: "2.8",
       children: [
@@ -168,7 +170,9 @@ describe(".pen files", () => {
       ],
     });
     const pen = toPen(doc);
-    expect(pen.version).toBe("2.21");
+    expect(pen.version).toBe("2.28");
+    expect(pen.children.map((p) => [p.type, p.id, p.name])).toEqual([["page", "page", "Page 1"]]);
+    pen.children = pen.children[0]!.children!;
     // As Pen writes the same file after opening it.
     expect(pen.children[0]).toMatchObject({ stroke: "#e5e5e5", strokeWidth: 1, strokeAlignment: "inner", fill: { mode: "cover" } });
     expect(pen.children[0]!.children![0]).toEqual({ type: "icon", id: "i", icon: "info", library: "lucide", width: 16, height: 16, fill: "#000000" });

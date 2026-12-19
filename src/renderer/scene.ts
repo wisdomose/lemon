@@ -4,8 +4,9 @@ import wasmUrl from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import geist400 from "./ui-fonts/Geist-Regular.ttf?url";
 import geist600 from "./ui-fonts/Geist-SemiBold.ttf?url";
 import { createEngine, type Engine } from "../engine.js";
-import { getVars } from "../doc/store.js";
+import { currentPage, getVars } from "../doc/store.js";
 import { IncrementalTree, changedRecords } from "../doc/incremental.js";
+import { startHuge } from "./huge.js";
 import { LOAD_ORIGIN, PERSON_EDIT, personClientId, personUndo, reconcileSelection } from "../doc/live.js";
 import { layoutIncremental, type Boxes, type LayoutReuse } from "../layout/layout.js";
 import { sameBox, sceneBounds, type Bounds, type BoundsCache } from "../render/damage.js";
@@ -90,7 +91,10 @@ export async function boot(): Promise<void> {
   const measured = bridge.measuredText
     ? Promise.race([bridge.measuredText().catch(() => undefined), new Promise<undefined>((r) => setTimeout(r, MEASURED_WAIT_MS))])
     : undefined;
+  // A huge file's window knows before it first draws (it fits the whole page, not what is read of it).
+  await startHuge(bridge);
   Y.applyUpdate(doc, loaded, LOAD_ORIGIN);
+  pagesHere.add(currentPage(doc));
   await started;
   const m = await measured;
   if (m?.keys.length) engine.text.addMeasured(m);
@@ -106,6 +110,25 @@ export async function boot(): Promise<void> {
     if (origin === PERSON_EDIT || origin === history) bridge.pushDocUpdate(update);
     changedSoon();
   });
+}
+
+/** The origin of a page's nodes arriving from the host. */
+const PAGE_ARRIVED = "page-arrived";
+/** Pages whose every node this window has (a big document comes a page at a time: doc/window-copy.ts). */
+const pagesHere = new Set<string>();
+
+/** Whether this window has every node of page `id`. */
+export const hasPage = (id: string): boolean => pagesHere.has(id) || !bridge.loadPage;
+
+/** Brings page `id`'s nodes to this window, if they aren't here yet. */
+export async function loadPage(id: string): Promise<void> {
+  if (hasPage(id)) return;
+  const update = await bridge.loadPage!(id);
+  // What the host sent before its answer goes first.
+  applyIncoming();
+  // Not as a load (which rebuilds and lays out everything): the page shown stays as it is.
+  if (update) Y.applyUpdate(doc, update, PAGE_ARRIVED);
+  pagesHere.add(id);
 }
 
 /** Updates from the host waiting for the next frame. */
@@ -165,6 +188,8 @@ let cachedVars: Vars | undefined;
 let baseSpatial: { spatial: SpatialIndex<TreeNode>; tops: readonly TreeNode[]; boxes: Boxes } | undefined;
 /** Fonts arrived: lay out again, though the tree is the same. */
 let relayout = false;
+/** The last layout waited for fonts: the scene is still the one before (another page's, say). */
+let behind = false;
 let loadingFonts = false;
 const waiting = new Set<() => void>();
 
@@ -221,7 +246,11 @@ function resolveSpatial(root: TreeNode, boxes: Boxes): SpatialIndex<TreeNode> {
 
 /** The current scene, or the previous one while fonts for the new one load (`onReady` fires after). */
 export function currentScene(onReady?: () => void): Scene | undefined {
-  if (scene && !tree.stale && !relayout) return scene;
+  if (scene && !tree.stale && !relayout) {
+    // Still the scene from before, while fonts load for the new one: hear when they have.
+    if (behind && onReady) waiting.add(onReady);
+    return scene;
+  }
   const root = tree.build();
   const vars = (cachedVars ??= getVars(doc));
   try {
@@ -241,8 +270,10 @@ export function currentScene(onReady?: () => void): Scene | undefined {
       spatial,
     };
     relayout = false;
+    behind = false;
   } catch (e) {
     if (!(e instanceof FontsNeeded)) throw e;
+    behind = true;
     if (onReady) waiting.add(onReady);
     if (!loadingFonts) {
       loadingFonts = true;
@@ -267,7 +298,7 @@ export async function laidOut(): Promise<Scene> {
     let ready!: () => void;
     const fontsLoaded = new Promise<void>((r) => (ready = r));
     const s = currentScene(ready);
-    if (s && !tree.stale && !relayout) return s;
+    if (s && !tree.stale && !relayout && !behind) return s;
     await fontsLoaded;
   }
 }
