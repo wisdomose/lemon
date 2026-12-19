@@ -1,0 +1,1 @@
+globalThis.MODE = "dark";

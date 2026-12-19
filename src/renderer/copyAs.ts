@@ -88,6 +88,12 @@ async function selectedForCode() {
   return { s, nodes, opts: { ...codegenOptions(assets), varsOf: (n: { id: string }) => s.index.varsAt(n.id, s.vars) } as CodegenOptions };
 }
 
+/** The selection as HTML (the Code panel shows it); null when nothing is selected. */
+export async function selectionHtml(style: "css" | "tailwind"): Promise<string | null> {
+  const sel = await selectedForCode();
+  return (sel && htmlFor(sel.nodes, sel.s.vars, sel.s.boxes as unknown as Map<string, Box>, style, sel.opts)) || null;
+}
+
 export async function copyAsHtml(style: "css" | "tailwind"): Promise<void> {
   const sel = await selectedForCode();
   const html = sel && htmlFor(sel.nodes, sel.s.vars, sel.s.boxes as unknown as Map<string, Box>, style, sel.opts);

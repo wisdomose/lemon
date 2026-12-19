@@ -279,7 +279,7 @@ function actions(): Action[] {
     a("View", "Hide left sidebar", PanelLeft, { run: () => store.set((s) => ({ panelOpen: !s.panelOpen })) }),
     a("View", "Hide right sidebar", PanelRight, { blocked: NOT_YET }),
     a("View", "Hide UI", Eye, { keys: "Ctrl \\", run: () => store.set((s) => ({ panelOpen: !s.panelOpen })) }),
-    a("View", "Show agent chat", MessageCircle, { run: () => store.set({ tab: "agent", panelOpen: true }) }),
+    a("View", "Show agent chat", MessageCircle, { run: () => store.set({ threadOpen: true }) }),
     a("View", "Show layers", Layers, { run: () => store.set({ tab: "layers", panelOpen: true }) }),
     a("View", "Show slides", Presentation, { run: () => store.set({ tab: "slides", panelOpen: true }) }),
     a("View", "Show components", Component, { run: () => store.set({ tab: "components", panelOpen: true }) }),
@@ -371,7 +371,7 @@ export function CommandPalette() {
       <D.Portal>
         <D.Content
           aria-describedby={undefined}
-          className="fixed top-[136px] left-1/2 z-50 flex max-h-[452px] w-[561px] -translate-x-1/2 flex-col overflow-hidden rounded-[12px] border border-input bg-popover text-foreground shadow-island outline-none"
+          className="fixed top-[120px] left-1/2 z-50 flex max-h-[452px] w-[560px] -translate-x-1/2 flex-col overflow-hidden rounded-[10px] bg-popover text-foreground shadow-[inset_0_0_0_1px_var(--g-line),0_24px_60px_var(--g-shadow)] outline-none"
           onKeyDown={(e) => {
             if (e.key === "ArrowDown") (e.preventDefault(), move(1));
             else if (e.key === "ArrowUp") (e.preventDefault(), move(-1));
@@ -379,51 +379,51 @@ export function CommandPalette() {
           }}
         >
           <D.Title className="sr-only">Command palette</D.Title>
-          <label className="flex h-[48px] shrink-0 items-center gap-2 px-4">
-            <Search size={15} strokeWidth={1.5} className="text-muted-foreground" />
+          <label className="flex h-[48px] shrink-0 items-center gap-2.5 border-b border-hairline2 px-4">
+            <Search size={15} strokeWidth={1.5} className="text-ink3" />
             <input
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search actions..."
-              className="flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground"
+              placeholder="Search actions…"
+              className="flex-1 bg-transparent text-[14px] outline-none placeholder:text-ink3"
             />
           </label>
           <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-1.5 [scrollbar-width:none]">
-            {!shown.length && <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">No matching actions.</p>}
+            {!shown.length && <p className="px-3 py-6 text-center text-[13px] text-ink3">No matching actions.</p>}
             {shown.map((x, i) => {
               const why = x.blocked?.() ?? null;
               const head = !q && x.group !== lastGroup ? x.group : null;
               lastGroup = x.group;
               return (
                 <div key={`${x.group}-${x.label}`}>
-                  {head && <div className="px-2.5 pt-2.5 pb-1 text-[11px] text-muted-foreground">{head}</div>}
+                  {head && <div className="px-2.5 pt-2.5 pb-1 font-mono text-[10px] tracking-[0.12em] text-ink3 uppercase">{head}</div>}
                   <div
                     data-at={i}
                     onMouseMove={() => !why && at !== i && setAt(i)}
                     onClick={() => run(x)}
                     className={cx(
-                      "flex h-9 cursor-default items-center gap-2.5 rounded-[8px] px-2.5 text-[13px]",
-                      why ? "text-foreground/40" : at === i ? "bg-[#2f7cf6] text-white" : "text-foreground",
+                      "flex h-8 cursor-default items-center gap-2.5 rounded-[6px] px-2.5 text-[13px]",
+                      why ? "text-ink3" : at === i ? "bg-island3 text-foreground" : "text-foreground",
                     )}
                   >
-                    <x.icon size={14} strokeWidth={1.5} className={cx("shrink-0", at === i && !why ? "text-white" : "text-muted-foreground")} />
+                    <x.icon size={14} strokeWidth={1.5} className={cx("shrink-0", at === i && !why ? "text-foreground" : "text-ink3")} />
                     <span className="min-w-0 flex-1 truncate">
                       <Marked label={x.label} query={q} />
                     </span>
-                    {why && <span className="shrink-0 text-[11px] text-muted-foreground">{why}</span>}
+                    {why && <span className="shrink-0 text-[11px] text-ink3">{why}</span>}
                     {x.keys && (
                       <span className="flex shrink-0 gap-1">
                         {x.keys.split(" ").map((k, j) => (
-                          <kbd key={j} className={cx("flex h-[18px] min-w-[18px] items-center justify-center rounded-[4px] px-1 font-sans text-[10px]", at === i && !why ? "bg-white/20 text-white" : "bg-input text-muted-foreground")}>
+                          <kbd key={j} className="flex h-[18px] min-w-[18px] items-center justify-center rounded-[4px] border border-hairline px-1 font-mono text-[10.5px] text-ink2">
                             {k}
                           </kbd>
                         ))}
                       </span>
                     )}
                     {x.on && (
-                      <span className={cx("relative h-[14px] w-[24px] shrink-0 rounded-full", x.on() ? "bg-[#22c55e]" : "bg-input")}>
-                        <span className={cx("absolute top-[2px] h-[10px] w-[10px] rounded-full bg-white", x.on() ? "left-[12px]" : "left-[2px]")} />
+                      <span className={cx("relative h-[15px] w-[26px] shrink-0 rounded-full", x.on() ? "bg-primary" : "bg-island3")}>
+                        <span className={cx("absolute top-[2px] h-[11px] w-[11px] rounded-full", x.on() ? "left-[13px] bg-primary-foreground" : "left-[2px] bg-ink2")} />
                       </span>
                     )}
                   </div>

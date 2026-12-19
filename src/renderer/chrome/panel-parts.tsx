@@ -29,8 +29,8 @@ import { doc, edit, fontFamilies } from "../scene.js";
 import { bridge } from "../bridge.js";
 import { shaderUniforms, type ShaderUniform } from "../../render/shader-source.js";
 
-// Measured: 24px fields on #37373a, 6px apart; sections pad 10px above the title and 15px below.
-export const FIELD = "flex h-6 min-w-0 items-center gap-1 rounded-md bg-field px-2 text-[11px] text-foreground";
+// Graphite: 26px fields on island2, 6px apart, values in mono; sections pad 10px 12px under a hairline.
+export const FIELD = "flex h-[26px] min-w-0 items-center gap-[7px] rounded-[5px] bg-field px-2 font-mono text-[11.5px] text-foreground";
 
 /** Changes every selected node (edits made with several selected apply to all of them). */
 export function set(ids: string[], props: Partial<NodeProps>) {
@@ -77,8 +77,8 @@ export function NumberField({
     else setText(String(value));
   };
   return (
-    <label title={title} className={cx(FIELD, "focus-within:ring-1 focus-within:ring-[#3b82f6] hover:ring-1 hover:ring-input", disabled && "pointer-events-none opacity-50", className)}>
-      <span className="flex w-3 shrink-0 justify-center text-[11px] font-semibold text-muted-foreground">{lead}</span>
+    <label title={title} className={cx(FIELD, "focus-within:ring-1 focus-within:ring-select hover:ring-1 hover:ring-hairline", disabled && "pointer-events-none opacity-50", className)}>
+      <span className="flex min-w-3 shrink-0 justify-center font-mono text-[10.5px] text-ink3">{lead}</span>
       <input
         value={text}
         disabled={disabled || !onCommit}
@@ -88,32 +88,32 @@ export function NumberField({
         onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
         className="w-full min-w-0 bg-transparent outline-none"
       />
-      {suffix && <span className="text-muted-foreground">{suffix}</span>}
+      {suffix && <span className="text-ink3">{suffix}</span>}
     </label>
   );
 }
 
 export function Section({ title, action, children, last }: { title: ReactNode; action?: ReactNode; children?: ReactNode; last?: boolean }) {
   return (
-    <section className={cx("pr-[13px] pl-[15px]", children ? "pt-[10px] pb-[15px]" : "py-[9px]", !last && "border-b border-line")}>
-      <div className="flex h-5 items-center text-[11px] font-semibold text-foreground">
+    <section className={cx("border-t border-hairline2 px-3 py-[10px]", last && "pb-3")}>
+      <div className="flex h-5 items-center font-mono text-[10px] tracking-[0.12em] text-ink3 uppercase">
         {title}
-        <span className="ml-auto flex items-center text-muted-foreground">{action}</span>
+        <span className="ml-auto flex items-center normal-case tracking-normal text-ink2 [&_button]:rounded-[6px] [&_button:hover]:text-foreground">{action}</span>
       </div>
-      {children && <div className="mt-[6px] space-y-[6px]">{children}</div>}
+      {children && <div className="mt-2 space-y-1.5">{children}</div>}
     </section>
   );
 }
 
-export const Label = ({ children }: { children: ReactNode }) => <div className="h-4 text-[9px] leading-4 text-muted-foreground">{children}</div>;
+export const Label = ({ children }: { children: ReactNode }) => <div className="h-4 font-mono text-[9.5px] leading-4 tracking-[0.08em] text-ink3 uppercase">{children}</div>;
 
 export function Check2({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
-    <label className="flex h-4 cursor-default items-center gap-1 text-[10px] text-foreground">
+    <label className="flex h-5 cursor-default items-center gap-1.5 text-[11.5px] text-ink2">
       <button
         type="button"
         onClick={() => onChange(!checked)}
-        className={cx("flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border", checked ? "border-foreground bg-foreground text-background" : "border-input hover:border-muted-foreground")}
+        className={cx("flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border", checked ? "border-primary bg-primary text-primary-foreground" : "border-hairline bg-island2 hover:border-ink3")}
       >
         {checked && <Check size={12} strokeWidth={2.5} />}
       </button>
@@ -124,7 +124,7 @@ export function Check2({ label, checked, onChange }: { label: string; checked: b
 
 export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: { value: T; icon: LucideIcon; label: string }[]; onChange: (v: T) => void }) {
   return (
-    <div className="flex h-6 rounded-md bg-field p-px">
+    <div className="flex h-[26px] gap-px rounded-[6px] bg-field p-[2px]">
       {options.map((o) => (
         <button
           key={o.value}
@@ -132,9 +132,9 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
           title={o.label}
           aria-label={o.label}
           onClick={() => onChange(o.value)}
-          className={cx("flex flex-1 items-center justify-center rounded-[5px] text-foreground", o.value === value ? "bg-seg-active" : "hover:bg-foreground/5")}
+          className={cx("flex flex-1 items-center justify-center rounded-[4px]", o.value === value ? "bg-seg-active text-foreground" : "text-ink3 hover:text-foreground")}
         >
-          <o.icon size={14} strokeWidth={1.5} />
+          <o.icon size={13} strokeWidth={1.5} />
         </button>
       ))}
     </div>
@@ -144,7 +144,7 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
 /** A row of icon buttons on one field (alignment, rotate and flips). */
 export function ButtonGroup({ buttons, disabled }: { buttons: { icon: LucideIcon; label: string; onClick: () => void; on?: boolean }[]; disabled?: boolean }) {
   return (
-    <div className={cx("flex h-6 flex-1 items-center justify-around rounded-md bg-field p-px text-muted-foreground", disabled && "pointer-events-none opacity-50")}>
+    <div className={cx("flex h-[26px] flex-1 items-center justify-around gap-px rounded-[6px] bg-field p-[2px] text-ink3", disabled && "pointer-events-none opacity-50")}>
       {buttons.map((b) => (
         <button
           key={b.label}
@@ -152,9 +152,9 @@ export function ButtonGroup({ buttons, disabled }: { buttons: { icon: LucideIcon
           title={b.label}
           aria-label={b.label}
           onClick={b.onClick}
-          className={cx("flex h-full flex-1 items-center justify-center rounded-[5px] hover:bg-foreground/5 hover:text-foreground", b.on && "bg-seg-active text-foreground")}
+          className={cx("flex h-full flex-1 items-center justify-center rounded-[4px] hover:bg-hover hover:text-foreground", b.on && "bg-seg-active text-foreground")}
         >
-          <b.icon size={14} strokeWidth={1.5} />
+          <b.icon size={13} strokeWidth={1.5} />
         </button>
       ))}
     </div>
@@ -170,7 +170,7 @@ export function SideToggle({ on, onChange, label }: { on: boolean; onChange: (v:
       aria-label={label}
       aria-pressed={on}
       onClick={() => onChange(!on)}
-      className={cx("flex h-6 w-6 shrink-0 items-center justify-center rounded-md", on ? "bg-[#1d4ed8]/40 text-[#60a5fa]" : "text-muted-foreground hover:text-foreground")}
+      className={cx("flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[5px]", on ? "bg-select-soft text-select" : "text-ink3 hover:bg-hover hover:text-foreground")}
     >
       <Square size={14} strokeWidth={1.5} />
     </button>
@@ -196,9 +196,9 @@ export function Dropdown<T extends string>({
   return (
     <M.Root>
       <M.Trigger asChild>
-        <button type="button" className={cx(FIELD, "w-full hover:ring-1 hover:ring-input data-[state=open]:ring-1 data-[state=open]:ring-[#3b82f6]", className)}>
+        <button type="button" className={cx(FIELD, "w-full hover:ring-1 hover:ring-hairline data-[state=open]:ring-1 data-[state=open]:ring-select", className)}>
           {iconOnly ? current?.icon : <span className="truncate">{current?.label ?? "Mixed"}</span>}
-          <ChevronDown size={12} className="ml-auto shrink-0" />
+          <ChevronDown size={12} className="ml-auto shrink-0 text-ink3" />
         </button>
       </M.Trigger>
       <M.Portal>
@@ -309,8 +309,8 @@ export function ColourRow({
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Anchor virtualRef={anchor as never} />
-      <div ref={row} className={cx("group relative flex items-center gap-2", open && "before:absolute before:-inset-x-[15px] before:-inset-y-[2px] before:bg-[#3e4c69]")}>
-        <div className={cx("relative flex h-6 min-w-0 flex-1 items-center rounded-md bg-field text-[11px] text-foreground hover:ring-1 hover:ring-input", !on && "opacity-50")}>
+      <div ref={row} className={cx("group relative flex items-center gap-2", open && "before:absolute before:-inset-x-[15px] before:-inset-y-[2px] before:bg-select-soft")}>
+        <div className={cx("relative flex h-6 min-w-0 flex-1 items-center rounded-md bg-field text-[11px] text-foreground hover:ring-1 hover:ring-hairline", !on && "opacity-50")}>
           <Popover.Trigger asChild>
             <button type="button" aria-label="Edit colour" className="ml-1 h-4 w-4 shrink-0 rounded-[3px] border border-input" style={{ background: swatch }} />
           </Popover.Trigger>
@@ -554,7 +554,7 @@ function EffectRow({
         <Popover.Trigger asChild>
           <button
             type="button"
-            className={cx(FIELD, "flex-1 gap-2 text-left hover:ring-1 hover:ring-input", open && "ring-1 ring-[#3b82f6]", !on && "opacity-50")}
+            className={cx(FIELD, "flex-1 gap-2 text-left hover:ring-1 hover:ring-hairline", open && "ring-1 ring-select", !on && "opacity-50")}
           >
             <meta.icon size={12} strokeWidth={1.5} /> {meta.label}
           </button>
@@ -591,7 +591,7 @@ function EffectEditor({ effect, onChange, hasBlur }: { effect: Effect; onChange:
       <div className="flex items-center gap-2 border-b border-line pb-2">
         <M.Root>
           <M.Trigger asChild>
-            <button type="button" className={cx(FIELD, "flex-1 gap-2 hover:ring-1 hover:ring-input")}>
+            <button type="button" className={cx(FIELD, "flex-1 gap-2 hover:ring-1 hover:ring-hairline")}>
               <meta.icon size={12} strokeWidth={1.5} /> {meta.label}
               <ChevronDown size={12} className="ml-auto" />
             </button>
@@ -667,7 +667,7 @@ export function ShaderSettings({ url, uniforms = {}, onChange }: { url: string; 
               placeholder="pencil:object, or a picture"
               onBlur={(e) => e.target.value !== v && set(u.name, e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-              className={cx(FIELD, "px-2 outline-none focus:ring-1 focus:ring-[#3b82f6]")}
+              className={cx(FIELD, "px-2 outline-none focus:ring-1 focus:ring-select")}
             />
           );
         } else if (u.type.startsWith("vec") || u.type.startsWith("ivec")) {
@@ -712,7 +712,7 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (fami
       }}
     >
       <Popover.Trigger asChild>
-        <button type="button" className={cx(FIELD, "w-full hover:ring-1 hover:ring-input data-[state=open]:ring-1 data-[state=open]:ring-[#3b82f6]")}>
+        <button type="button" className={cx(FIELD, "w-full hover:ring-1 hover:ring-hairline data-[state=open]:ring-1 data-[state=open]:ring-select")}>
           <span className="truncate">{value}</span>
           <ChevronDown size={12} className="ml-auto shrink-0" />
         </button>
@@ -732,7 +732,7 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (fami
                   onChange(f);
                   setOpen(false);
                 }}
-                className={cx(MENU_ROW, "w-full hover:bg-[#3b82f6] hover:text-white")}
+                className={cx(MENU_ROW, "w-full hover:bg-island3")}
               >
                 <span className="flex-1 truncate text-left">{f}</span>
                 {f === value && <Check size={14} strokeWidth={1.5} />}

@@ -25,8 +25,31 @@ export type WindowCommand =
   | "export-svg"
   | "export-pdf";
 
-/** File commands a tab can ask for (the command palette), as the menu runs them; and the clipboard ones, which the tab then gets as copy, cut and paste events. */
-export type AppCommand = "home" | "new-file" | "open" | "save" | "save-as" | "close-tab" | "copy" | "cut" | "paste";
+/**
+ * Commands a tab can ask for (the command palette and the Lemon ⌄ menu), as the menu bar runs them; the
+ * clipboard ones, which the tab then gets as copy, cut and paste events; and the window's own buttons.
+ */
+export type AppCommand =
+  | "home"
+  | "new-file"
+  | "open"
+  | "save"
+  | "save-as"
+  | "close-tab"
+  | "copy"
+  | "cut"
+  | "paste"
+  | "clear-recents"
+  | "previous-tab"
+  | "next-tab"
+  | "move-tab-left"
+  | "move-tab-right"
+  | "minimize"
+  | "maximize"
+  | "full-screen"
+  | "close-window"
+  | "quit"
+  | "about";
 
 /** What the menu shows checked: the window tells it (its settings live there). */
 export interface MenuState {

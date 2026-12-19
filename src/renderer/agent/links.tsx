@@ -26,9 +26,9 @@ function LinkChip({ url }: { url: string }) {
   return (
     <M.Root>
       <M.Trigger asChild>
-        <button type="button" className="inline-flex items-center gap-[2px] text-[#4FA0FF]">
+        <button type="button" className="inline-flex items-center gap-[2px] text-select">
           <Globe size={12} strokeWidth={2} className="shrink-0" />
-          <span className="underline decoration-[#30528A] underline-offset-[3px]">{url}</span>
+          <span className="underline decoration-select/40 underline-offset-[3px]">{url}</span>
         </button>
       </M.Trigger>
       <MenuContent align="start">

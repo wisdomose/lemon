@@ -1,7 +1,7 @@
 // The window's state: what panel is open, what is selected, and the agent chat. One small store read
 // by React through useSyncExternalStore; the canvas reads it directly.
 import { useSyncExternalStore } from "react";
-import { DEFAULT_MODEL, type Team, type ClaudeModel, type CodexModel } from "../agent/models.js";
+import { DEFAULT_MODEL, type Team, type ClaudeModel, type CodexModel, type ModelBackend } from "../agent/models.js";
 import type { ProviderRecord } from "../agent/providers.js";
 import { PRODUCT } from "../product.js";
 import type { FileInfo } from "../main/editor.js";
@@ -12,7 +12,9 @@ import type { PromptPart } from "./agent/prompt-doc.js";
 import { overlay } from "./canvas/overlay.js";
 import type { Presenting } from "./present.js";
 
-export type Tab = "agent" | "layers" | "slides" | "components" | "libraries";
+export type Tab = "layers" | "slides" | "components" | "libraries";
+/** The top bar's switch: what the right panel is for (designing, linking screens, reading the code). */
+export type Mode = "design" | "prototype" | "code";
 export type Tool = "move" | "rect" | "ellipse" | "polygon" | "icon" | "script" | "pen" | "text" | "frame" | "note" | "browser" | "hand" | "comment";
 
 /**
@@ -21,7 +23,7 @@ export type Tool = "move" | "rect" | "ellipse" | "polygon" | "icon" | "script" |
  */
 export type ChatItem = (
   | { kind: "user"; text: string; attachments?: SentAttachment[]; parts?: PromptPart[] }
-  | { kind: "agent-head"; name: string; model: string }
+  | { kind: "agent-head"; name: string; model: string; backend?: ModelBackend }
   | { kind: "thought"; seconds: number }
   /** Several agents start on a request. */
   | { kind: "team"; mode: Team["mode"]; count: number }
@@ -64,6 +66,7 @@ export type PendingAttachment = Attachment & { id: string };
 
 export interface EditorState {
   tab: Tab;
+  mode: Mode;
   tool: Tool;
   /** Selected nodes, in the order they were picked (the last is the one panels show first). */
   selection: string[];
@@ -127,6 +130,8 @@ export interface EditorState {
   paletteOpen: boolean;
   /** The left column (panel and chat box), Ctrl+\. */
   panelOpen: boolean;
+  /** The agent's thread is open over the canvas, above the command bar. */
+  threadOpen: boolean;
   /** The integrated browser (the sidebar), as the host last told it; null until then. */
   sidebar: SidebarState | null;
   /** The sidebar's element picker is on: a click in its page picks the element there. */
@@ -141,7 +146,8 @@ export interface Session {
 }
 
 const initial: EditorState = {
-  tab: "agent",
+  tab: "layers",
+  mode: "design",
   tool: "move",
   selection: [],
   hover: null,
@@ -177,6 +183,7 @@ const initial: EditorState = {
   shortcutsOpen: false,
   paletteOpen: false,
   panelOpen: true,
+  threadOpen: false,
   sidebar: null,
   browserPicking: false,
 };
