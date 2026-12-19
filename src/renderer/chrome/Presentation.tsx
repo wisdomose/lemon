@@ -9,7 +9,7 @@
 // open over the screen, dimming it. Frames are drawn by the same engine as the canvas, sharp at the
 // screen's pixel density, and redrawn when the document changes. A browser in a screen shows its live
 // page and can be used (its keys go to it until Escape); a shader that reads the time moves.
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Maximize, Scaling, Waypoints, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Maximize, Scaling, Smartphone, Waypoints, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Interaction, Transition, TreeNode } from "../../doc/schema.js";
@@ -20,7 +20,9 @@ import { moves, presentShaders } from "../present-shaders.js";
 import { closeOverlay, follow, isScreen, mayRun, presentedKey, presentScene, restart, slides, startPresenting, stepSlide, stopPresenting, type Overlay, type Presenting } from "../present.js";
 import { flowsOf, smartParts } from "../../doc/prototype.js";
 import { contentBox, delayed, fixedLayers, fixedTop, hotspots, overlaySpot, scrollAreas, scrollOf, viewportOf, type Hotspot } from "../prototype.js";
-import { assets, engine } from "../scene.js";
+import { assets, doc, edit, engine } from "../scene.js";
+import { DEVICES, getDevice, setDevice, type Device } from "../../doc/store.js";
+import { DEVICE_LABELS, deviceRoom, SHAPES, type DeviceShape } from "../device.js";
 import { store, useEditor } from "../store.js";
 import { cx } from "../ui/kit.js";
 import { pageKey } from "../canvas/live-pages.js";
@@ -166,7 +168,10 @@ function Shown({ p }: { p: Presenting }) {
   const flows = s ? flowsOf(s.tree) : [];
   const index = all.findIndex((f) => f.id === slide);
   const shownHeight = frame && box ? (viewportOf(frame, box) ?? box.h) : 0;
-  const scale = box ? (fit ? Math.min(screen.w / box.w, screen.h / shownHeight) : 1) : 1;
+  const kind = getDevice(doc);
+  const shape = kind === "none" ? null : SHAPES[kind];
+  const room = deviceRoom(kind);
+  const scale = box ? (fit ? Math.min((screen.w - room.w) / box.w, (screen.h - room.h) / shownHeight) : 1) : 1;
   const stage: Stage = { scale, pixels: Math.min(2, scale * screen.dpr), version: `${version}|${presentedKey()}`, flash: flash > 0, screen: device };
 
   // The frame went away (deleted, no longer top-level): back to the canvas.
@@ -187,7 +192,7 @@ function Shown({ p }: { p: Presenting }) {
     if (t.kind === "smart-animate") return void (setLeaving(null), setSmart({ from: before, to: slide, duration: t.duration }));
     setSmart(null);
     setLeaving(before);
-    const anim = animateScreen(t.kind, t.back, t.duration, device.current, () => previous.current);
+    const anim = animateScreen(t.kind, t.back, t.duration, device.current, () => previous.current, !!shape);
     const done = () => setLeaving(null);
     anim.finished.then(done, done);
     return () => anim.cancel();
@@ -289,19 +294,37 @@ function Shown({ p }: { p: Presenting }) {
         }}
         className={cx("fixed inset-0 z-50 bg-black outline-none", fit ? "overflow-hidden" : "overflow-auto", !controls && "cursor-none")}
       >
-        {leaving && (
+        {leaving && !shape && (
           <div ref={previous} data-leaving className="pointer-events-none fixed inset-0 flex items-center justify-center">
             <Still id={leaving} />
           </div>
         )}
-        <div className="relative flex min-h-full min-w-full items-center justify-center" style={{ width: fit ? undefined : Math.max(w, screen.w), height: fit ? undefined : Math.max(h, screen.h) }}>
-          <div ref={device} data-frame={slide} className="relative overflow-hidden bg-black" style={{ width: w, height: h }}>
-            <div data-screen style={{ visibility: smart?.to === slide ? "hidden" : undefined }}>{frame && <FrameView key={slide} node={frame} />}</div>
-            {smart?.to === slide && <Smart key={`${smart.from}>${smart.to}`} {...smart} done={() => setSmart(null)} />}
-            {p.overlays.map((o) => (
-              <OverlayView key={o.key} overlay={o} />
-            ))}
-          </div>
+        <div className="relative flex min-h-full min-w-full items-center justify-center" style={{ width: fit ? undefined : Math.max(w + room.w, screen.w), height: fit ? undefined : Math.max(h + room.h, screen.h) }}>
+          {(() => {
+            const shown = (
+              <div ref={device} data-frame={slide} className="relative overflow-hidden bg-black" style={{ width: w, height: h }}>
+                <div data-screen style={{ visibility: smart?.to === slide ? "hidden" : undefined }}>{frame && <FrameView key={slide} node={frame} />}</div>
+                {smart?.to === slide && <Smart key={`${smart.from}>${smart.to}`} {...smart} done={() => setSmart(null)} />}
+                {p.overlays.map((o) => (
+                  <OverlayView key={o.key} overlay={o} />
+                ))}
+              </div>
+            );
+            if (!shape) return shown;
+            // In a device, screens move inside its glass.
+            return (
+              <DeviceBody kind={kind as Exclude<Device, "none">} shape={shape} w={w} h={h}>
+                <div data-glass className="absolute inset-0 overflow-hidden" style={{ borderRadius: shape.screen }}>
+                  {leaving && (
+                    <div ref={previous} data-leaving className="pointer-events-none absolute inset-0">
+                      <Still id={leaving} />
+                    </div>
+                  )}
+                  {shown}
+                </div>
+              </DeviceBody>
+            );
+          })()}
         </div>
         <div
           onClick={(e) => e.stopPropagation()}
@@ -332,6 +355,15 @@ function Shown({ p }: { p: Presenting }) {
             </>
           )}
           <span className="mx-1 h-5 w-px bg-white/15" />
+          <BarMenu
+            label="Device"
+            icon={<Smartphone size={15} strokeWidth={1.5} />}
+            text={kind === "none" ? "Device" : DEVICE_LABELS[kind]}
+            value={kind}
+            options={DEVICES.map((d) => ({ value: d, label: DEVICE_LABELS[d] }))}
+            onChange={(d) => edit(() => setDevice(doc, d))}
+            container={root}
+          />
           <BarButton label={fit ? "Show at 100% (F)" : "Fit to screen (F)"} onClick={toggleFit}>
             {fit ? <Scaling size={16} strokeWidth={1.5} /> : <Maximize size={16} strokeWidth={1.5} />}
           </BarButton>
@@ -732,13 +764,14 @@ const FROM: Record<Way, [number, number]> = { left: [1, 0], right: [-1, 0], up: 
  * A screen transition: the new screen (`into`) comes in over the one left (`from`, mounted by the next
  * render). "slide" moves only the new screen, "push" both; going back runs it the other way.
  */
-function animateScreen(kind: Transition, back: boolean, duration: number, into: HTMLElement, from: () => HTMLElement | null): Animation {
+function animateScreen(kind: Transition, back: boolean, duration: number, into: HTMLElement, from: () => HTMLElement | null, inDevice = false): Animation {
   const options: KeyframeAnimationOptions = { duration, easing: EASE };
   if (kind === "dissolve" || kind === "instant" || kind === "smart-animate") return into.animate([{ opacity: 0 }, { opacity: 1 }], { ...options, duration: kind === "instant" ? 0 : duration });
   const [type, way] = kind.split("-") as ["slide" | "push", Way];
   let [dx, dy] = FROM[way];
   if (back) [dx, dy] = [-dx, -dy];
-  const at = (x: number, y: number) => ({ transform: `translate(${x * 100}vw, ${y * 100}vh)` });
+  // Across the window, or across the device's glass (the screen's own size).
+  const at = (x: number, y: number) => ({ transform: inDevice ? `translate(${x * 100}%, ${y * 100}%)` : `translate(${x * 100}vw, ${y * 100}vh)` });
   const anim = into.animate([at(dx, dy), at(0, 0)], options);
   if (type === "push") requestAnimationFrame(() => from()?.animate([at(0, 0), at(-dx, -dy)], { ...options, fill: "forwards" }));
   return anim;
@@ -836,6 +869,44 @@ function animateOverlay(kind: Transition, duration: number, el: HTMLElement): vo
 
 function toggleFit() {
   store.set((s) => (s.presenting ? { presenting: { ...s.presenting, fit: !s.presenting.fit, transition: undefined } } : {}));
+}
+
+/** The device around the screen (w × h on screen): its body behind, its marks (a phone's island, a laptop's base, a window's buttons). */
+function DeviceBody({ kind, shape, w, h, children }: { kind: Exclude<Device, "none">; shape: DeviceShape; w: number; h: number; children: ReactNode }) {
+  const base = 14;
+  return (
+    <div data-device={kind} className="relative shrink-0" style={{ width: w, height: h }}>
+      <div
+        className="pointer-events-none absolute"
+        style={{
+          left: -shape.side,
+          right: -shape.side,
+          top: -shape.top,
+          bottom: -(kind === "laptop" ? shape.bottom - base : shape.bottom),
+          borderRadius: kind === "browser" ? `${shape.body}px ${shape.body}px 0 0` : shape.body,
+          background: kind === "browser" ? "#2b2c30" : "#0b0b0c",
+          boxShadow: "0 0 0 1px rgba(255,255,255,0.14), 0 24px 80px rgba(0,0,0,0.55)",
+        }}
+      />
+      {kind === "browser" && (
+        <div className="pointer-events-none absolute flex items-center gap-2" style={{ left: 14, top: -shape.top, height: shape.top }}>
+          {["#ff5f57", "#febc2e", "#28c840"].map((c) => (
+            <span key={c} className="h-3 w-3 rounded-full" style={{ background: c }} />
+          ))}
+        </div>
+      )}
+      {kind === "laptop" && (
+        <div
+          className="pointer-events-none absolute"
+          style={{ left: -shape.side - 56, right: -shape.side - 56, top: h + shape.bottom - base, height: base, borderRadius: "2px 2px 14px 14px", background: "linear-gradient(#d4d6db, #8f9299)" }}
+        >
+          <span className="absolute top-0 left-1/2 h-[5px] w-[96px] -translate-x-1/2 rounded-b-[6px] bg-[#a3a6ad]" />
+        </div>
+      )}
+      {children}
+      {kind === "phone" && <span className="pointer-events-none absolute top-[10px] left-1/2 z-10 h-[28px] w-[96px] -translate-x-1/2 rounded-full bg-black" />}
+    </div>
+  );
 }
 
 /** A choice in the bar (the flow, the device), its menu inside the presentation (which may be full screen). */

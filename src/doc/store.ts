@@ -1365,6 +1365,18 @@ export function refAsPen(doc: Y.Doc, id: string, nodeAsPen: (id: string) => PenN
 export function getVariables(doc: Y.Doc): Variables {
   return Object.fromEntries(variablesOf(doc).entries());
 }
+/** What a prototype is shown in (Present and shared files): a phone, a tablet, a laptop, a browser window, or nothing (Lemon's own). */
+export type Device = "none" | "phone" | "tablet" | "laptop" | "browser";
+export const DEVICES: Device[] = ["none", "phone", "tablet", "laptop", "browser"];
+export function getDevice(doc: Y.Doc): Device {
+  const d = metaOf(doc).get("device");
+  return DEVICES.includes(d as Device) ? (d as Device) : "none";
+}
+export function setDevice(doc: Y.Doc, device: Device): void {
+  if (device === "none") metaOf(doc).delete("device");
+  else metaOf(doc).set("device", device);
+}
+
 /** The theme axes and their values (the first is the default). */
 export function getThemes(doc: Y.Doc): Themes {
   return (metaOf(doc).get("themes") as Themes | undefined) ?? {};

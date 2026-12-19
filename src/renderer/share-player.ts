@@ -60,6 +60,8 @@ export interface ShareData {
   pieces: Record<string, { image: string; w: number; h: number }>;
   /** Smart-animated swaps ("from>to"): the layers moving, bottom first, each where it starts and ends (in its node). */
   smart?: Record<string, { from?: SharedPlace; to?: SharedPlace }[]>;
+  /** The device it is shown in (as Present shows it): its kind and the room it takes around the screen, in the window's pixels. */
+  device?: { kind: string; side: number; top: number; bottom: number; body: number; screen: number };
   /** Where the prototype's flows start, by name (a menu offers them when there are any). */
   flows?: { id: string; name: string }[];
   /** The variables' values, for links that run only when one has a value. */
@@ -255,16 +257,57 @@ export function player(data: ShareData, app: HTMLElement): void {
     return frame;
   }
 
+  // In a device, screens show (and move) inside its glass, its body around it.
+  const dev = data.device;
+  let glass: HTMLElement | null = null;
+  let chrome: HTMLElement | null = null;
+  let island: HTMLElement | null = null;
+  function placeDevice(w: number, h: number) {
+    if (!dev) return;
+    const left = (innerWidth - w) / 2;
+    const top = (innerHeight - h) / 2;
+    const base = 14;
+    if (!glass) {
+      glass = div({ position: "absolute", overflow: "hidden", background: "#000" }, { "data-glass": "" });
+      app.append(glass);
+    }
+    Object.assign(glass.style, { left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${h}px`, borderRadius: `${dev.screen}px` });
+    chrome?.remove();
+    island?.remove();
+    chrome = div({ position: "absolute", inset: "0", pointerEvents: "none" }, { "data-device": dev.kind });
+    const at = (style: Partial<CSSStyleDeclaration>) => chrome!.appendChild(div({ position: "absolute", pointerEvents: "none", ...style }));
+    const lid = dev.kind === "laptop" ? dev.bottom - base : dev.bottom;
+    at({
+      left: `${left - dev.side}px`, top: `${top - dev.top}px`, width: `${w + dev.side * 2}px`, height: `${h + dev.top + lid}px`,
+      borderRadius: dev.kind === "browser" ? `${dev.body}px ${dev.body}px 0 0` : `${dev.body}px`,
+      background: dev.kind === "browser" ? "#2b2c30" : "#0b0b0c", boxShadow: "0 0 0 1px rgba(255,255,255,0.14), 0 24px 80px rgba(0,0,0,0.55)",
+    });
+    if (dev.kind === "browser")
+      ["#ff5f57", "#febc2e", "#28c840"].forEach((c, i) => at({ left: `${left + 14 + i * 20}px`, top: `${top - dev.top + 12}px`, width: "12px", height: "12px", borderRadius: "50%", background: c }));
+    if (dev.kind === "laptop") at({ left: `${left - dev.side - 56}px`, top: `${top + h + lid}px`, width: `${w + dev.side * 2 + 112}px`, height: `${base}px`, borderRadius: "2px 2px 14px 14px", background: "linear-gradient(#d4d6db, #8f9299)" });
+    app.insertBefore(chrome, glass);
+    // A phone's island is over the screen.
+    if (dev.kind === "phone") {
+      island = div({ position: "absolute", left: `${left + w / 2 - 48}px`, top: `${top + 10}px`, width: "96px", height: "28px", borderRadius: "999px", background: "#000", pointerEvents: "none" });
+      app.append(island);
+    }
+  }
+
   function show(transition?: { kind: Transition; duration: number; back: boolean }) {
     const screen = data.screens[slide];
     if (!screen) return;
-    k = Math.min(innerWidth / screen.w, innerHeight / shownHeight(screen));
-    const next = div({ position: "absolute", inset: "0", margin: "auto", width: px(screen.w), height: px(shownHeight(screen)), overflow: "hidden", background: "#000" }, { "data-frame": slide });
+    const room = dev ? { w: dev.side * 2 + 48, h: dev.top + dev.bottom + 48 } : { w: 0, h: 0 };
+    k = Math.min((innerWidth - room.w) / screen.w, (innerHeight - room.h) / shownHeight(screen));
+    placeDevice(screen.w * k, shownHeight(screen) * k);
+    const next = div(
+      glass ? { position: "absolute", inset: "0", overflow: "hidden", background: "#000" } : { position: "absolute", inset: "0", margin: "auto", width: px(screen.w), height: px(shownHeight(screen)), overflow: "hidden", background: "#000" },
+      { "data-frame": slide },
+    );
     next.append(screenEl(screen));
     overlays = [];
     const before = device;
     device = next;
-    app.append(next);
+    (glass ?? app).append(next);
     if (before) {
       const kind = transition?.kind ?? "instant";
       const options: KeyframeAnimationOptions = { duration: transition?.duration ?? 0, easing: EASE };
@@ -274,7 +317,7 @@ export function player(data: ShareData, app: HTMLElement): void {
         const [type, way] = kind.split("-") as [string, string];
         let [dx, dy] = FROM[way]!;
         if (transition!.back) [dx, dy] = [-dx, -dy];
-        const at = (x: number, y: number) => ({ transform: `translate(${x * 100}vw, ${y * 100}vh)` });
+        const at = (x: number, y: number) => ({ transform: glass ? `translate(${x * 100}%, ${y * 100}%)` : `translate(${x * 100}vw, ${y * 100}vh)` });
         if (type === "push") before.animate([at(0, 0), at(-dx, -dy)], { ...options, fill: "forwards" });
         next.animate([at(dx, dy), at(0, 0)], options).finished.then(() => before.remove(), () => before.remove());
       }

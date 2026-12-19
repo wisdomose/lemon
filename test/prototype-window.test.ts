@@ -340,8 +340,10 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect(m.y).toBeCloseTo(b.y + b.height, 0);
     // Not dimmed: the backdrop is clear.
     expect(await page.locator("[data-backdrop]").getAttribute("class")).not.toMatch(/bg-black/);
+    // A press on an empty part of the screen (clear of the bar at the bottom).
     const device = (await page.locator("[data-frame]").boundingBox())!;
-    await page.mouse.click(device.x + 40, device.y + device.height - 40);
+    const k = device.height / 844;
+    await page.mouse.click(device.x + 30 * k, device.y + 250 * k);
     await until({ overlays: [] });
     // A press outside the screen closes it too.
     await button.click();
@@ -1174,5 +1176,57 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(flow).toBe("Checkout");
     await page.locator("[data-flow]").getByText("Starts a flow").click();
     await expect.poll(flow).toBeUndefined();
+  });
+
+  it("shows the prototype in a device, screens moving inside it, in Present and in a shared file", async () => {
+    await present("Home");
+    const frameWidth = async () => (await page.locator("[data-frame]").last().boundingBox())!.width;
+    const plain = await frameWidth();
+    await page.mouse.move(700, 450);
+    await page.getByRole("button", { name: "Device", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Phone" }).click();
+    await expect.poll(() => page.locator("[data-device='phone'] [data-glass] [data-frame]").count()).toBe(1);
+    expect(await page.evaluate(() => (window as unknown as W).lemon.scene.doc.getMap("meta").get("device"))).toBe("phone");
+    // The phone takes room: the screen is smaller, and its glass is rounded.
+    expect(await frameWidth()).toBeLessThan(plain);
+    expect(await page.locator("[data-glass]").evaluate((e) => getComputedStyle(e).borderRadius)).toBe("42px");
+    // A slide moves the screen across the glass (its own width), not across the window.
+    await (await spot("Open")).click();
+    await page.waitForTimeout(120);
+    const moving = await page.locator("[data-glass] [data-frame]").last().evaluate((e) => {
+      const m = new DOMMatrix(getComputedStyle(e).transform);
+      return { x: m.m41, w: e.getBoundingClientRect().width };
+    });
+    expect(moving.x).toBeGreaterThan(0);
+    expect(moving.x).toBeLessThan(moving.w);
+    await until({ slide: "Detail" });
+    await page.keyboard.press("Escape");
+    await expect.poll(() => shown()).toBeNull();
+    // A shared file shows it in the phone too.
+    await page.evaluate(() => {
+      const w = window as unknown as W & { saved?: { ext: string; text: string } };
+      w.lemon.scene.bridge.saveExport = async (bytes, _name, ext) => ((w.saved = { ext, text: new TextDecoder().decode(bytes) }), true);
+    });
+    await select("Open");
+    await page.getByRole("button", { name: "Slides" }).click();
+    await page.locator("[data-export-pdf]").click();
+    await page.getByRole("menuitem", { name: "Clickable prototype (HTML)" }).click();
+    const read = () => page.evaluate(() => (window as unknown as { saved?: { ext: string; text: string } }).saved);
+    await expect.poll(read, { timeout: 30000 }).toBeTruthy();
+    const file = join(dirname(DOC), "prototype-device.html");
+    writeFileSync(file, (await read())!.text);
+    const shared = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const errors: string[] = [];
+    shared.on("pageerror", (e) => errors.push(String(e)));
+    await shared.goto(`file://${file.replace(/\\/g, "/").replace(/^\/?/, "/")}`);
+    await expect.poll(() => shared.locator("[data-glass] [data-frame]").count()).toBe(1);
+    expect(await shared.locator("[data-device='phone']").count()).toBe(1);
+    const glass = (await shared.locator("[data-glass]").boundingBox())!;
+    // Room for the phone around it: 12px of body and a margin, within the window.
+    expect(glass.y).toBeGreaterThanOrEqual(12);
+    expect(glass.y + glass.height).toBeLessThanOrEqual(800 - 12);
+    writeFileSync(join(here, ".cache", "device-shared.png"), await shared.screenshot({ clip: { x: 0, y: 0, width: 1000, height: 800 } }));
+    await shared.close();
+    expect(errors).toEqual([]);
   });
 });

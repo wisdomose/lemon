@@ -13,7 +13,9 @@ import { wholePictures } from "./export.js";
 import { jpegOf } from "./pdf.js";
 import { presentShaders, readShaders } from "./present-shaders.js";
 import { slides } from "./present.js";
-import { bridge, currentScene, engine, type Scene } from "./scene.js";
+import { bridge, currentScene, doc, engine, type Scene } from "./scene.js";
+import { getDevice } from "../doc/store.js";
+import { SHAPES } from "./device.js";
 import { player, type ShareData, type SharedLayer, type SharedScreen } from "./share-player.js";
 import { store } from "./store.js";
 
@@ -151,7 +153,9 @@ export async function shareData(s: Scene, start: string, title: string): Promise
     smart[`${a}>${b}`] = list;
   }
   const flows = flowsOf(s.tree).filter((f) => screens[f.id]);
-  return { title, start, slides: slides(s.tree).map((f) => f.id), ...(flows.length ? { flows } : {}), screens, pieces, ...(smartPairs.length ? { smart } : {}), vars: { ...s.vars } };
+  const kind = getDevice(doc);
+  const device = kind === "none" ? undefined : { kind, ...SHAPES[kind] };
+  return { title, start, slides: slides(s.tree).map((f) => f.id), ...(flows.length ? { flows } : {}), ...(device ? { device } : {}), screens, pieces, ...(smartPairs.length ? { smart } : {}), vars: { ...s.vars } };
 }
 
 /** The file: the data and its player, on a black page that fits the screen. */
