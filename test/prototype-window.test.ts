@@ -12,6 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { ROOT_ID } from "../src/doc/schema.js";
 import { insert, setVariables, update } from "../src/doc/store.js";
+import { pdfText } from "./pdf-text.js";
 
 // Playwright isn't a dependency (CI has no browser): the little of its API used here.
 type Box = { x: number; y: number; width: number; height: number };
@@ -941,6 +942,9 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect([...text.matchAll(/\/MediaBox \[[^\]]*\]/g)].map((m) => m[0])).toEqual(expected);
     expect(text.match(/\/Filter \/DCTDecode/g)).toHaveLength(expected.length);
     expect(text.split("stream\n\xff\xd8").length - 1).toBe(expected.length);
+    // Its text lies unseen over the pictures, so it can be selected and searched: the browser's address
+    // (wrapped as drawn) and a caption.
+    expect(pdfText(pdf).flat()).toEqual(expect.arrayContaining(["examp", "le.org", "Plain"]));
   });
 
   it("edits links and scrolling in the Properties panel", async () => {
