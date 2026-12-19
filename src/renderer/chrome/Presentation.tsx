@@ -15,10 +15,10 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import type { Interaction, Transition, TreeNode } from "../../doc/schema.js";
 import type { Box } from "../../layout/layout.js";
 import { findNode, picture, without } from "../../render/screenshot.js";
-import { drawNode } from "../../render/draw.js";
+import { drawNode, varsAt } from "../../render/draw.js";
 import { moves, presentShaders } from "../present-shaders.js";
 import { closeOverlay, follow, isScreen, mayRun, presentedKey, presentScene, restart, slides, startPresenting, stepSlide, stopPresenting, type Overlay, type Presenting } from "../present.js";
-import { flowsOf, smartParts } from "../../doc/prototype.js";
+import { flowsOf, lookCss, plainLook, smartParts, type PlainLook } from "../../doc/prototype.js";
 import { contentBox, delayed, fixedLayers, fixedTop, hotspots, overlaySpot, scrollAreas, scrollOf, viewportOf, type Hotspot } from "../prototype.js";
 import { assets, doc, edit, engine } from "../scene.js";
 import { DEVICES, getDevice, setDevice, type Device } from "../../doc/store.js";
@@ -789,6 +789,16 @@ function Smart({ from, to, duration, done, clip = true }: { from: string; to: st
   const a = s && findNode(s.tree, from);
   const b = s && findNode(s.tree, to);
   const parts = a && b ? smartParts(a, b) : [];
+  // Plain shapes on both sides change colour, corners and opacity smoothly (no pictures to fade).
+  const lookOf = (id: string, own?: boolean): PlainLook | null => {
+    const n = s && findNode(s.tree, id);
+    return n && s ? plainLook(n, varsAt(s.tree, id, s.vars), own) : null;
+  };
+  const looks = parts.map((part) => {
+    if (!part.from || !part.to) return null;
+    const [x, y] = [lookOf(part.from, part.own), lookOf(part.to, part.own)];
+    return x && y ? ([x, y] as const) : null;
+  });
   const els = useRef<(HTMLDivElement | null)[]>([]);
   const finish = useRef(done);
   finish.current = done;
@@ -800,7 +810,9 @@ function Smart({ from, to, duration, done, clip = true }: { from: string; to: st
       const el = els.current[i];
       if (!el) return;
       const [was, now] = [part.from && place(part.from, from), part.to && place(part.to, to)];
-      if (was && now) {
+      const look = looks[i];
+      if (was && now && look) anims.push(el.animate([{ ...was, ...lookCss(look[0], scale) }, { ...now, ...lookCss(look[1], scale) }], options));
+      else if (was && now) {
         anims.push(el.animate([was, now], options));
         const [old, next] = el.children as unknown as [HTMLElement, HTMLElement];
         // The old picture stays until halfway, under the new one fading in: no dip as they cross.
@@ -841,10 +853,11 @@ function Smart({ from, to, duration, done, clip = true }: { from: string; to: st
           key={`${part.from ?? ""}>${part.to ?? ""}`}
           ref={(el) => void (els.current[i] = el)}
           data-smart-part={`${part.from ?? ""}>${part.to ?? ""}`}
+          data-smart-look={looks[i] ? "" : undefined}
           className="absolute"
-          style={part.to ? place(part.to, to) : place(part.from!, from)}
+          style={looks[i] ? { ...place(part.from!, from), ...lookCss(looks[i]![0], scale) } : part.to ? place(part.to, to) : place(part.from!, from)}
         >
-          {part.from && part.to ? (
+          {looks[i] ? null : part.from && part.to ? (
             <>
               {img(pic(part.from, part.own), "from")}
               {img(pic(part.to, part.own), "to")}

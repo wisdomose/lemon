@@ -3,6 +3,7 @@
 // where it opens overlays. No drawing and no editing here (see renderer/prototype.ts).
 import type { Box } from "../layout/layout.js";
 import type { Interaction, OverlayPosition, TreeNode, VariableValue, Vars } from "./schema.js";
+import { colorOf, resolveOr, type RGBA } from "./values.js";
 
 export const interactionsOf = (n: TreeNode): Interaction[] => (Array.isArray(n.props.interactions) ? n.props.interactions : []);
 
@@ -236,3 +237,54 @@ export function setTo(link: Interaction, now: VariableValue | undefined): Variab
   if (link.value !== undefined) return link.value;
   return typeof now === "boolean" ? !now : undefined;
 }
+
+/** How a plain shape looks: one solid colour, its corners (a radius per corner, or round), its opacity. */
+export interface PlainLook {
+  color: RGBA;
+  /** Top-left, top-right, bottom-right, bottom-left; "round" for an ellipse. */
+  radius: [number, number, number, number] | "round";
+  opacity: number;
+}
+
+/**
+ * A node Smart animate can change smoothly instead of fading pictures: a rectangle or an ellipse (or a
+ * frame drawn without what it holds, `own`) painted one solid colour, with no stroke, effect, rotation
+ * or flip. Its colour, corners and opacity then move from one look to the other.
+ */
+export function plainLook(n: TreeNode, vars: Vars, own = false): PlainLook | null {
+  const p = n.props;
+  if (!(n.type === "rectangle" || n.type === "ellipse" || (n.type === "frame" && (own || !n.children.length)))) return null;
+  if (p.rotation || p.flipX || p.flipY || (Array.isArray(p.effect) ? p.effect.length : p.effect)) return null;
+  const strokes = Array.isArray(p.stroke) ? p.stroke : p.stroke ? [p.stroke] : [];
+  if (strokes.length && p.strokeWidth !== 0) return null;
+  const fills = Array.isArray(p.fill) ? p.fill : p.fill ? [p.fill] : [];
+  const f = fills[0];
+  if (fills.length > 1) return null;
+  const solid = f === undefined ? "transparent" : typeof f === "string" ? f : f.type === "color" && f.enabled !== false ? f.color : null;
+  if (solid === null) return null;
+  let color: RGBA;
+  try {
+    color = colorOf(solid, vars);
+  } catch {
+    return null;
+  }
+  const num = (v: unknown) => {
+    const r = resolveOr(v, vars, 0);
+    return typeof r === "number" && Number.isFinite(r) ? Math.max(0, r) : 0;
+  };
+  const r = p.cornerRadius;
+  const radius: PlainLook["radius"] = n.type === "ellipse" ? "round" : Array.isArray(r) ? [num(r[0]), num(r[1]), num(r[2]), num(r[3])] : [num(r), num(r), num(r), num(r)];
+  const o = resolveOr(p.opacity, vars, 1);
+  return { color, radius, opacity: typeof o === "number" ? Math.max(0, Math.min(1, o)) : 1 };
+}
+
+/** A look as CSS, its corners at `scale` (a corner can't be rounder than half the box). */
+export function lookCss(look: PlainLook, scale: number): { backgroundColor: string; borderRadius: string; opacity: string } {
+  const [r, g, b, a] = look.color;
+  return {
+    backgroundColor: `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${a})`,
+    borderRadius: look.radius === "round" ? "50%" : look.radius.map((x) => `${x * scale}px`).join(" "),
+    opacity: String(look.opacity),
+  };
+}
+

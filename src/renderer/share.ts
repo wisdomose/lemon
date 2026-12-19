@@ -4,7 +4,7 @@
 // does the rest. What only Lemon can do stays still: links that set variables do nothing, browsers
 // show their address bar and shaders their first frame.
 import { toast } from "sonner";
-import { contentBox, delayed, fixedLayers, fixedTop, hotspots, interactionsOf, overlayFrames, scrollAreas, scrollOf, smartParts, viewportOf, flowsOf } from "../doc/prototype.js";
+import { contentBox, delayed, fixedLayers, fixedTop, hotspots, interactionsOf, overlayFrames, scrollAreas, scrollOf, smartParts, viewportOf, flowsOf, plainLook } from "../doc/prototype.js";
 import type { TreeNode } from "../doc/schema.js";
 import type { Box } from "../layout/layout.js";
 import { varsAt } from "../render/draw.js";
@@ -39,16 +39,18 @@ export async function shareData(s: Scene, start: string, title: string): Promise
   const sources = new Set<string>();
   const smartPairs: [string, string][] = [];
   const top = new Set(frames.map((f) => f.id));
-  const walk = (n: TreeNode) => {
+  const walk = (n: TreeNode, screen: string) => {
     for (const l of interactionsOf(n)) {
+      // Screens that smart-animate into each other (and back).
+      if (l.action === "navigate" && l.destination && l.transition === "smart-animate") smartPairs.push([screen, l.destination], [l.destination, screen]);
       if (l.action !== "swap" || !l.destination) continue;
       swapped.add(l.destination);
       if (!top.has(n.id)) sources.add(n.id);
       if (l.transition === "smart-animate") smartPairs.push([n.id, l.destination], [l.destination, n.id]);
     }
-    n.children.forEach(walk);
+    n.children.forEach((c) => walk(c, screen));
   };
-  frames.forEach(walk);
+  frames.forEach((f) => walk(f, f.id));
   const ids = [...frames.map((f) => f.id), ...swapped];
   const assets = await wholePictures(s.tree, ids);
   await readShaders(ids.map((id) => findNode(s.tree, id)).filter((n): n is TreeNode => !!n));
@@ -148,7 +150,19 @@ export async function shareData(s: Scene, start: string, title: string): Promise
     if (!na || !nb || smart[`${a}>${b}`]) continue;
     const list: NonNullable<ShareData["smart"]>[string] = [];
     for (const part of smartParts(na, nb)) {
-      list.push({ ...(part.from ? { from: await place(part.from, a, part.own) } : {}), ...(part.to ? { to: await place(part.to, b, part.own) } : {}) });
+      const look = (id: string) => {
+        const n = findNode(s.tree, id);
+        const l = n && plainLook(n, varsAt(s.tree, id, s.vars), part.own);
+        if (!l) return null;
+        const [r, g, bl, al] = l.color;
+        return { color: `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(bl * 255)}, ${al})`, radius: l.radius, opacity: l.opacity };
+      };
+      const looks = part.from && part.to ? ([look(part.from), look(part.to)] as const) : null;
+      list.push({
+        ...(part.from ? { from: await place(part.from, a, part.own) } : {}),
+        ...(part.to ? { to: await place(part.to, b, part.own) } : {}),
+        ...(looks?.[0] && looks[1] ? { look: { from: looks[0], to: looks[1] } } : {}),
+      });
     }
     smart[`${a}>${b}`] = list;
   }

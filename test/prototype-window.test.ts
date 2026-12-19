@@ -121,7 +121,8 @@ function app(): Uint8Array {
   // (A group: a top-level frame would be a slide.)
   const morphOn = add(ROOT_ID, { type: "group", name: "Morph on", reusable: true, x: 4000, y: 200 });
   add(morphOn, { type: "rectangle", name: "Pill", x: 0, y: 0, width: 160, height: 44, fill: "#dddddd" });
-  add(morphOn, { type: "rectangle", name: "Dot", x: 120, y: 4, width: 36, height: 36, fill: "#1f6feb" });
+  // The dot ends red and round: Smart animate changes its colour and corners as it moves.
+  add(morphOn, { type: "rectangle", name: "Dot", x: 120, y: 4, width: 36, height: 36, fill: "#e5534b", cornerRadius: 18 });
 
   doc.transact(() => {
     add(detail, { type: "browser", name: "Web", x: 20, y: 300, width: 350, height: 300, url: "https://example.org" });
@@ -450,6 +451,16 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     const at = ((await dot.boundingBox())!.x - start.x) / k;
     expect(at).toBeGreaterThan(10);
     expect(at).toBeLessThan(115);
+    // A plain shape: no pictures, its colour part way from blue to red, its corners part way round.
+    expect(await dot.getAttribute("data-smart-look")).toBe("");
+    const look = await dot.evaluate((e) => ({ bg: getComputedStyle(e).backgroundColor, r: parseFloat(getComputedStyle(e).borderTopLeftRadius), imgs: e.querySelectorAll("img").length }));
+    expect(look.imgs).toBe(0);
+    const [r, , b] = look.bg.match(/[\d.]+/g)!.map(Number);
+    expect(r).toBeGreaterThan(0x1f + 10);
+    expect(r).toBeLessThan(0xe5 - 10);
+    expect(b).toBeLessThan(0xeb - 10);
+    expect(look.r / k).toBeGreaterThan(1);
+    expect(look.r / k).toBeLessThan(17);
     // It ends as the node swapped in, and back again on a second press.
     await expect.poll(() => morph.locator("[data-smart]").count(), { timeout: 4000 }).toBe(0);
     expect(await morph.locator("img").count()).toBe(1);
@@ -789,7 +800,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect(saved.ext).toBe("html");
     const file = join(dirname(DOC), "prototype-window.html");
     writeFileSync(file, saved.text);
-    const ids = Object.fromEntries(await Promise.all(["Home", "Detail", "Feed", "Sheet", "Like", "Like on", "Fade", "Fade on", "Morph", "Morph on", "Open", "Sheet button", "Feed button", "Carousel", "Plain", "Go if liked"].map(async (n) => [n, await id(n)] as const)));
+    const ids = Object.fromEntries(await Promise.all(["Home", "Detail", "Feed", "Sheet", "Like", "Like on", "Fade", "Fade on", "Morph", "Morph on", "Smart button", "Open", "Sheet button", "Feed button", "Carousel", "Plain", "Go if liked"].map(async (n) => [n, await id(n)] as const)));
 
     // A page of its own: no Lemon, no server.
     const shared = await browser.newPage({ viewport: { width: 1000, height: 800 } });
@@ -802,6 +813,14 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(frame).toBe(ids.Home);
     // The flows, in a menu: one starts there.
     expect(await shared.locator("[data-flows] option").evaluateAll((els) => els.map((e) => e.textContent))).toEqual(["Onboarding", "Browse"]);
+    // Smart animate between screens: the hero (a plain shape) changes its size and look on the way.
+    await hot("Smart button").click();
+    await expect.poll(() => shared.locator("[data-smart] [data-smart-look]").count()).toBeGreaterThan(0);
+    await expect.poll(() => shared.locator("[data-smart]").count(), { timeout: 4000 }).toBe(0);
+    expect(await frame()).toBe(ids.Detail);
+    await shared.keyboard.press("Backspace");
+    await expect.poll(frame).toBe(ids.Home);
+    await expect.poll(() => shared.locator("[data-smart]").count(), { timeout: 4000 }).toBe(0);
     const box = (await shared.locator("[data-frame]").boundingBox())!;
     expect(Math.round(box.height)).toBe(800);
     // A press on nothing flashes what can be pressed.
@@ -827,6 +846,8 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await hot("Morph").click();
     // The node, its pill and its dot: matched, they move as parts.
     expect(await hot("Morph").locator("[data-swap-moving='smart-animate'] > div").count()).toBe(3);
+    // The pill and the dot are plain shapes: they change their look instead of fading pictures.
+    expect(await hot("Morph").locator("[data-swap-moving='smart-animate'] > [data-smart-look]").count()).toBe(2);
     await expect.poll(() => hot("Morph").locator("[data-swap-moving]").count(), { timeout: 4000 }).toBe(0);
     expect(await hot("Morph").locator("img").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.swapPicture))).toEqual([ids["Morph on"]]);
     // A carousel that scrolls sideways.

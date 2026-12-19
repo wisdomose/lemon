@@ -51,6 +51,12 @@ export interface SharedPlace {
   w: number;
   h: number;
 }
+/** A plain shape's look, changed smoothly by Smart animate: its colour (CSS), corners (or round) and opacity. */
+export interface SharedLook {
+  color: string;
+  radius: number[] | "round";
+  opacity: number;
+}
 export interface ShareData {
   title: string;
   start: string;
@@ -59,7 +65,7 @@ export interface ShareData {
   /** What swaps show, and the nodes they replace, by node. */
   pieces: Record<string, { image: string; w: number; h: number }>;
   /** Smart-animated swaps ("from>to"): the layers moving, bottom first, each where it starts and ends (in its node). */
-  smart?: Record<string, { from?: SharedPlace; to?: SharedPlace }[]>;
+  smart?: Record<string, { from?: SharedPlace; to?: SharedPlace; look?: { from: SharedLook; to: SharedLook } }[]>;
   /** The device it is shown in (as Present shows it): its kind and the room it takes around the screen, in the window's pixels. */
   device?: { kind: string; side: number; top: number; bottom: number; body: number; screen: number };
   /** Where the prototype's flows start, by name (a menu offers them when there are any). */
@@ -80,6 +86,8 @@ export function player(data: ShareData, app: HTMLElement): void {
   let keys = 0;
   let k = 1;
   let device: HTMLElement | null = null;
+  /** The screen on show (a move from it can smart-animate). */
+  let shownSlide: string | null = null;
   let delayTimer: ReturnType<typeof setTimeout> | undefined;
   const scrolled: Record<string, { left: number; top: number }> = {};
 
@@ -149,6 +157,40 @@ export function player(data: ShareData, app: HTMLElement): void {
     return box;
   }
 
+  /**
+   * Smart animate's layers into `into` (a swap's place, or a screen): each shared layer moves and resizes
+   * from its place to its new one, its old picture giving way to its new one; a plain shape changes its
+   * colour, corners and opacity instead. Layers on one side only fade.
+   */
+  function smartInto(into: HTMLElement, parts: NonNullable<ShareData["smart"]>[string], options: KeyframeAnimationOptions): Animation[] {
+    const anims: Animation[] = [];
+    const at = (p: SharedPlace) => ({ left: px(p.x), top: px(p.y), width: px(p.w), height: px(p.h) });
+    const css = (l: SharedLook) => ({ backgroundColor: l.color, borderRadius: l.radius === "round" ? "50%" : l.radius.map(px).join(" "), opacity: String(l.opacity) });
+    for (const part of parts) {
+      if (part.look && part.from && part.to) {
+        const box = div({ position: "absolute", ...at(part.from), ...css(part.look.from) }, { "data-smart-look": "" });
+        anims.push(box.animate([{ ...at(part.from), ...css(part.look.from) }, { ...at(part.to), ...css(part.look.to) }], options));
+        into.append(box);
+        continue;
+      }
+      const box = div({ position: "absolute", ...at((part.to ?? part.from)!) });
+      const img = (p: SharedPlace) => {
+        const i = document.createElement("img");
+        if (p.image) i.src = p.image;
+        Object.assign(i.style, { position: "absolute", inset: "0", width: "100%", height: "100%", visibility: p.image ? "visible" : "hidden" });
+        box.append(i);
+        return i;
+      };
+      if (part.from && part.to) {
+        anims.push(box.animate([at(part.from), at(part.to)], options));
+        anims.push(img(part.from).animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], options));
+        anims.push(img(part.to).animate([{ opacity: 0 }, { opacity: 1 }], options));
+      } else anims.push(img((part.to ?? part.from)!).animate([{ opacity: part.to ? 0 : 1 }, { opacity: part.to ? 1 : 0 }], options));
+      into.append(box);
+    }
+    return anims;
+  }
+
   function spotEl(spot: SharedSpot): HTMLElement {
     const clicks = spot.links.filter((l) => l.trigger === "click");
     const hovers = spot.links.filter((l) => l.trigger === "hover");
@@ -188,26 +230,8 @@ export function player(data: ShareData, app: HTMLElement): void {
       if (kind === "instant" || !options.duration) return settle(next);
       const moving = div({ position: "absolute", left: "0", top: "0", pointerEvents: "none" }, { "data-swap-moving": kind });
       const parts = kind === "smart-animate" ? data.smart?.[`${from}>${next}`] : undefined;
-      if (parts) {
-        // Each shared layer moves and resizes from its place to its new one, its old picture giving way to its new one.
-        const at = (p: SharedPlace) => ({ left: px(p.x), top: px(p.y), width: px(p.w), height: px(p.h) });
-        for (const part of parts) {
-          const box = div({ position: "absolute", ...at((part.to ?? part.from)!) });
-          const img = (p: SharedPlace) => {
-            const i = document.createElement("img");
-            if (p.image) i.src = p.image;
-            Object.assign(i.style, { position: "absolute", inset: "0", width: "100%", height: "100%", visibility: p.image ? "visible" : "hidden" });
-            box.append(i);
-            return i;
-          };
-          if (part.from && part.to) {
-            running.push(box.animate([at(part.from), at(part.to)], options));
-            running.push(img(part.from).animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], options));
-            running.push(img(part.to).animate([{ opacity: 0 }, { opacity: 1 }], options));
-          } else running.push(img((part.to ?? part.from)!).animate([{ opacity: part.to ? 0 : 1 }, { opacity: part.to ? 1 : 0 }], options));
-          moving.append(box);
-        }
-      } else {
+      if (parts) running.push(...smartInto(moving, parts, options));
+      else {
         // Dissolve: the new node fades in over the old, which goes once it is halfway.
         const old = picture(from);
         const now = picture(next);
@@ -306,13 +330,28 @@ export function player(data: ShareData, app: HTMLElement): void {
     next.append(screenEl(screen));
     overlays = [];
     const before = device;
+    const was = shownSlide;
+    shownSlide = slide;
     device = next;
     (glass ?? app).append(next);
     if (before) {
       const kind = transition?.kind ?? "instant";
       const options: KeyframeAnimationOptions = { duration: transition?.duration ?? 0, easing: EASE };
+      const parts = kind === "smart-animate" ? data.smart?.[`${was}>${slide}`] : undefined;
       if (kind === "instant") before.remove();
-      else if (kind === "dissolve" || kind === "smart-animate") next.animate([{ opacity: 0 }, { opacity: 1 }], options).finished.then(() => before.remove(), () => before.remove());
+      else if (parts) {
+        // The layers both screens share move to their places over the new screen, shown once they are there.
+        before.remove();
+        // Where the new screen is, as it is placed.
+        const layer = div({}, { "data-smart": "" });
+        layer.style.cssText = next.style.cssText;
+        Object.assign(layer.style, { pointerEvents: "none", background: "transparent" });
+        next.style.visibility = "hidden";
+        (glass ?? app).append(layer);
+        const anims = smartInto(layer, parts, { ...options, fill: "both" });
+        const done = () => (layer.remove(), (next.style.visibility = ""));
+        Promise.all(anims.map((a) => a.finished)).then(done, done);
+      } else if (kind === "dissolve" || kind === "smart-animate") next.animate([{ opacity: 0 }, { opacity: 1 }], options).finished.then(() => before.remove(), () => before.remove());
       else {
         const [type, way] = kind.split("-") as [string, string];
         let [dx, dy] = FROM[way]!;
