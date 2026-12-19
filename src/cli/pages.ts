@@ -5,7 +5,7 @@
 import type { Browser, BrowserContext, CDPSession, Page } from "playwright-core";
 import * as Y from "yjs";
 import * as docStore from "../doc/store.js";
-import { SIDEBAR, type Importable, type PageDriver, type PageShot } from "../agent/browser-tool.js";
+import { loadable, SIDEBAR, type Importable, type PageDriver, type PageShot } from "../agent/browser-tool.js";
 import { imageUrls, relinkImages, snapshotInPage, toPen, type Snap } from "../agent/import-page.js";
 import { describeElement } from "../agent/describe-element.js";
 import { pictureUrl } from "../doc/assets.js";
@@ -13,7 +13,6 @@ import { pictureUrl } from "../doc/assets.js";
 /** The origin of address changes the pages make in the document. */
 export const FROM_PAGE = Symbol("browser page");
 
-const loadable = (url: string) => (/^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`);
 /** The integrated browser's page size headless: a laptop's. */
 const SIDEBAR_SIZE = { width: 1280, height: 800 };
 const LOAD_TIMEOUT_MS = 30_000;

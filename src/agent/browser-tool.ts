@@ -243,3 +243,15 @@ function toCanvas(ctx: BrowserContext, shot: PageShot): string {
   }, ctx.origin);
   return id;
 }
+
+/**
+ * "example.com" → "https://example.com"; this computer and the local network ("localhost:3000",
+ * "127.0.0.1:8080", "my-mac.local") → "http://", as a browser's address bar does, since a dev server
+ * has no certificate. Addresses with a scheme stay as they are.
+ */
+export const loadable = (url: string) => {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url) || /^(about|data|file|blob|javascript|mailto):/i.test(url)) return url;
+  const host = /^\[?([^/?#\]]*?)\]?(?::\d+)?(?:[/?#]|$)/.exec(url)?.[1]?.toLowerCase() ?? "";
+  const local = host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || /^(\d{1,3}\.){3}\d{1,3}$/.test(host) || host.includes(":");
+  return `${local ? "http" : "https"}://${url}`;
+};
