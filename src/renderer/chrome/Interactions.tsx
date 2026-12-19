@@ -10,6 +10,7 @@ import { type Interaction, type OverlayPosition, type Transition, type TreeNode,
 import * as docStore from "../../doc/store.js";
 import { mainComponents } from "../components.js";
 import { LEADS, interactionsOf, newLink, screenOf, setInteractions, viewportOf } from "../prototype.js";
+import { flowsOf } from "../../doc/prototype.js";
 import { currentScene, doc } from "../scene.js";
 import { Check2, Dropdown, FIELD, NumberField, Section, set } from "./panel-parts.js";
 import { cx } from "../ui/kit.js";
@@ -27,6 +28,10 @@ const TRANSITIONS: { value: Transition; label: string }[] = [
   { value: "push-up", label: "Push ↑" },
   { value: "push-down", label: "Push ↓" },
 ];
+/** The links that move with a transition. */
+const ANIMATED = new Set<Interaction["action"]>(["navigate", "back", "overlay", "swap"]);
+/** A swap changes one node into another in place: nothing to slide in or push. */
+const SWAP_TRANSITIONS = TRANSITIONS.slice(0, 3);
 
 const POSITIONS: { value: OverlayPosition; label: string }[] = [
   { value: "center", label: "Centre" },
@@ -97,6 +102,16 @@ export function InteractionsSection({ node }: { node: TreeNode }) {
           {typeof node.props.viewportHeight === "number" && (
             <NumberField lead="H" title="Height shown at a time (the rest scrolls)" suffix="px" className="w-[96px] shrink-0" value={node.props.viewportHeight} onCommit={(h) => set([node.id], { viewportHeight: Math.max(1, Math.round(h)) } as never)} />
           )}
+        </div>
+      )}
+      {topLevel && (
+        <div data-flow className="flex h-6 items-center justify-between gap-[6px]">
+          <Check2
+            label="Starts a flow"
+            checked={typeof node.props.flow === "string"}
+            onChange={(on) => set([node.id], { flow: on ? `Flow ${flowsOf(tree).length + 1}` : null } as never)}
+          />
+          {typeof node.props.flow === "string" && <FlowName key={node.id} value={node.props.flow} onCommit={(flow) => set([node.id], { flow } as never)} />}
         </div>
       )}
       {node.type === "frame" && !topLevel && (
@@ -181,9 +196,9 @@ export function InteractionsSection({ node }: { node: TreeNode }) {
               )}
             </>
           )}
-          {(link.action === "navigate" || link.action === "back" || link.action === "overlay") && (
+          {ANIMATED.has(link.action) && (
             <div className="flex items-center gap-[6px] [&>*:first-child]:min-w-0 [&>*:first-child]:flex-1">
-              <Dropdown value={link.transition ?? "instant"} onChange={(transition) => change(i, { transition })} options={TRANSITIONS} />
+              <Dropdown value={link.transition ?? "instant"} onChange={(transition) => change(i, { transition })} options={link.action === "swap" ? SWAP_TRANSITIONS : TRANSITIONS} />
               {(link.transition ?? "instant") !== "instant" && (
                 <NumberField lead="" title="Duration" suffix="ms" className="w-[84px] shrink-0" value={link.duration ?? 300} onCommit={(duration) => change(i, { duration: Math.max(0, Math.round(duration)) })} />
               )}
@@ -212,8 +227,9 @@ function tidy(l: Interaction): Interaction {
     if (l.dim === false) out.dim = false;
     if (l.closeOutside === false) out.closeOutside = false;
   }
-  if (l.action === "navigate" || l.action === "back" || l.action === "overlay") {
-    out.transition = l.transition ?? "instant";
+  if (ANIMATED.has(l.action)) {
+    // A swap keeps only its own kinds (a slide chosen before it became a swap dissolves).
+    out.transition = l.action === "swap" && !SWAP_TRANSITIONS.some((t) => t.value === l.transition) ? (l.transition ? "dissolve" : "instant") : (l.transition ?? "instant");
     if (out.transition !== "instant") out.duration = l.duration ?? 300;
   }
   return out;
@@ -289,5 +305,22 @@ function UrlField({ value, onSet, placeholder = "https://…" }: { value: string
         className="w-full min-w-0 bg-transparent outline-none placeholder:text-muted-foreground"
       />
     </label>
+  );
+}
+
+/** A flow's name, kept on Enter or leaving (an empty one keeps the old). */
+function FlowName({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  return (
+    <input
+      aria-label="Flow name"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={() => (text.trim() && text.trim() !== value ? onCommit(text.trim()) : setText(value))}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      className={cx(FIELD, "w-[104px] shrink-0 outline-none focus:ring-1 focus:ring-[#3b82f6]")}
+    />
   );
 }

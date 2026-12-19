@@ -65,7 +65,7 @@ const SHAPES: Item[] = [
   { icon: FileInput, label: "Import Figma" },
 ];
 
-/** The rail's buttons, top to bottom, with Pen's names and keys. Variables does nothing yet. */
+/** The rail's buttons, top to bottom, with Pen's names and keys. */
 const TOOLS: (Item & { menu?: Item[] })[] = [
   { tool: "move", icon: MousePointer2, label: "Move", keys: "V", menu: MOVES },
   { tool: "rect", icon: Square, label: "Rectangle", keys: "R", menu: SHAPES },
@@ -76,12 +76,13 @@ const TOOLS: (Item & { menu?: Item[] })[] = [
   { tool: "browser", icon: Globe, label: "Browser" },
   { tool: "hand", icon: Hand, label: "Hand", keys: "H" },
   { tool: "comment", icon: MessageCircle, label: "Comment", keys: "C" },
-  { icon: Component, label: "Variables" },
+  { icon: Component, label: "Variables", open: () => store.set((s) => ({ variablesOpen: !s.variablesOpen })) },
   { icon: Keyboard, label: "Keyboard Shortcuts", keys: "⇧+/", open: () => store.set({ shortcutsOpen: true }) },
 ];
 
 export function ToolRail({ panelOpen, onTogglePanel }: { panelOpen: boolean; onTogglePanel: () => void }) {
   const active = useEditor((s) => s.tool);
+  const variablesOpen = useEditor((s) => s.variablesOpen);
   // The shape button shows the shape last chosen.
   const [shape, setShape] = useState<Tool>("rect");
   const shapeTool = SHAPES.some((x) => x.tool === active) ? active : shape;
@@ -102,7 +103,7 @@ export function ToolRail({ panelOpen, onTogglePanel }: { panelOpen: boolean; onT
                   icon={t.icon}
                   round
                   aria-label={t.label}
-                  active={!!t.tool && t.tool === active}
+                  active={(!!t.tool && t.tool === active) || (t.label === "Variables" && variablesOpen)}
                   className="text-rail-icon"
                   onClick={() => (t.open ? t.open() : t.tool && store.set({ tool: t.tool }))}
                 />

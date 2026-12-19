@@ -284,7 +284,7 @@ function actions(): Action[] {
     a("View", "Show slides", Presentation, { run: () => store.set({ tab: "slides", panelOpen: true }) }),
     a("View", "Show components", Component, { run: () => store.set({ tab: "components", panelOpen: true }) }),
     a("View", "Show libraries", Library, { run: () => store.set({ tab: "libraries", panelOpen: true }) }),
-    a("View", "Show variables panel", Diamond, { blocked: NOT_YET }),
+    a("View", "Show variables panel", Diamond, { run: () => store.set({ variablesOpen: true }) }),
     a("View", "Show browser panel", Globe, { run: () => toggleSidebar(true) }),
 
     a("Tools", "Eyedropper", Pipette, { keys: "I", blocked: NOT_YET }),

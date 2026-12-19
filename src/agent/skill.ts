@@ -125,7 +125,9 @@ the liked state). Transitions: "instant" | "dissolve" |
 "smart-animate" | "slide-left|right|up|down" | "push-left|right|up|down". "smart-animate" moves and
 resizes the layers both screens have with the same name (match names level by level), fading the rest. Put "click" links on the buttons, tabs and rows
 people press; "delay" on a frame (a splash screen moving on). Each screen of a flow is its own
-top-level frame, and so is each overlay (a sheet, a dialog, a menu: only as big as it is).
+top-level frame, and so is each overlay (a sheet, a dialog, a menu: only as big as it is). A flow's
+first screen gets \`flow: "<name>"\` (e.g. "Onboarding"): Present and shared files offer each flow.
+Swaps take "instant" | "dissolve" | "smart-animate" too, played back the other way on swapping back.
 Scrolling: a top-level frame taller than a screen gets \`viewportHeight\` (e.g. 844) and scrolls in
 Present; its direct children with \`fixed: true\` (header, tab bar) stay put. A frame inside a screen
 with \`scroll: "vertical" | "horizontal" | "both"\` and \`clip: true\` scrolls its overflowing content

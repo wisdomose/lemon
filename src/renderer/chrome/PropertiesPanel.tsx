@@ -44,6 +44,7 @@ import {
   MoveHorizontal,
   PanelRight,
   Plus,
+  Minus,
   RotateCw,
   RotateCcw,
   Scan,
@@ -57,7 +58,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import * as store from "../../doc/store.js";
-import { isCanvasRoot, type Effect, type Fill, type NodeProps, type Padding, type Size, type TreeNode } from "../../doc/schema.js";
+import { isCanvasRoot, type Effect, type Fill, type NodeProps, type Padding, type Size, type Theme, type TreeNode } from "../../doc/schema.js";
+import { isVarRef } from "../../doc/values.js";
+import { DropdownMenu } from "radix-ui";
+import { MenuContent, MenuItem, MenuSeparator } from "../ui/menu.js";
+import { ApplyVariable, refName, VariableChip, type Bind } from "./variable-bind.js";
 import { kindOf as layoutKind } from "../../layout/layout.js";
 import { weightOf } from "../../text/paragraph.js";
 import { pictures } from "../pictures.js";
@@ -112,6 +117,15 @@ const shown = (v: unknown, fallback: number | string = 0): number | string => (t
 
 /** A number with its unit right after it ("0°", "50%"), as Pen shows them; a variable as its name. */
 const unit = (v: number | string, u: string) => (typeof v === "number" ? `${v}${u}` : v);
+
+/** A property that can follow a number variable (Apply variable), set on every selected node. */
+const numberBind = (node: TreeNode, ids: string[], key: keyof NodeProps) => ({ raw: sharedRaw(node, ids, key), node: node.id, apply: (v: unknown) => set(ids, { [key]: v } as never) });
+
+/** A property as the file has it, when every selected node has the same (else nothing: a field shows "Mixed", not one node's variable). */
+function sharedRaw(node: TreeNode, ids: string[], key: keyof NodeProps): unknown {
+  const raw = node.props[key];
+  return ids.every((id) => id === node.id || JSON.stringify(store.propsOf(doc, id)[key]) === JSON.stringify(raw)) ? raw : undefined;
+}
 
 /** Padding as [top, right, bottom, left]. */
 function sides(p: Padding | undefined): [unknown, unknown, unknown, unknown] {
@@ -359,12 +373,14 @@ export function PropertiesPanel() {
               disabled={isText && growth === "auto"}
               value={shared(ids, (id) => sizeNum((byId.get(id)?.props ?? store.propsOf(doc, id)).width, boxOf(id).w))}
               onCommit={(width) => set(ids, isText && growth === "auto" ? { width, textGrowth: "fixed-width" } : { width })}
+              variable={numberBind(node, ids, "width")}
             />
             <NumberField
               lead="H"
               disabled={isText && growth !== "fixed-width-height"}
               value={shared(ids, (id) => sizeNum((byId.get(id)?.props ?? store.propsOf(doc, id)).height, boxOf(id).h))}
               onCommit={(height) => set(ids, { height })}
+              variable={numberBind(node, ids, "height")}
             />
             <Check2 label="Fill Width" checked={sizeIs(p.width, "fill_container")} onChange={(v) => set(ids, { width: v ? "fill_container" : Math.round(box.w) })} />
             <Check2 label="Fill Height" checked={sizeIs(p.height, "fill_container")} onChange={(v) => set(ids, { height: v ? "fill_container" : Math.round(box.h) })} />
@@ -393,11 +409,7 @@ export function PropertiesPanel() {
 
         <Section
           title="Appearance"
-          action={
-            <button type="button" aria-label="Visibility" className="hover:text-foreground" onClick={() => set(ids, { enabled: p.enabled === false ? null : false } as never)}>
-              {p.enabled === false ? <EyeOff size={16} strokeWidth={1.5} /> : <Eye size={16} strokeWidth={1.5} />}
-            </button>
-          }
+          action={<Visibility node={node} ids={ids} />}
         >
           <Appearance key={node.id} node={node} ids={ids} rounded={rounded} />
           {(isFrame || node.type === "script") && <Check2 label="Clip Content" checked={p.clip === true} onChange={(clip) => set(ids, { clip })} />}
@@ -418,6 +430,8 @@ export function PropertiesPanel() {
           )}
         </Section>
 
+        {isFrame && <ThemeSection key={`theme-${node.id}`} node={node} ids={ids} />}
+
         {hasFill && (
           <Section
             title="Fill"
@@ -427,7 +441,7 @@ export function PropertiesPanel() {
               </button>
             }
           >
-            {listOf(p.fill).length > 0 && <PaintList paints={listOf(p.fill)} pictures={node.type === "text" || node.type === "icon" ? undefined : pictures} onChange={(list) => set(ids, { fill: fromList(list) } as never)} />}
+            {listOf(p.fill).length > 0 && <PaintList paints={listOf(p.fill)} node={node.id} pictures={node.type === "text" || node.type === "icon" ? undefined : pictures} onChange={(list) => set(ids, { fill: fromList(list) } as never)} />}
           </Section>
         )}
 
@@ -495,6 +509,75 @@ export function PropertiesPanel() {
   );
 }
 
+/** Showing or hiding the node: the eye, or the boolean variable it follows (Apply variable beside it). */
+function Visibility({ node, ids }: { node: TreeNode; ids: string[] }) {
+  const p = node.props;
+  const bind: Bind = { raw: sharedRaw(node, ids, "enabled"), node: node.id, type: "boolean", apply: (v) => set(ids, { enabled: v === true ? null : v } as never) };
+  if (refName(bind.raw)) return <VariableChip bind={bind} title="Visible while" className="h-5 max-w-[130px] bg-transparent pl-0 font-normal" />;
+  return (
+    <span className="group/vis flex items-center gap-1">
+      <ApplyVariable bind={bind} className="opacity-0 group-hover/vis:opacity-100 focus-visible:opacity-100" />
+      <button type="button" aria-label="Visibility" className="hover:text-foreground" onClick={() => set(ids, { enabled: p.enabled === false ? null : false } as never)}>
+        {p.enabled === false ? <EyeOff size={16} strokeWidth={1.5} /> : <Eye size={16} strokeWidth={1.5} />}
+      </button>
+    </span>
+  );
+}
+
+/**
+ * A frame's theme (as in Pen): for each theme axis it sets, the value its variables take inside it
+ * (a Dark card on a Light page). "+" adds an axis, starting at its second value (the first is what
+ * everything has already); minus takes it off again.
+ */
+function ThemeSection({ node, ids }: { node: TreeNode; ids: string[] }) {
+  const themes = store.getThemes(doc);
+  const theme: Theme = node.props.theme && typeof node.props.theme === "object" ? node.props.theme : {};
+  const choose = (next: Theme) => set(ids, { theme: Object.keys(next).length ? next : null } as never);
+  const free = Object.keys(themes).filter((axis) => !(axis in theme));
+  const rows = Object.entries(theme);
+  return (
+    <Section
+      title="Theme"
+      action={
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button type="button" aria-label="Add theme" className="hover:text-foreground">
+              <Plus size={16} strokeWidth={1.5} />
+            </button>
+          </DropdownMenu.Trigger>
+          <MenuContent align="end">
+            {free.map((axis) => (
+              <MenuItem key={axis} label={axis} onSelect={() => choose({ ...theme, [axis]: String(themes[axis]![1] ?? themes[axis]![0]) })} />
+            ))}
+            {!free.length && <MenuItem label={Object.keys(themes).length ? "Every theme is set" : "No themes yet"} disabled />}
+            <MenuSeparator />
+            <MenuItem label="Open Variables" onSelect={() => editorStore.set({ variablesOpen: true })} />
+          </MenuContent>
+        </DropdownMenu.Root>
+      }
+    >
+      {rows.length
+        ? rows.map(([axis, value]) => (
+            <div key={axis} data-theme-axis={axis} className="flex items-center gap-[6px]">
+              <span className="w-[64px] shrink-0 truncate text-[11px] text-muted-foreground">{axis}</span>
+              <div className="min-w-0 flex-1">
+                <Dropdown value={value} options={(themes[axis]?.includes(value) ? themes[axis] : [...(themes[axis] ?? []), value]).map((v) => ({ value: v, label: v }))} onChange={(v) => choose({ ...theme, [axis]: v })} />
+              </div>
+              <button
+                type="button"
+                aria-label={`Remove ${axis} theme`}
+                className="text-muted-foreground hover:text-foreground"
+                onClick={() => choose(Object.fromEntries(rows.filter(([a]) => a !== axis)))}
+              >
+                <Minus size={16} strokeWidth={1.5} />
+              </button>
+            </div>
+          ))
+        : undefined}
+    </Section>
+  );
+}
+
 /** Opacity and corner radius; the radius splits into four corners with the toggle beside it. */
 function Appearance({ node, ids, rounded }: { node: TreeNode; ids: string[]; rounded: boolean }) {
   const p = node.props;
@@ -502,7 +585,7 @@ function Appearance({ node, ids, rounded }: { node: TreeNode; ids: string[]; rou
   // Pen shows mixed corners as "Mixed" until the toggle opens the four fields.
   const [corners, setCorners] = useState(false);
   const each: unknown[] = Array.isArray(r) ? r : [r ?? 0, r ?? 0, r ?? 0, r ?? 0];
-  const setCorner = (i: number, v: number) => set(ids, { cornerRadius: each.map((x, j) => (j === i ? v : typeof x === "number" ? x : 0)) as never });
+  const setCorner = (i: number, v: number) => set(ids, { cornerRadius: each.map((x, j) => (j === i ? v : typeof x === "number" || isVarRef(x) ? x : 0)) as never });
   return (
     <>
       <div className="flex gap-[6px]">
@@ -512,6 +595,7 @@ function Appearance({ node, ids, rounded }: { node: TreeNode; ids: string[]; rou
           title="Opacity"
           value={typeof p.opacity === "number" ? Math.round(p.opacity * 100) : shown(p.opacity, 100)}
           onCommit={(v) => set(ids, { opacity: v >= 100 ? null : Math.max(0, v) / 100 } as never)}
+          variable={numberBind(node, ids, "opacity")}
         />
         <NumberField
           className="flex-1"
@@ -520,13 +604,21 @@ function Appearance({ node, ids, rounded }: { node: TreeNode; ids: string[]; rou
           value={Array.isArray(r) ? (r.every((v) => v === r[0]) ? shown(r[0]) : "Mixed") : shown(r)}
           disabled={!rounded || corners}
           onCommit={(cornerRadius) => set(ids, { cornerRadius })}
+          variable={Array.isArray(r) ? undefined : numberBind(node, ids, "cornerRadius")}
         />
         {rounded ? <SideToggle on={corners} onChange={setCorners} label="Independent corners" /> : <span className="w-6 shrink-0" />}
       </div>
       {rounded && corners && (
         <div className="grid grid-cols-2 gap-[6px]">
           {["Top left", "Top right", "Bottom right", "Bottom left"].map((label, i) => (
-            <NumberField key={label} title={label} lead={["┌", "┐", "┘", "└"][i]} value={shown(each[i])} onCommit={(v) => setCorner(i, Math.max(0, v))} />
+            <NumberField
+              key={label}
+              title={label}
+              lead={["┌", "┐", "┘", "└"][i]}
+              value={shown(each[i])}
+              onCommit={(v) => setCorner(i, Math.max(0, v))}
+              variable={{ raw: each[i], node: node.id, apply: (v) => set(ids, { cornerRadius: each.map((x, j) => (j === i ? v : x)) as never }) }}
+            />
           ))}
         </div>
       )}
@@ -549,7 +641,18 @@ function FlexControls({ node, ids }: { node: TreeNode; ids: string[] }) {
   };
   const [t, rt, b, l] = sides(p.padding);
   const [each, setEach] = useState(!(t === b && rt === l));
-  const pad = (v: unknown) => (typeof v === "number" ? v : 0);
+  // A side following a variable keeps it when another side changes.
+  const pad = (v: unknown) => (typeof v === "number" || isVarRef(v) ? (v as number) : 0);
+  const sideBind = (i: number) => ({ raw: [t, rt, b, l][i], node: node.id, apply: (v: unknown) => set(ids, { padding: [t, rt, b, l].map((x, j) => (j === i ? v : pad(x))) as never }) });
+  /** Vertical (0) or horizontal (1) padding: one value when both agree. */
+  const axisBind = (i: 0 | 1) => ({
+    raw: i ? rt : t,
+    node: node.id,
+    apply: (v: unknown) => {
+      const other = pad(i ? t : rt);
+      set(ids, { padding: (v === other ? v : i ? [other, v] : [v, other]) as never });
+    },
+  });
   const radio = (on: boolean) => <span className={cx("inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-input", on && "border-[4px] border-foreground")} />;
   return (
     <>
@@ -570,7 +673,7 @@ function FlexControls({ node, ids }: { node: TreeNode; ids: string[] }) {
             <button type="button" aria-label="Gap" className="flex shrink-0" onClick={() => spread && set(ids, { justifyContent: "start" })}>
               {radio(!spread)}
             </button>
-            <NumberField lead={<AlignJustify size={12} strokeWidth={1.5} />} value={shown(p.gap)} onCommit={(gap) => set(ids, { gap, ...(spread ? { justifyContent: "start" } : {}) })} />
+            <NumberField lead={<AlignJustify size={12} strokeWidth={1.5} />} value={shown(p.gap)} onCommit={(gap) => set(ids, { gap, ...(spread ? { justifyContent: "start" } : {}) })} variable={numberBind(node, ids, "gap")} />
           </div>
           <button type="button" className="flex items-center gap-1.5 whitespace-nowrap" onClick={() => set(ids, { justifyContent: "space_between" })}>
             {radio(justify === "space_between")} Space Between
@@ -591,6 +694,7 @@ function FlexControls({ node, ids }: { node: TreeNode; ids: string[] }) {
                 lead={label[0]}
                 value={shown([t, rt, b, l][i])}
                 onCommit={(v) => set(ids, { padding: [t, rt, b, l].map((x, j) => (j === i ? v : pad(x))) as never })}
+                variable={sideBind(i)}
               />
             ))}
           </div>
@@ -598,8 +702,8 @@ function FlexControls({ node, ids }: { node: TreeNode; ids: string[] }) {
         </div>
       ) : (
         <div className="flex gap-[6px]">
-          <NumberField title="Vertical padding" lead="↕" value={shown(t)} onCommit={(v) => set(ids, { padding: v === pad(rt) ? v : [v, pad(rt)] })} />
-          <NumberField title="Horizontal padding" lead="↔" value={shown(rt)} onCommit={(v) => set(ids, { padding: v === pad(t) ? v : [pad(t), v] })} />
+          <NumberField title="Vertical padding" lead="↕" value={shown(t)} onCommit={(v) => axisBind(0).apply(v)} variable={axisBind(0)} />
+          <NumberField title="Horizontal padding" lead="↔" value={shown(rt)} onCommit={(v) => axisBind(1).apply(v)} variable={axisBind(1)} />
           <SideToggle on={false} onChange={setEach} label="Independent padding" />
         </div>
       )}
@@ -644,6 +748,7 @@ function Stroke({ node, ids }: { node: TreeNode; ids: string[] }) {
         <>
           <PaintList
             paints={paints}
+            node={node.id}
             onChange={(list) => set(ids, list.length ? ({ stroke: fromList(list) } as never) : ({ stroke: null, strokeWidth: null, strokeAlignment: null, strokeLinejoin: null, strokeLinecap: null } as never))}
           />
           <div className="grid grid-cols-2 gap-[6px]">
@@ -659,7 +764,7 @@ function Stroke({ node, ids }: { node: TreeNode; ids: string[] }) {
               ]}
             />
             <div className="flex gap-[6px]">
-              <NumberField lead="W" disabled={each} value={each ? "Mixed" : shown(uniform)} onCommit={(v) => set(ids, { strokeWidth: Math.max(0, v) })} />
+              <NumberField lead="W" disabled={each} value={each ? "Mixed" : shown(uniform)} onCommit={(v) => set(ids, { strokeWidth: Math.max(0, v) })} variable={perSide ? undefined : numberBind(node, ids, "strokeWidth")} />
               <SideToggle on={each} onChange={toggleSides} label="Independent sides" />
             </div>
           </div>
@@ -699,6 +804,11 @@ function Stroke({ node, ids }: { node: TreeNode; ids: string[] }) {
 function Typography({ node, ids }: { node: TreeNode; ids: string[] }) {
   const p = node.props;
   const family = typeof p.fontFamily === "string" ? p.fontFamily : "Inter";
+  const stringBind = (key: "fontFamily" | "content"): Bind => ({ raw: sharedRaw(node, ids, key), node: node.id, type: "string", apply: (v) => set(ids, { [key]: String(v) } as never) });
+  // A weight variable is a number (600); detached, it is written as the file writes weights ("600").
+  const weightBind: Bind = { raw: sharedRaw(node, ids, "fontWeight"), node: node.id, type: "number", apply: (v) => set(ids, { fontWeight: String(v) } as never) };
+  const familyBind = stringBind("fontFamily");
+  const contentBind = stringBind("content");
   const italic = p.fontStyle === "italic";
   const weight = typeof p.fontWeight === "string" && p.fontWeight.startsWith("$") ? undefined : weightOf(p.fontWeight);
   // The family's styles ("400", "700i", …) as weight choices, upright then italic.
@@ -710,11 +820,30 @@ function Typography({ node, ids }: { node: TreeNode; ids: string[] }) {
   });
   if (current && !styles.includes(current)) options.push({ value: current, label: `${WEIGHT_NAMES[weight!] ?? weight}${italic ? " Italic" : ""}` });
   return (
-    <Section title="Typography">
-      <FontPicker value={family} onChange={(fontFamily) => set(ids, { fontFamily })} />
+    <Section
+      title="Typography"
+      // The text itself can follow a string variable (a label written once, used everywhere).
+      action={!refName(contentBind.raw) && <ApplyVariable bind={contentBind} label="Apply variable to the text" />}
+    >
+      {refName(contentBind.raw) && <VariableChip bind={contentBind} lead="T" title="Text" />}
+      {refName(familyBind.raw) ? (
+        <VariableChip bind={familyBind} lead="F" title="Font" />
+      ) : (
+        <div data-font-row className="group/font flex items-center gap-1 [&>*:first-child]:min-w-0 [&>*:first-child]:flex-1">
+          <FontPicker value={family} onChange={(fontFamily) => set(ids, { fontFamily })} />
+          <ApplyVariable bind={familyBind} label="Apply variable to the font" className="hidden group-hover/font:flex data-[state=open]:flex" />
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-[6px]">
-        <Dropdown value={current} options={options} onChange={(s) => set(ids, { fontWeight: String(parseInt(s, 10)), fontStyle: s.endsWith("i") ? "italic" : null } as never)} />
-        <NumberField lead="Aa" title="Font size" value={shown(p.fontSize, 14)} onCommit={(fontSize) => set(ids, { fontSize: Math.max(1, fontSize) })} />
+        {refName(weightBind.raw) ? (
+          <VariableChip bind={weightBind} lead="B" title="Weight" />
+        ) : (
+          <div data-weight-row className="group/weight flex min-w-0 items-center gap-1 [&>*:first-child]:min-w-0 [&>*:first-child]:flex-1">
+            <Dropdown value={current} options={options} onChange={(s) => set(ids, { fontWeight: String(parseInt(s, 10)), fontStyle: s.endsWith("i") ? "italic" : null } as never)} />
+            <ApplyVariable bind={weightBind} label="Apply variable to the weight" className="hidden group-hover/weight:flex data-[state=open]:flex" />
+          </div>
+        )}
+        <NumberField lead="Aa" title="Font size" value={shown(p.fontSize, 14)} onCommit={(fontSize) => set(ids, { fontSize: Math.max(1, fontSize) })} variable={numberBind(node, ids, "fontSize")} />
         <Label>Line height</Label>
         <Label>Letter spacing</Label>
         <NumberField
@@ -722,8 +851,9 @@ function Typography({ node, ids }: { node: TreeNode; ids: string[] }) {
           title="Line height"
           value={typeof p.lineHeight === "number" ? `${Math.round(p.lineHeight * 100)}%` : (p.lineHeight ?? "Auto")}
           onCommit={(v) => set(ids, { lineHeight: Math.round(v) / 100 })}
+          variable={numberBind(node, ids, "lineHeight")}
         />
-        <NumberField lead="|A|" title="Letter spacing" value={typeof p.letterSpacing === "number" ? `${p.letterSpacing}px` : (p.letterSpacing ?? "0px")} onCommit={(letterSpacing) => set(ids, { letterSpacing })} />
+        <NumberField lead="|A|" title="Letter spacing" value={typeof p.letterSpacing === "number" ? `${p.letterSpacing}px` : (p.letterSpacing ?? "0px")} onCommit={(letterSpacing) => set(ids, { letterSpacing })} variable={numberBind(node, ids, "letterSpacing")} />
         <Label>Horizontal</Label>
         <Label>Vertical</Label>
         <Segmented

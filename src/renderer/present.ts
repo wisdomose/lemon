@@ -30,6 +30,8 @@ export interface Presenting {
   overlays: Overlay[];
   /** Variables "set" links changed, by name: what the prototype shows with (the file keeps its own). */
   vars?: Record<string, VariableValue>;
+  /** The frame it started at (a flow's start): R goes back there. */
+  start?: string;
 }
 
 export interface Overlay {
@@ -63,7 +65,8 @@ export function startPresenting(from?: string): void {
   const frames = s.tree.children.filter((f) => f.type === "frame" && f.props.enabled !== false);
   const slide = (picked && frames.find((f) => f.id === picked || holds(f, picked))) || slides(s.tree)[0];
   if (!slide) return;
-  store.set({ presenting: { slide: slide.id, fit: true, history: [], overlays: [] }, cardMenu: null, urlEdit: null, browserLive: null });
+  const fit = store.get().presenting?.fit ?? true;
+  store.set({ presenting: { slide: slide.id, fit, history: [], overlays: [], start: slide.id }, cardMenu: null, urlEdit: null, browserLive: null });
 }
 
 /** Moves by `step` slides in the Slides order, stopping at either end. */
@@ -127,7 +130,7 @@ export function closeOverlay(key: number): void {
 /** Back to the first frame shown (R). */
 export function restart(): void {
   const p = store.get().presenting;
-  const first = p?.history[0];
+  const first = p?.start ?? p?.history[0];
   if (p) store.set({ presenting: { ...p, slide: first ?? p.slide, history: [], transition: undefined, overlays: [], vars: {} } });
 }
 
