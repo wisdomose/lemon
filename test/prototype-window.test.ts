@@ -1086,6 +1086,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
         vars.set("size", { type: "number", value: 200 });
         vars.set("label", { type: "string", value: "Hello there" });
         vars.set("serif", { type: "string", value: "Georgia" });
+        vars.set("heavy", { type: "number", value: 700 });
         // Reads as text in a text's content ("$4u"), so it isn't offered for it.
         vars.set("4u", { type: "string", value: "four" });
       });
@@ -1101,6 +1102,10 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(async () => (await props("Hero")).width).toBe("$size");
     await expect.poll(() => width("Hero")).toBe(200);
     expect(await section("Layout").locator('[data-variable-chip="size"]').count()).toBe(1);
+    // With a node that doesn't follow it also selected, the field doesn't claim it does.
+    const [hero, smart] = [await id("Hero"), await id("Smart button")];
+    await page.evaluate(async (sel: string[]) => (window as unknown as W).lemon.store.store.set({ selection: sel }), [smart, hero]);
+    await expect.poll(() => section("Layout").locator('[data-variable-chip="size"]').count()).toBe(0);
     // The text follows "label", and is as wide as "Hello there" (wider than "Plain").
     await select("Caption");
     const before = await width("Caption");
@@ -1115,6 +1120,12 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await section("Typography").getByRole("button", { name: "Apply variable to the font" }).click();
     await pick("serif");
     await expect.poll(async () => (await props("Caption")).fontFamily).toBe("$serif");
+    // The weight follows "heavy".
+    await section("Typography").locator("[data-weight-row]").hover();
+    await section("Typography").getByRole("button", { name: "Apply variable to the weight" }).click();
+    await pick("heavy");
+    await expect.poll(async () => (await props("Caption")).fontWeight).toBe("$heavy");
+    expect(await section("Typography").locator('[data-variable-chip="heavy"]').count()).toBe(1);
     // Detached, the text keeps what it said.
     const chip = section("Typography").locator('[data-variable-chip="label"]');
     await chip.hover();
