@@ -13,6 +13,7 @@ import type { Engine } from "../engine.js";
 import type { Sandbox, Globals } from "../sandbox/sandbox.js";
 import { AgentChange, PersonEdits } from "../doc/live.js";
 import { nodesOf, toTree } from "../doc/store.js";
+import { commentsOf, reply, setResolved, threads, type CommentThread } from "../doc/comments.js";
 import { inProcess, type ScriptRuns } from "../agent/runs.js";
 import { AgentPlaceholders, placeholderIds } from "../agent/placeholders.js";
 import { FailedScripts } from "../agent/patches.js";
@@ -104,6 +105,31 @@ const sameFile = (a: string, b: string) => {
   return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y;
 };
 
+/** When a comment was written, to the minute (UTC). */
+const when = (at: number) => new Date(at).toISOString().slice(0, 16).replace("T", " ");
+
+/** The Markdown get_comments answers with: each thread, where its pin is and its messages. */
+export function commentsText(doc: Y.Doc, status: "open" | "resolved" | "all"): string {
+  const all = threads(doc);
+  const open = all.filter((t) => !t.resolved).length;
+  const list = all.filter((t) => status === "all" || t.resolved === (status === "resolved"));
+  const head = `# Comments (${open} open, ${all.length - open} resolved)`;
+  if (!list.length) return `${head}\n\nNo ${status === "all" ? "" : `${status} `}comments in this file.`;
+  const nodes = nodesOf(doc);
+  const where = (t: CommentThread) => {
+    if (!t.node) return `on the page at (${Math.round(t.x)}, ${Math.round(t.y)})`;
+    const n = nodes.get(t.node);
+    return n ? `on \`${t.node}\` (${n.get("type")}) "${n.get("name") ?? n.get("type")}"` : `on \`${t.node}\`, which is no longer in the file`;
+  };
+  const blocks = list.map((t) =>
+    [
+      `## Thread \`${t.id}\` (${t.resolved ? "resolved" : "open"}), ${where(t)}`,
+      ...t.messages.map((m) => `- ${m.author}, ${when(m.at)}: ${m.text.replace(/\n/g, "\n  ")}`),
+    ].join("\n"),
+  );
+  return [head, ...blocks].join("\n\n");
+}
+
 /** The Markdown get_app_state answers with (as Pen's). */
 export async function appState(host: McpHost): Promise<string> {
   const editor = host.shown();
@@ -127,6 +153,9 @@ export async function appState(host: McpHost): Promise<string> {
       `- Top-level nodes: ${top.length ? top.map((n) => label(n.id)).join(", ") : "The canvas is empty"}`,
       `- Reusable components: ${components.length ? components.map(label).join(", ") : "No reusable components found"}`,
     );
+    const all = [...commentsOf(editor.doc).values()];
+    const open = all.filter((t) => !t.resolved).length;
+    lines.push(`- Comments: ${all.length ? `${open} open, ${all.length - open} resolved (read them with get_comments)` : "none"}`);
   }
   lines.push("", "## Integrated Browser", "");
   const side = editor?.pages.state();
@@ -309,6 +338,52 @@ export function serveAgent(host: McpHost, link: AgentLink, agentId: string): () 
     host.reveal?.(editor);
     editor.highlight(found, note?.trim() || undefined, agent);
     return { content: [{ type: "text" as const, text: `Showing ${found.length} element${found.length === 1 ? "" : "s"} to the person.${missing.length ? ` Not found: ${missing.join(", ")}.` : ""}` }] };
+  });
+
+  mcp.registerTool("get_comments", TOOLS.get_comments, async ({ status, filePath }) => {
+    try {
+      const editor = await editorFor(filePath);
+      return { content: [{ type: "text" as const, text: commentsText(editor.doc, status ?? "open") }] };
+    } catch (e) {
+      return failure(e);
+    }
+  });
+
+  mcp.registerTool("reply_comment", TOOLS.reply_comment, async ({ threadId, text, resolve: close, filePath }) => {
+    let editor: Editor;
+    try {
+      editor = await editorFor(filePath);
+    } catch (e) {
+      return failure(e);
+    }
+    const message = text.trim();
+    if (!message) return failure(new Error("The reply is empty."));
+    if (!commentsOf(editor.doc).has(threadId)) return failure(new Error(`There is no comment thread "${threadId}" in this file. get_comments lists the ids.`));
+    const s = sessionOf(editor);
+    editor.doc.transact(() => {
+      reply(editor.doc, threadId, { author: agent, at: Date.now(), text: message });
+      if (close) setResolved(editor.doc, threadId, true);
+    }, new AgentChange(agent, ++s.steps));
+    return { content: [{ type: "text" as const, text: close ? "Replied and resolved the thread." : "Replied." }] };
+  });
+
+  mcp.registerTool("resolve_comment", TOOLS.resolve_comment, async ({ threadIds, reopen, filePath }) => {
+    let editor: Editor;
+    try {
+      editor = await editorFor(filePath);
+    } catch (e) {
+      return failure(e);
+    }
+    const map = commentsOf(editor.doc);
+    const found = threadIds.filter((id) => map.has(id));
+    const missing = threadIds.filter((id) => !map.has(id));
+    if (!found.length) return failure(new Error(`None of these threads are in the file: ${missing.join(", ")}. get_comments lists the ids.`));
+    const s = sessionOf(editor);
+    editor.doc.transact(() => {
+      for (const id of found) setResolved(editor.doc, id, !reopen);
+    }, new AgentChange(agent, ++s.steps));
+    const n = `${found.length} thread${found.length === 1 ? "" : "s"}`;
+    return { content: [{ type: "text" as const, text: `${reopen ? "Reopened" : "Resolved"} ${n}.${missing.length ? ` Not found: ${missing.join(", ")}.` : ""}` }] };
   });
 
   mcp.registerTool(
