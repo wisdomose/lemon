@@ -21,6 +21,35 @@ export interface SharedLayer {
   h: number;
   spots: SharedSpot[];
   areas: SharedArea[];
+  /** Nodes shown or faded by variables links set, each drawn on its own. */
+  floats?: SharedFloat[];
+  /** Browsers showing a page: the page itself, live. */
+  pages?: { id: string; url: string; x: number; y: number; w: number; h: number }[];
+  /** Shader fills that read the time, run here. */
+  shaders?: SharedShader[];
+}
+export interface SharedFloat {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  image: string;
+  /** Shown while this variable is true. */
+  show?: string;
+  /** As opaque as this variable. */
+  fade?: string;
+}
+export interface SharedShader {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Ready for WebGL 1.0 (render/shader-source's webglSource). */
+  source: string;
+  uniforms: { name: string; type: string; bound?: string; value?: number[] }[];
+  radius: number[] | "round";
 }
 export interface SharedArea {
   id: string;
@@ -101,6 +130,89 @@ export function player(data: ShareData, app: HTMLElement): void {
   const px = (n: number) => `${n * k}px`;
   const shownHeight = (s: SharedScreen) => s.viewport ?? s.h;
 
+  // Variables as links set them (as Present keeps them): what follows them shows, hides or fades.
+  const startVars = { ...data.vars };
+  const followers = new Set<{ el: HTMLElement; show?: string; fade?: string }>();
+  function refresh() {
+    for (const f of followers) {
+      if (f.show) f.el.style.display = data.vars[f.show] === true || data.vars[f.show] === "true" ? "" : "none";
+      if (f.fade) f.el.style.opacity = String(Math.max(0, Math.min(1, Number(data.vars[f.fade]) || 0)));
+    }
+  }
+  function setVariable(l: Interaction) {
+    if (!l.variable) return;
+    const now = data.vars[l.variable];
+    const next = typeof l.add === "number" ? (typeof now === "number" ? now : Number(now) || 0) + l.add : l.value !== undefined ? l.value : typeof now === "boolean" ? !now : undefined;
+    if (next === undefined) return;
+    data.vars[l.variable] = next;
+    // What left the page is let go.
+    for (const f of followers) if (!f.el.isConnected) followers.delete(f);
+    refresh();
+  }
+  function resetVariables() {
+    data.vars = { ...startVars };
+    followers.clear();
+  }
+
+  /** Runs a shader that reads the time on `canvas`, every frame while it is on the page. */
+  function runShader(canvas: HTMLCanvasElement, sh: SharedShader) {
+    const dpr = devicePixelRatio || 1;
+    const W = Math.max(1, Math.round(sh.w * k * dpr));
+    const H = Math.max(1, Math.round(sh.h * k * dpr));
+    canvas.width = W;
+    canvas.height = H;
+    const gl = canvas.getContext("webgl", { premultipliedAlpha: true });
+    if (!gl) return;
+    const compile = (type: number, text: string) => {
+      const s = gl.createShader(type)!;
+      gl.shaderSource(s, text);
+      gl.compileShader(s);
+      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+    };
+    const vs = compile(gl.VERTEX_SHADER, "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }");
+    const fs = compile(gl.FRAGMENT_SHADER, sh.source);
+    // One that doesn't compile here leaves its still picture showing.
+    if (!vs || !fs) return void (canvas.style.display = "none");
+    const program = gl.createProgram()!;
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.bindAttribLocation(program, 0, "p");
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return void (canvas.style.display = "none");
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const at = (name: string) => gl.getUniformLocation(program, name);
+    const start = performance.now();
+    const frame = () => {
+      if (!canvas.isConnected) return;
+      gl.viewport(0, 0, W, H);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(program);
+      gl.uniform2f(at("_pen_scale"), W / sh.w, H / sh.h);
+      gl.uniform2f(at("_pen_origin"), 0, 0);
+      for (const u of sh.uniforms) {
+        const loc = at(u.name);
+        if (!loc) continue;
+        const v = u.bound === "resolution" ? [sh.w, sh.h] : u.bound === "time" ? [(performance.now() - start) / 1000] : u.bound === "mouse" ? [sh.w / 2, sh.h / 2] : (u.value ?? [0]);
+        if (u.type === "int" || u.type === "bool") gl.uniform1i(loc, Math.round(v[0] ?? 0));
+        else if (u.type === "ivec2") gl.uniform2iv(loc, v.map(Math.round));
+        else if (u.type === "ivec3") gl.uniform3iv(loc, v.map(Math.round));
+        else if (u.type === "ivec4") gl.uniform4iv(loc, v.map(Math.round));
+        else if (u.type === "vec2") gl.uniform2fv(loc, v);
+        else if (u.type === "vec3") gl.uniform3fv(loc, v);
+        else if (u.type === "vec4") gl.uniform4fv(loc, v);
+        else gl.uniform1f(loc, v[0] ?? 0);
+      }
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      canvas.dataset.frames = String(Number(canvas.dataset.frames ?? 0) + 1);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
   /** Remembers and restores where a scroller was; drags it with the mouse, swallowing the click that ends a drag. */
   function scroller(el: HTMLElement, key: string, start: { left: number; top: number }) {
     requestAnimationFrame(() => {
@@ -143,6 +255,37 @@ export function player(data: ShareData, app: HTMLElement): void {
       img.draggable = false;
       Object.assign(img.style, { display: "block", width: px(layer.w), height: px(layer.h) });
       box.append(img);
+    }
+    for (const sh of layer.shaders ?? []) {
+      const canvas = document.createElement("canvas");
+      canvas.dataset.shader = sh.id;
+      Object.assign(canvas.style, {
+        position: "absolute", left: px(sh.x), top: px(sh.y), width: px(sh.w), height: px(sh.h), pointerEvents: "none",
+        borderRadius: sh.radius === "round" ? "50%" : sh.radius.map(px).join(" "),
+      });
+      box.append(canvas);
+      runShader(canvas, sh);
+    }
+    for (const f of layer.floats ?? []) {
+      const img = document.createElement("img");
+      img.src = f.image;
+      img.draggable = false;
+      img.dataset.follows = f.id;
+      Object.assign(img.style, { position: "absolute", left: px(f.x), top: px(f.y), width: px(f.w), height: px(f.h), pointerEvents: "none" });
+      followers.add({ el: img, show: f.show, fade: f.fade });
+      box.append(img);
+    }
+    refresh();
+    for (const pg of layer.pages ?? []) {
+      // The page at the browser's own size, scaled to the screen's.
+      const holder = div({ position: "absolute", left: px(pg.x), top: px(pg.y), width: px(pg.w), height: px(pg.h), overflow: "hidden" }, { "data-page": pg.id });
+      const frame = document.createElement("iframe");
+      frame.src = /^[a-z][a-z0-9+.-]*:/i.test(pg.url) ? pg.url : `https://${pg.url}`;
+      frame.title = pg.url;
+      frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups");
+      Object.assign(frame.style, { position: "absolute", left: "0", top: "0", width: `${pg.w}px`, height: `${pg.h}px`, border: "0", background: "#fff", transform: `scale(${k})`, transformOrigin: "0 0" });
+      holder.append(frame);
+      box.append(holder);
     }
     for (const spot of layer.spots) box.append(spotEl(spot));
     for (const a of layer.areas) {
@@ -442,6 +585,7 @@ export function player(data: ShareData, app: HTMLElement): void {
       if (to) (slide = to), show(moving && { ...moving, back: true });
     } else if (l.action === "overlay") open(l, from, hover);
     else if (l.action === "navigate" && l.destination) go(l.destination, moving && { ...moving, back: false });
+    else if (l.action === "set") setVariable(l);
   }
 
   // A press on nothing shows, for a moment, what can be pressed; one outside an overlay closes it.
@@ -459,7 +603,7 @@ export function player(data: ShareData, app: HTMLElement): void {
     else if (e.key === "Home") data.slides[0] && go(data.slides[0]);
     else if (e.key === "End") data.slides.at(-1) && go(data.slides.at(-1)!);
     else if (e.key === "Backspace") follow({ trigger: "click", action: "back" });
-    else if (e.key.toLowerCase() === "r") (slide = begin), (history = []), show();
+    else if (e.key.toLowerCase() === "r") (slide = begin), (history = []), resetVariables(), show();
     else return;
     e.preventDefault();
   });
@@ -486,6 +630,7 @@ export function player(data: ShareData, app: HTMLElement): void {
       if (!pick.value) return;
       begin = slide = pick.value;
       history = [];
+      resetVariables();
       show();
     });
     document.body.append(pick);

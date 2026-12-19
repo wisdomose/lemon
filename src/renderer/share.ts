@@ -1,11 +1,15 @@
 // Share a prototype: one HTML file that plays it in any browser, with no Lemon and no server (Lemon has
 // none to host it on). Every screen, fixed layer, scroll area and swapped-in piece is drawn here as a
 // picture, with where its hotspots are and what their links do; the file's player (share-player.ts)
-// does the rest. What only Lemon can do stays still: links that set variables do nothing, browsers
-// show their address bar and shaders their first frame.
+// does the rest: links that set variables show and fade what follows them, browsers load their
+// page and moving shaders run in the browser. Anything else that hangs on a variable stays as drawn.
 import { toast } from "sonner";
 import { contentBox, delayed, fixedLayers, fixedTop, hotspots, interactionsOf, overlayFrames, scrollAreas, scrollOf, smartParts, viewportOf, flowsOf, plainLook } from "../doc/prototype.js";
-import type { TreeNode } from "../doc/schema.js";
+import type { ShaderFill, TreeNode, VariableValue, Vars } from "../doc/schema.js";
+import { getThemes, getVariables } from "../doc/store.js";
+import { varsFor } from "../doc/values.js";
+import { layout } from "../layout/layout.js";
+import { shaderUniforms, uniformNumbers, webglSource } from "../render/shader-source.js";
 import type { Box } from "../layout/layout.js";
 import { varsAt } from "../render/draw.js";
 import { findNode, picture } from "../render/screenshot.js";
@@ -16,7 +20,7 @@ import { slides } from "./present.js";
 import { bridge, currentScene, doc, engine, type Scene } from "./scene.js";
 import { getDevice } from "../doc/store.js";
 import { SHAPES } from "./device.js";
-import { player, type ShareData, type SharedLayer, type SharedScreen } from "./share-player.js";
+import { player, type ShareData, type SharedFloat, type SharedLayer, type SharedScreen, type SharedShader } from "./share-player.js";
 import { store } from "./store.js";
 
 /** Pixels per unit in the pictures: sharp on high-density screens. */
@@ -26,6 +30,30 @@ function base64(bytes: Uint8Array): string {
   let s = "";
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
+}
+
+/**
+ * A shader the file runs itself, as Present does: a fill reading the time on a node holding nothing
+ * else (a rectangle, an ellipse, an empty frame) that samples no pictures. Its source made ready for
+ * WebGL 1.0, its uniforms' values, its corners.
+ */
+function movingShader(n: TreeNode): Omit<SharedShader, "id" | "x" | "y" | "w" | "h"> | null {
+  if (n.children.length || n.props.enabled === false) return null;
+  if (!(n.type === "rectangle" || n.type === "ellipse" || n.type === "frame")) return null;
+  const fills = Array.isArray(n.props.fill) ? n.props.fill : n.props.fill ? [n.props.fill] : [];
+  const f = fills.length === 1 && typeof fills[0] === "object" && fills[0].type === "shader" ? (fills[0] as ShaderFill) : null;
+  if (!f?.url) return null;
+  const source = presentShaders(1).source(f.url);
+  if (!source) return null;
+  const uniforms = shaderUniforms(source);
+  if (!uniforms.some((u) => u.bound === "time") || uniforms.some((u) => u.type === "sampler2D")) return null;
+  const count = (t: string) => (/4$/.test(t) ? 4 : /3$/.test(t) ? 3 : /2$/.test(t) ? 2 : 1);
+  const r = n.props.cornerRadius;
+  return {
+    source: webglSource(source).source,
+    uniforms: uniforms.map((u) => ({ name: u.name, type: u.type, ...(u.bound ? { bound: u.bound } : { value: uniformNumbers(f.uniforms?.[u.name] ?? u.default, count(u.type)) }) })),
+    radius: n.type === "ellipse" ? "round" : typeof r === "number" ? [r, r, r, r] : Array.isArray(r) && r.every((x) => typeof x === "number") ? (r as number[]) : [0, 0, 0, 0],
+  };
 }
 
 /** What the file shows, drawn from scene `s`, starting at frame `start`. */
@@ -39,8 +67,12 @@ export async function shareData(s: Scene, start: string, title: string): Promise
   const sources = new Set<string>();
   const smartPairs: [string, string][] = [];
   const top = new Set(frames.map((f) => f.id));
+  // Variables links change: what shows or fades by one is drawn on its own (a float), and the file
+  // shows, hides or fades it as they change.
+  const settable = new Set<string>();
   const walk = (n: TreeNode, screen: string) => {
     for (const l of interactionsOf(n)) {
+      if (l.action === "set" && l.variable) settable.add(l.variable);
       // Screens that smart-animate into each other (and back).
       if (l.action === "navigate" && l.destination && l.transition === "smart-animate") smartPairs.push([screen, l.destination], [l.destination, screen]);
       if (l.action !== "swap" || !l.destination) continue;
@@ -51,16 +83,40 @@ export async function shareData(s: Scene, start: string, title: string): Promise
     n.children.forEach((c) => walk(c, screen));
   };
   frames.forEach((f) => walk(f, f.id));
+  const ref = (v: unknown) => (typeof v === "string" && v.startsWith("$") && settable.has(v.slice(1)) ? v.slice(1) : undefined);
+  const follows = new Map<string, { show?: string; fade?: string }>();
+  const findFollowers = (n: TreeNode) => {
+    const show = ref(n.props.enabled);
+    const fade = ref(n.props.opacity);
+    if (show || fade) follows.set(n.id, { ...(show ? { show } : {}), ...(fade ? { fade } : {}) });
+    n.children.forEach(findFollowers);
+  };
+  frames.forEach(findFollowers);
+  /** The variables with some changed (their themes kept), as Present lays out what links set. */
+  const cache = new Map<string, Vars>();
+  const varsWith = (over: Record<string, VariableValue>): Vars => {
+    const key = JSON.stringify(over);
+    if (!cache.has(key)) {
+      const variables = { ...getVariables(doc) };
+      for (const [name, value] of Object.entries(over)) if (variables[name]) variables[name] = { type: variables[name]!.type, value };
+      cache.set(key, varsFor(variables, getThemes(doc)));
+    }
+    return cache.get(key)!;
+  };
+  // Laid out with what they show switched on, so each has a place to show in.
+  const shownOver = Object.fromEntries([...follows.values()].flatMap((f) => (f.show ? [[f.show, true] as const] : [])));
+  const boxesOn = follows.size ? layout(s.tree, varsWith(shownOver), engine.text) : s.boxes;
   const ids = [...frames.map((f) => f.id), ...swapped];
   const assets = await wholePictures(s.tree, ids);
   await readShaders(ids.map((id) => findNode(s.tree, id)).filter((n): n is TreeNode => !!n));
 
   /** A picture of `nodes` over `region` as a data URL: a JPEG where nothing shows through, else a PNG. */
-  const draw = async (nodes: TreeNode[], region: Box, transparent: boolean, hide: string[] = []): Promise<string | null> => {
+  const draw = async (nodes: TreeNode[], region: Box, transparent: boolean, hide: string[] = [], over?: { vars: Vars; boxes: typeof s.boxes }): Promise<string | null> => {
     if (region.w <= 0 || region.h <= 0) return null;
     const shaders = presentShaders(PIXELS);
-    const vars = nodes[0] ? varsAt(s.tree, nodes[0].id, s.vars) : s.vars;
-    const pic = picture(engine.ck, nodes, region, { boxes: s.boxes, vars, text: engine.text, assets }, PIXELS, { transparent, ...(hide.length ? { hide: new Set(hide) } : {}), shaders });
+    const base = over?.vars ?? s.vars;
+    const vars = nodes[0] ? varsAt(s.tree, nodes[0].id, base) : base;
+    const pic = picture(engine.ck, nodes, region, { boxes: over?.boxes ?? s.boxes, vars, text: engine.text, assets }, PIXELS, { transparent, ...(hide.length ? { hide: new Set(hide) } : {}), shaders });
     shaders.flush();
     if (transparent) return `data:image/png;base64,${base64(pic.png)}`;
     return `data:image/jpeg;base64,${base64(await jpegOf(pic.png, pic.width, pic.height))}`;
@@ -71,12 +127,45 @@ export async function shareData(s: Scene, start: string, title: string): Promise
     const areas = scrollAreas(nodes, s.boxes);
     const held = areas.flatMap((a) => a.children.map((c) => c.id));
     const skip = new Set([...cut, ...held]);
+    // What is in this layer (not in its scroll areas or what it cuts): floats, live pages, moving shaders.
+    const inside: TreeNode[] = [];
+    const gather = (n: TreeNode) => {
+      if (skip.has(n.id)) return;
+      inside.push(n);
+      n.children.forEach(gather);
+    };
+    nodes.forEach(gather);
+    const floats: SharedFloat[] = [];
+    const floating = inside.filter((n) => follows.has(n.id)).map((n) => n.id);
+    for (const id of floating) {
+      const n = findNode(s.tree, id)!;
+      const b = boxesOn.get(id);
+      const f = follows.get(id)!;
+      if (!b) continue;
+      // Drawn shown and opaque: the file shows and fades it.
+      const vars = varsWith({ ...shownOver, ...(f.fade ? { [f.fade]: 1 } : {}) });
+      const image = await draw([n], b, true, floating.filter((o) => o !== id), { vars, boxes: boxesOn });
+      if (image) floats.push({ id, x: b.x - region.x, y: b.y - region.y, w: b.w, h: b.h, image, ...f });
+    }
+    const pages = inside.flatMap((n) => {
+      const b = s.boxes.get(n.id);
+      return n.type === "browser" && n.props.enabled !== false && typeof n.props.url === "string" && n.props.url && b ? [{ id: n.id, url: n.props.url, x: b.x - region.x, y: b.y - region.y, w: b.w, h: b.h }] : [];
+    });
+    const moving: SharedShader[] = [];
+    for (const n of inside) {
+      const shader = movingShader(n);
+      const b = s.boxes.get(n.id);
+      if (shader && b) moving.push({ id: n.id, x: b.x - region.x, y: b.y - region.y, w: b.w, h: b.h, ...shader });
+    }
     const out: SharedLayer = {
-      image: await draw(nodes, region, transparent, [...cut, ...held, ...sources]),
+      image: await draw(nodes, region, transparent, [...cut, ...held, ...sources, ...floating]),
       w: region.w,
       h: region.h,
       spots: nodes.flatMap((n) => hotspots(n, s.boxes, skip, region)).map((h) => ({ id: h.id, ...h.box, links: h.links })),
       areas: [],
+      ...(floats.length ? { floats } : {}),
+      ...(pages.length ? { pages } : {}),
+      ...(moving.length ? { shaders: moving } : {}),
     };
     for (const a of areas) {
       const box = s.boxes.get(a.id);

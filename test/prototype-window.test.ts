@@ -33,6 +33,7 @@ interface Locator {
   getByText(text: string, options?: { exact?: boolean }): Locator;
   fill(value: string): Promise<void>;
   press(key: string): Promise<void>;
+  isVisible(): Promise<boolean>;
 }
 interface Page {
   goto(url: string): Promise<unknown>;
@@ -800,7 +801,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect(saved.ext).toBe("html");
     const file = join(dirname(DOC), "prototype-window.html");
     writeFileSync(file, saved.text);
-    const ids = Object.fromEntries(await Promise.all(["Home", "Detail", "Feed", "Sheet", "Like", "Like on", "Fade", "Fade on", "Morph", "Morph on", "Smart button", "Open", "Sheet button", "Feed button", "Carousel", "Plain", "Go if liked"].map(async (n) => [n, await id(n)] as const)));
+    const ids = Object.fromEntries(await Promise.all(["Home", "Detail", "Feed", "Sheet", "Like", "Like on", "Fade", "Fade on", "Morph", "Morph on", "Smart button", "Open", "Sheet button", "Feed button", "Carousel", "Plain", "Go if liked", "Heart", "Dim box", "Pulse", "Web", "Like toggle", "Brighter"].map(async (n) => [n, await id(n)] as const)));
 
     // A page of its own: no Lemon, no server.
     const shared = await browser.newPage({ viewport: { width: 1000, height: 800 } });
@@ -857,6 +858,11 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await hot("Open").click();
     await expect.poll(() => shared.locator("[data-frame]").count()).toBe(1);
     await expect.poll(frame).toBe(ids.Detail);
+    // A browser loads its page, at its own size.
+    const web = shared.locator(`[data-frame="${ids.Detail}"] [data-page="${ids.Web}"] iframe`);
+    expect(await web.getAttribute("src")).toBe("https://example.org");
+    const webBox = (await shared.locator(`[data-page="${ids.Web}"]`).boundingBox())!;
+    expect(Math.round(webBox.width / webBox.height * 100)).toBe(Math.round(350 / 300 * 100));
     await shared.keyboard.press("Backspace");
     await expect.poll(frame).toBe(ids.Home);
     // Another flow; R goes back to where it starts.
@@ -876,6 +882,30 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await shared.locator(`[data-hotspot="${ids["Go if liked"]}"]`).click();
     await shared.waitForTimeout(200);
     expect(await frame()).toBe(ids.Plain);
+    // A shader that moves with time runs.
+    const frames = () => shared.locator(`[data-shader="${ids.Pulse}"]`).evaluate((e) => Number((e as HTMLElement).dataset.frames ?? 0));
+    const first = await frames();
+    await expect.poll(frames).toBeGreaterThan(first + 2);
+    expect(await shared.locator(`[data-shader="${ids.Pulse}"]`).isVisible()).toBe(true);
+    // Links that set variables: the heart shows once liked, the box gets darker, and the link waiting
+    // on "liked" now goes.
+    const heart = shared.locator(`[data-follows="${ids.Heart}"]`);
+    const dim = shared.locator(`[data-follows="${ids["Dim box"]}"]`);
+    expect(await heart.isVisible()).toBe(false);
+    expect(Number(await dim.evaluate((e) => getComputedStyle(e).opacity))).toBeCloseTo(0.2);
+    await shared.locator(`[data-hotspot="${ids["Like toggle"]}"]`).click();
+    await expect.poll(() => heart.isVisible()).toBe(true);
+    await shared.locator(`[data-hotspot="${ids.Brighter}"]`).click();
+    await expect.poll(() => dim.evaluate((e) => Number(getComputedStyle(e).opacity))).toBeCloseTo(0.6);
+    // R starts again, variables and all.
+    await shared.keyboard.press("r");
+    await expect.poll(frame).toBe(ids.Home);
+    await shared.keyboard.press("End");
+    await expect.poll(frame).toBe(ids.Plain);
+    expect(await shared.locator(`[data-follows="${ids.Heart}"]`).isVisible()).toBe(false);
+    await shared.locator(`[data-hotspot="${ids["Like toggle"]}"]`).click();
+    await shared.locator(`[data-hotspot="${ids["Go if liked"]}"]`).click();
+    await expect.poll(frame).toBe(ids.Detail);
     expect(errors).toEqual([]);
     await shared.close();
   });
