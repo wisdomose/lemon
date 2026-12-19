@@ -27,6 +27,7 @@ interface Locator {
   first(): Locator;
   last(): Locator;
   inputValue(): Promise<string>;
+  selectOption(value: string): Promise<unknown>;
   evaluateAll<R>(fn: (els: Element[]) => R): Promise<R>;
   getByRole(role: string, options: { name: string; exact?: boolean }): Locator;
   getByText(text: string, options?: { exact?: boolean }): Locator;
@@ -95,9 +96,9 @@ function app(): Uint8Array {
     add(parent, { type: "rectangle", name, x, y, width: w, height: h, cornerRadius: 8, fill: "#444444", interactions });
 
   const splash = frame("Splash", 0, 390, 844);
-  const home = frame("Home", 500, 390, 844);
+  const home = frame("Home", 500, 390, 844, { flow: "Onboarding" });
   const detail = frame("Detail", 1000, 390, 844, { fill: "#1f6feb" });
-  const feed = frame("Feed", 1500, 390, 2000, { viewportHeight: 844 });
+  const feed = frame("Feed", 1500, 390, 2000, { viewportHeight: 844, flow: "Browse" });
   const menu = frame("Menu", 2000, 200, 240, { fill: "#222222" });
   const sheet = frame("Sheet", 2300, 390, 300, { fill: "#f0b429" });
   const modal = frame("Modal", 2800, 300, 200, { fill: "#eeeeee" });
@@ -797,6 +798,8 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     const hot = (name: string) => shared.locator(`[data-frame="${ids.Home}"] [data-hotspot="${ids[name]}"]`);
     // It starts where the selection is, fitted to the window.
     await expect.poll(frame).toBe(ids.Home);
+    // The flows, in a menu: one starts there.
+    expect(await shared.locator("[data-flows] option").evaluateAll((els) => els.map((e) => e.textContent))).toEqual(["Onboarding", "Browse"]);
     const box = (await shared.locator("[data-frame]").boundingBox())!;
     expect(Math.round(box.height)).toBe(800);
     // A press on nothing flashes what can be pressed.
@@ -832,6 +835,11 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(() => shared.locator("[data-frame]").count()).toBe(1);
     await expect.poll(frame).toBe(ids.Detail);
     await shared.keyboard.press("Backspace");
+    await expect.poll(frame).toBe(ids.Home);
+    // Another flow; R goes back to where it starts.
+    await shared.locator("[data-flows]").selectOption(ids.Feed!);
+    await expect.poll(frame).toBe(ids.Feed);
+    await shared.locator("[data-flows]").selectOption(ids.Home!);
     await expect.poll(frame).toBe(ids.Home);
     // A frame that scrolls under its fixed header.
     await shared.locator(`[data-frame="${ids.Home}"] [data-hotspot="${ids["Feed button"]}"]`).click();
@@ -1125,7 +1133,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await section("Typography").getByRole("button", { name: "Apply variable to the weight" }).click();
     await pick("heavy");
     await expect.poll(async () => (await props("Caption")).fontWeight).toBe("$heavy");
-    expect(await section("Typography").locator('[data-variable-chip="heavy"]').count()).toBe(1);
+    await expect.poll(() => section("Typography").locator('[data-variable-chip="heavy"]').count()).toBe(1);
     // Detached, the text keeps what it said.
     const chip = section("Typography").locator('[data-variable-chip="label"]');
     await chip.hover();
@@ -1133,5 +1141,38 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(async () => (await props("Caption")).content).toBe("Hello there");
     const box = (await page.locator("[data-props]").boundingBox())!;
     writeFileSync(join(here, ".cache", "text-variables.png"), await page.screenshot({ clip: { x: box.x, y: box.y, width: box.width, height: Math.min(box.height, 760) } }));
+  });
+
+  it("presents a flow from the top bar or the bar in Present, and R goes back to where it starts", async () => {
+    // The top bar's menu beside Present lists the flows.
+    await page.getByRole("button", { name: "Present a flow" }).click();
+    expect(await page.getByRole("menuitem").evaluateAll((els) => els.map((e) => e.textContent))).toEqual(["From the selectionCtrl↵", "Onboarding", "Browse"]);
+    await page.getByRole("menuitem", { name: "Browse" }).click();
+    await until({ slide: "Feed" });
+    // The bar in Present switches flows.
+    await page.mouse.move(700, 450);
+    await page.getByRole("button", { name: "Flow", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Onboarding" }).click();
+    await until({ slide: "Home", history: [] });
+    await (await spot("Open")).click();
+    await until({ slide: "Detail" });
+    await page.keyboard.press("r");
+    await until({ slide: "Home", history: [] });
+    await page.keyboard.press("Escape");
+    // A frame starts a flow from the Prototype section, by a name.
+    await expect.poll(() => shown()).toBeNull();
+    await select("Detail");
+    await page.locator("[data-flow]").getByText("Starts a flow").click();
+    const flow = async () => {
+      const node = await id("Detail");
+      return page.evaluate(async (node: string) => (window as unknown as W).lemon.scene.currentScene()!.tree.children.find((f) => f.id === node)!.props.flow, node);
+    };
+    await expect.poll(flow).toBe("Flow 3");
+    const name = page.getByRole("textbox", { name: "Flow name" });
+    await name.fill("Checkout");
+    await name.press("Enter");
+    await expect.poll(flow).toBe("Checkout");
+    await page.locator("[data-flow]").getByText("Starts a flow").click();
+    await expect.poll(flow).toBeUndefined();
   });
 });

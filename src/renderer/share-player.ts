@@ -60,6 +60,8 @@ export interface ShareData {
   pieces: Record<string, { image: string; w: number; h: number }>;
   /** Smart-animated swaps ("from>to"): the layers moving, bottom first, each where it starts and ends (in its node). */
   smart?: Record<string, { from?: SharedPlace; to?: SharedPlace }[]>;
+  /** Where the prototype's flows start, by name (a menu offers them when there are any). */
+  flows?: { id: string; name: string }[];
   /** The variables' values, for links that run only when one has a value. */
   vars: Record<string, VariableValue>;
 }
@@ -69,6 +71,8 @@ export function player(data: ShareData, app: HTMLElement): void {
   const FROM: Record<string, [number, number]> = { left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1] };
   type Open = { key: number; frame: string; els: HTMLElement[]; hover?: string; closeOutside: boolean; timer?: ReturnType<typeof setTimeout> };
   let slide = data.start;
+  /** Where R goes back to: the start, or the flow chosen. */
+  let begin = data.start;
   let history: string[] = [];
   let overlays: Open[] = [];
   let keys = 0;
@@ -373,7 +377,7 @@ export function player(data: ShareData, app: HTMLElement): void {
     else if (e.key === "Home") data.slides[0] && go(data.slides[0]);
     else if (e.key === "End") data.slides.at(-1) && go(data.slides.at(-1)!);
     else if (e.key === "Backspace") follow({ trigger: "click", action: "back" });
-    else if (e.key.toLowerCase() === "r") (slide = history[0] ?? slide), (history = []), show();
+    else if (e.key.toLowerCase() === "r") (slide = begin), (history = []), show();
     else return;
     e.preventDefault();
   });
@@ -383,5 +387,26 @@ export function player(data: ShareData, app: HTMLElement): void {
     clearTimeout(resizing);
     resizing = setTimeout(() => show(), 100);
   });
+  // The flows, as a menu in the corner (as Present's bar offers them).
+  if (data.flows?.length) {
+    const pick = document.createElement("select");
+    pick.setAttribute("aria-label", "Flow");
+    pick.dataset.flows = "";
+    Object.assign(pick.style, {
+      position: "fixed", left: "12px", bottom: "12px", zIndex: "10", font: "13px system-ui, sans-serif", color: "#eee",
+      background: "rgba(30,31,34,0.9)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "999px", padding: "6px 10px", outline: "none",
+    });
+    for (const f of data.flows) pick.add(new Option(f.name, f.id, false, f.id === begin));
+    if (!data.flows.some((f) => f.id === begin)) pick.add(new Option("Flows", "", true, true), 0);
+    pick.addEventListener("click", (e) => e.stopPropagation());
+    pick.addEventListener("keydown", (e) => e.stopPropagation());
+    pick.addEventListener("change", () => {
+      if (!pick.value) return;
+      begin = slide = pick.value;
+      history = [];
+      show();
+    });
+    document.body.append(pick);
+  }
   show();
 }

@@ -27,6 +27,7 @@ import { sharedCommand } from "./settings.js";
 import { CommentLayer, CommentsPanel } from "./chrome/Comments.js";
 import { ShortcutsDialog } from "./chrome/ShortcutsDialog.js";
 import { VariablesPanel } from "./chrome/VariablesPanel.js";
+import { FlowsMenu } from "./chrome/FlowsMenu.js";
 import { CommandPalette } from "./chrome/CommandPalette.js";
 import { BrowserSidebar, startSidebar } from "./chrome/BrowserSidebar.js";
 import { Presentation } from "./chrome/Presentation.js";
@@ -152,7 +153,7 @@ export function App({ initial }: { initial: string }) {
         <div className="pointer-events-none absolute inset-0 [&>*]:pointer-events-auto">
           {/* First, so the panels cover the pins (a pin's card still goes over them). */}
           <CommentLayer />
-          <TopBar bridge={bridge} initial={initial} onPresent={() => startPresenting()} />
+          <TopBar bridge={bridge} initial={initial} onPresent={() => startPresenting()} presentMenu={<FlowsMenu />} />
           <ToolRail panelOpen={panelOpen} onTogglePanel={() => setPanelOpen((o) => !o)} />
           {panelOpen && (
             // The panel and the chat box share the left column: the chat box grows with its text up to

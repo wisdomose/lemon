@@ -4,7 +4,7 @@
 // does the rest. What only Lemon can do stays still: links that set variables do nothing, browsers
 // show their address bar and shaders their first frame.
 import { toast } from "sonner";
-import { contentBox, delayed, fixedLayers, fixedTop, hotspots, interactionsOf, overlayFrames, scrollAreas, scrollOf, smartParts, viewportOf } from "../doc/prototype.js";
+import { contentBox, delayed, fixedLayers, fixedTop, hotspots, interactionsOf, overlayFrames, scrollAreas, scrollOf, smartParts, viewportOf, flowsOf } from "../doc/prototype.js";
 import type { TreeNode } from "../doc/schema.js";
 import type { Box } from "../layout/layout.js";
 import { varsAt } from "../render/draw.js";
@@ -150,7 +150,8 @@ export async function shareData(s: Scene, start: string, title: string): Promise
     }
     smart[`${a}>${b}`] = list;
   }
-  return { title, start, slides: slides(s.tree).map((f) => f.id), screens, pieces, ...(smartPairs.length ? { smart } : {}), vars: { ...s.vars } };
+  const flows = flowsOf(s.tree).filter((f) => screens[f.id]);
+  return { title, start, slides: slides(s.tree).map((f) => f.id), ...(flows.length ? { flows } : {}), screens, pieces, ...(smartPairs.length ? { smart } : {}), vars: { ...s.vars } };
 }
 
 /** The file: the data and its player, on a black page that fits the screen. */

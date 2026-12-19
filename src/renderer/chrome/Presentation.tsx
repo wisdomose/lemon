@@ -9,15 +9,16 @@
 // open over the screen, dimming it. Frames are drawn by the same engine as the canvas, sharp at the
 // screen's pixel density, and redrawn when the document changes. A browser in a screen shows its live
 // page and can be used (its keys go to it until Escape); a shader that reads the time moves.
-import { ChevronLeft, ChevronRight, Maximize, Scaling, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Maximize, Scaling, Waypoints, X } from "lucide-react";
+import { DropdownMenu } from "radix-ui";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Interaction, Transition, TreeNode } from "../../doc/schema.js";
 import type { Box } from "../../layout/layout.js";
 import { findNode, picture, without } from "../../render/screenshot.js";
 import { drawNode } from "../../render/draw.js";
 import { moves, presentShaders } from "../present-shaders.js";
-import { closeOverlay, follow, isScreen, mayRun, presentedKey, presentScene, restart, slides, stepSlide, stopPresenting, type Overlay, type Presenting } from "../present.js";
-import { smartParts } from "../../doc/prototype.js";
+import { closeOverlay, follow, isScreen, mayRun, presentedKey, presentScene, restart, slides, startPresenting, stepSlide, stopPresenting, type Overlay, type Presenting } from "../present.js";
+import { flowsOf, smartParts } from "../../doc/prototype.js";
 import { contentBox, delayed, fixedLayers, fixedTop, hotspots, overlaySpot, scrollAreas, scrollOf, viewportOf, type Hotspot } from "../prototype.js";
 import { assets, engine } from "../scene.js";
 import { store, useEditor } from "../store.js";
@@ -162,6 +163,7 @@ function Shown({ p }: { p: Presenting }) {
   const frame = s?.tree.children.find((f) => f.id === slide);
   const box = s?.boxes.get(slide);
   const all = s ? slides(s.tree) : [];
+  const flows = s ? flowsOf(s.tree) : [];
   const index = all.findIndex((f) => f.id === slide);
   const shownHeight = frame && box ? (viewportOf(frame, box) ?? box.h) : 0;
   const scale = box ? (fit ? Math.min(screen.w / box.w, screen.h / shownHeight) : 1) : 1;
@@ -213,6 +215,8 @@ function Shown({ p }: { p: Presenting }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       e.stopImmediatePropagation();
+      // A menu in the bar (flow, device) takes its own keys.
+      if ((e.target as Element | null)?.closest?.("[role=menu]")) return;
       // A page in the screen that was pressed takes the keys; Escape gives them back.
       const page = focusedPage();
       if (page) {
@@ -313,6 +317,20 @@ function Shown({ p }: { p: Presenting }) {
           <BarButton label="Next slide (→)" disabled={index >= all.length - 1} onClick={() => stepSlide(1)}>
             <ChevronRight size={18} strokeWidth={1.5} />
           </BarButton>
+          {flows.length > 0 && (
+            <>
+              <span className="mx-1 h-5 w-px bg-white/15" />
+              <BarMenu
+                label="Flow"
+                icon={<Waypoints size={15} strokeWidth={1.5} />}
+                text={flows.find((f) => f.id === p.start)?.name ?? "Flows"}
+                value={p.start}
+                options={flows.map((f) => ({ value: f.id, label: f.name }))}
+                onChange={(id) => startPresenting(id)}
+                container={root}
+              />
+            </>
+          )}
           <span className="mx-1 h-5 w-px bg-white/15" />
           <BarButton label={fit ? "Show at 100% (F)" : "Fit to screen (F)"} onClick={toggleFit}>
             {fit ? <Scaling size={16} strokeWidth={1.5} /> : <Maximize size={16} strokeWidth={1.5} />}
@@ -818,6 +836,49 @@ function animateOverlay(kind: Transition, duration: number, el: HTMLElement): vo
 
 function toggleFit() {
   store.set((s) => (s.presenting ? { presenting: { ...s.presenting, fit: !s.presenting.fit, transition: undefined } } : {}));
+}
+
+/** A choice in the bar (the flow, the device), its menu inside the presentation (which may be full screen). */
+function BarMenu<T extends string>({
+  label,
+  icon,
+  text,
+  value,
+  options,
+  onChange,
+  container,
+}: {
+  label: string;
+  icon: ReactNode;
+  text: string;
+  value: T | undefined;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+  container: RefObject<HTMLElement | null>;
+}) {
+  // Controlled, so opening renders again and finds the presentation (there on the first render only after it).
+  const [open, setOpen] = useState(false);
+  return (
+    <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
+      <DropdownMenu.Trigger asChild>
+        <button type="button" title={label} aria-label={label} className="flex h-8 max-w-[180px] items-center gap-1.5 rounded-full px-2.5 hover:bg-white/10 data-[state=open]:bg-white/10">
+          {icon}
+          <span className="truncate">{text}</span>
+          <ChevronDown size={12} strokeWidth={1.5} className="shrink-0 text-white/60" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal container={container.current}>
+        <DropdownMenu.Content side="top" sideOffset={8} onClick={(e) => e.stopPropagation()} className="z-[60] min-w-[160px] rounded-[10px] border border-white/10 bg-[#1e1f22] p-1 text-[13px] text-white/90 shadow-lg">
+          {options.map((o) => (
+            <DropdownMenu.Item key={o.value} onSelect={() => onChange(o.value)} className="flex h-8 cursor-default items-center gap-2 rounded-[6px] px-2.5 outline-none data-[highlighted]:bg-white/10">
+              <span className="flex-1 truncate">{o.label}</span>
+              {o.value === value && <Check size={14} strokeWidth={1.5} />}
+            </DropdownMenu.Item>
+          ))}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
 }
 
 function BarButton({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick: () => void; children: ReactNode }) {

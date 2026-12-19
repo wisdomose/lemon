@@ -20,6 +20,13 @@ export function linksFrom(roots: TreeNode[]): { from: string; to: string; action
   return out;
 }
 
+/** The prototype's flows: top-level frames marked as where one starts, in the page's order, each with its name. */
+export function flowsOf(tree: TreeNode): { id: string; name: string }[] {
+  return tree.children.flatMap((f) =>
+    f.type === "frame" && f.props.enabled !== false && typeof f.props.flow === "string" && f.props.flow.trim() ? [{ id: f.id, name: f.props.flow.trim() }] : [],
+  );
+}
+
 /**
  * Frames used only as overlays (some link opens them over a screen, none goes to them): menus, sheets,
  * dialogs. They are not slides.

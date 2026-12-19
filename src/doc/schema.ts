@@ -193,6 +193,8 @@ export interface NodeProps {
   metadata?: { type: string; [key: string]: unknown };
   /** Prototype links (Lemon's own; not in Pen's schema): what pressing the node, or time on a frame, does in Present. */
   interactions?: Interaction[];
+  /** A top-level frame where a prototype flow starts, by this name: Present and shared files offer each (Lemon's own). */
+  flow?: string;
   /** A top-level frame taller than this shows this much at a time in Present, and scrolls (Lemon's own). */
   viewportHeight?: number;
   /** A child of a scrolling top-level frame stays put while it scrolls: a header, a tab bar (Lemon's own). */

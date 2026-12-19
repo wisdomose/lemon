@@ -393,8 +393,11 @@ export function browserBridge(): Bridge {
       async reveal() {},
     },
     tabs: {
+      // The document opened (?doc=…) shows as the one file tab, as the app shows an open file.
       async get() {
-        return { tabs: [], active: "home" };
+        if (!docUrl) return { tabs: [], active: "home" };
+        const name = decodeURIComponent(docUrl.split("/").pop() ?? "Untitled").replace(/\.[^.]+$/, "");
+        return { tabs: [{ id: 1, name, path: null, edited: false }], active: 1 };
       },
       onChange() {},
       async show() {},

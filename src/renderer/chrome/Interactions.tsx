@@ -10,6 +10,7 @@ import { type Interaction, type OverlayPosition, type Transition, type TreeNode,
 import * as docStore from "../../doc/store.js";
 import { mainComponents } from "../components.js";
 import { LEADS, interactionsOf, newLink, screenOf, setInteractions, viewportOf } from "../prototype.js";
+import { flowsOf } from "../../doc/prototype.js";
 import { currentScene, doc } from "../scene.js";
 import { Check2, Dropdown, FIELD, NumberField, Section, set } from "./panel-parts.js";
 import { cx } from "../ui/kit.js";
@@ -101,6 +102,16 @@ export function InteractionsSection({ node }: { node: TreeNode }) {
           {typeof node.props.viewportHeight === "number" && (
             <NumberField lead="H" title="Height shown at a time (the rest scrolls)" suffix="px" className="w-[96px] shrink-0" value={node.props.viewportHeight} onCommit={(h) => set([node.id], { viewportHeight: Math.max(1, Math.round(h)) } as never)} />
           )}
+        </div>
+      )}
+      {topLevel && (
+        <div data-flow className="flex h-6 items-center justify-between gap-[6px]">
+          <Check2
+            label="Starts a flow"
+            checked={typeof node.props.flow === "string"}
+            onChange={(on) => set([node.id], { flow: on ? `Flow ${flowsOf(tree).length + 1}` : null } as never)}
+          />
+          {typeof node.props.flow === "string" && <FlowName key={node.id} value={node.props.flow} onCommit={(flow) => set([node.id], { flow } as never)} />}
         </div>
       )}
       {node.type === "frame" && !topLevel && (
@@ -294,5 +305,22 @@ function UrlField({ value, onSet, placeholder = "https://…" }: { value: string
         className="w-full min-w-0 bg-transparent outline-none placeholder:text-muted-foreground"
       />
     </label>
+  );
+}
+
+/** A flow's name, kept on Enter or leaving (an empty one keeps the old). */
+function FlowName({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  return (
+    <input
+      aria-label="Flow name"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={() => (text.trim() && text.trim() !== value ? onCommit(text.trim()) : setText(value))}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      className={cx(FIELD, "w-[104px] shrink-0 outline-none focus:ring-1 focus:ring-[#3b82f6]")}
+    />
   );
 }
