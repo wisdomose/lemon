@@ -30,13 +30,16 @@ import {
   type NodeProps,
   type NodeType,
   type PenNode,
+  type Theme,
   type Themes,
+  type VariableType,
+  type VariableValue,
   type TreeNode,
   type VariableDef,
   type Variables,
   type Vars,
 } from "./schema.js";
-import { varsFor } from "./values.js";
+import { valueIn, varsFor } from "./values.js";
 
 /** Record keys that aren't .pen properties. */
 const META = new Set(["type", "parent", "order", "within", "replaces"]);
@@ -1468,4 +1471,293 @@ export function stage<T>(doc: Y.Doc, fn: (copy: Y.Doc) => T, copyClientId?: numb
       copy.destroy();
     },
   };
+}
+
+// ---- Editing variables and themes (the Variables panel) -------------------------------------------
+// Pen's panel: a variable per row, a theme value per column. Renaming a variable rewrites every "$name"
+// that uses it; deleting one leaves what used it with its value; renaming or removing a theme value
+// carries over to the variables' values and to the frames that chose it.
+
+const NAME_RULE = /^[^$:][^:]*$/;
+
+function checkName(doc: Y.Doc, name: string, except?: string): void {
+  if (!name.trim() || !NAME_RULE.test(name)) throw new DocError(`Bad variable name "${name}": no "$" at the start and no ":".`);
+  if (name !== except && variablesOf(doc).has(name)) throw new DocError(`There is already a variable named "${name}".`);
+}
+
+/** A copy of `v` with each "$name" string replaced by what `to` gives for it (undefined: kept); `v` itself when nothing changed. */
+function mapRefs(v: unknown, to: (name: string) => unknown): unknown {
+  if (typeof v === "string") {
+    if (!v.startsWith("$")) return v;
+    const next = to(v.slice(1));
+    return next === undefined ? v : next;
+  }
+  if (Array.isArray(v)) {
+    let changed = false;
+    const out = v.map((x) => {
+      const y = mapRefs(x, to);
+      if (y !== x) changed = true;
+      return y;
+    });
+    return changed ? out : v;
+  }
+  if (v && typeof v === "object" && !(v instanceof Y.AbstractType)) {
+    let changed = false;
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) {
+      const y = mapRefs(x, to);
+      if (y !== x) changed = true;
+      out[k] = y;
+    }
+    return changed ? out : v;
+  }
+  return v;
+}
+
+/** Rewrites the variable references in every node's properties (an instance's changes too) and in other variables. */
+function rewriteRefs(doc: Y.Doc, to: (name: string) => unknown): void {
+  nodesOf(doc).forEach((rec) => {
+    for (const [k, v] of [...rec.entries()]) {
+      if (FIXED.has(k)) continue;
+      const next = mapRefs(v, to);
+      if (next !== v) rec.set(k, next);
+    }
+  });
+  const map = variablesOf(doc);
+  for (const [name, def] of [...map.entries()]) {
+    const next = mapRefs(def.value, to);
+    if (next !== def.value) map.set(name, { ...def, value: next as VariableDef["value"] });
+  }
+}
+
+/** Adds a variable of `type` with a starting value; its name (made unique) is returned. */
+export function addVariable(doc: Y.Doc, type: VariableType, name: string = type): string {
+  const STARTS: Record<VariableType, VariableValue> = { color: "#000000", number: 0, string: "", boolean: false };
+  let unique = name;
+  for (let i = 2; variablesOf(doc).has(unique); i++) unique = `${name}-${i}`;
+  checkName(doc, unique);
+  variablesOf(doc).set(unique, { type, value: STARTS[type] });
+  return unique;
+}
+
+/** Renames a variable, and every "$from" that uses it. */
+export function renameVariable(doc: Y.Doc, from: string, to: string): void {
+  const map = variablesOf(doc);
+  const def = map.get(from);
+  if (!def) throw new DocError(`No variable named "${from}".`);
+  if (from === to) return;
+  checkName(doc, to);
+  map.delete(from);
+  map.set(to, def);
+  rewriteRefs(doc, (name) => (name === from ? `$${to}` : undefined));
+}
+
+/** A copy of a variable (its theme values too) under a new name, which is returned. */
+export function duplicateVariable(doc: Y.Doc, name: string): string {
+  const def = variablesOf(doc).get(name);
+  if (!def) throw new DocError(`No variable named "${name}".`);
+  let copy = `${name}-copy`;
+  for (let i = 2; variablesOf(doc).has(copy); i++) copy = `${name}-copy-${i}`;
+  variablesOf(doc).set(copy, structuredClone(def));
+  return copy;
+}
+
+/** Deletes a variable: what used it keeps the value it had (in the default theme). */
+export function deleteVariable(doc: Y.Doc, name: string): void {
+  const map = variablesOf(doc);
+  const def = map.get(name);
+  if (!def) return;
+  const value = varsFor(getVariables(doc), getThemes(doc))[name] ?? valueIn(def, getThemes(doc));
+  map.delete(name);
+  rewriteRefs(doc, (n) => (n === name ? value : undefined));
+}
+
+/** A variable's value in column `column` of theme axis `axis` (no axis: its one value). */
+export function variableCell(doc: Y.Doc, name: string, axis?: string, column?: string): VariableValue | undefined {
+  const def = variablesOf(doc).get(name);
+  if (!def) return undefined;
+  return valueIn(def, getThemes(doc), axis && column ? { [axis]: column } : {});
+}
+
+/** A value entry that belongs to just one column of `axis`. */
+const onlyOn = (entry: { theme?: Record<string, string> }, axis: string) => !!entry.theme && Object.keys(entry.theme).length === 1 && axis in entry.theme;
+
+/**
+ * Sets a variable's value in column `column` of axis `axis` (none: its one value, for every theme).
+ * When every column of the axis ends up with the same value, the variable goes back to one value.
+ */
+export function setVariableCell(doc: Y.Doc, name: string, value: VariableValue, axis?: string, column?: string): void {
+  const map = variablesOf(doc);
+  const def = map.get(name);
+  if (!def) throw new DocError(`No variable named "${name}".`);
+  const columns = axis ? (getThemes(doc)[axis] ?? []) : [];
+  if (!axis || !column || !columns.includes(column)) return void map.set(name, { ...def, value });
+  let entries: { value: VariableValue; theme?: Record<string, string> }[] = Array.isArray(def.value)
+    ? structuredClone(def.value)
+    : columns.map((c) => ({ value: def.value as VariableValue, theme: { [axis]: c } }));
+  const at = entries.find((e) => onlyOn(e, axis) && e.theme![axis] === column);
+  if (at) at.value = value;
+  else entries.push({ value, theme: { [axis]: column } });
+  // All the same across this axis, and nothing else themed: one value again.
+  const mine = entries.filter((e) => onlyOn(e, axis));
+  if (mine.length === entries.length && columns.every((c) => mine.some((e) => e.theme![axis] === c)) && mine.every((e) => e.value === mine[0]!.value)) {
+    return void map.set(name, { ...def, value: mine[0]!.value });
+  }
+  entries = entries.filter((e) => !e.theme || Object.values(e.theme).length > 0);
+  map.set(name, { ...def, value: entries });
+}
+
+/** Changes the theme choices frames (and instances' changes) make: `to` gives the new theme, or null for none. */
+function rewriteThemeProps(doc: Y.Doc, to: (theme: Record<string, string>) => Record<string, string>): void {
+  const fix = (t: unknown) => {
+    if (!t || typeof t !== "object") return t;
+    const next = to(t as Record<string, string>);
+    return Object.keys(next).length ? next : null;
+  };
+  nodesOf(doc).forEach((rec) => {
+    const theme = rec.get("theme");
+    if (theme !== undefined) {
+      const next = fix(theme);
+      if (JSON.stringify(next) !== JSON.stringify(theme)) (next ? rec.set("theme", next) : rec.delete("theme"));
+    }
+    for (const [k, v] of [...rec.entries()]) {
+      if (!isOverrideKey(k) || !v || typeof v !== "object" || !("theme" in v)) continue;
+      const o = v as Record<string, unknown>;
+      const next = fix(o.theme);
+      if (JSON.stringify(next) === JSON.stringify(o.theme)) continue;
+      const { theme: _t, ...rest } = o;
+      void _t;
+      rec.set(k, next ? { ...rest, theme: next } : rest);
+    }
+  });
+}
+
+/** The one value themed entries all give, when they are each for one column of one axis, cover it, and agree. */
+function sameEverywhere(entries: { value: VariableValue; theme?: Record<string, string> }[], themes: Themes): VariableValue | undefined {
+  const axis = entries[0]?.theme && Object.keys(entries[0].theme).length === 1 ? Object.keys(entries[0].theme)[0]! : undefined;
+  if (!axis || !entries.every((e) => onlyOn(e, axis) && e.value === entries[0]!.value)) return undefined;
+  return (themes[axis] ?? []).every((c) => entries.some((e) => e.theme![axis] === c)) ? entries[0]!.value : undefined;
+}
+
+/** Rewrites the theme part of each variable's values; a variable left with one plain entry gets that value. */
+function rewriteEntries(doc: Y.Doc, fn: (entries: { value: VariableValue; theme?: Record<string, string> }[]) => { value: VariableValue; theme?: Record<string, string> }[]): void {
+  const map = variablesOf(doc);
+  for (const [name, def] of [...map.entries()]) {
+    if (!Array.isArray(def.value)) continue;
+    const entries = fn(structuredClone(def.value)).map((e) => (e.theme && !Object.keys(e.theme).length ? { value: e.value } : e));
+    const value = entries.length === 1 && !entries[0]!.theme ? entries[0]!.value : entries.length ? (sameEverywhere(entries, getThemes(doc)) ?? entries) : (valueIn(def, getThemes(doc)) ?? "");
+    map.set(name, { ...def, value });
+  }
+}
+
+function setThemes(doc: Y.Doc, themes: Themes): void {
+  metaOf(doc).set("themes", themes);
+}
+
+/** Adds a theme value (a column) to `axis`; with no axes yet, makes "Theme" with Light and Dark. Returns the axis. */
+export function addThemeValue(doc: Y.Doc, axis?: string, value?: string): string {
+  const themes = { ...getThemes(doc) };
+  if (!axis || !themes[axis]) {
+    const name = axis ?? "Theme";
+    setThemes(doc, { ...themes, [name]: value ? [value] : ["Light", "Dark"] });
+    return name;
+  }
+  const values = themes[axis]!;
+  let next = value ?? `${axis} ${values.length + 1}`;
+  for (let i = values.length + 2; values.includes(next); i++) next = `${axis} ${i}`;
+  setThemes(doc, { ...themes, [axis]: [...values, next] });
+  return axis;
+}
+
+/** Adds a theme axis (Pen's "Device" beside "Theme") with two values; its name is returned. */
+export function addThemeAxis(doc: Y.Doc, name = "Axis"): string {
+  const themes = getThemes(doc);
+  let axis = name;
+  for (let i = 2; themes[axis]; i++) axis = `${name} ${i}`;
+  setThemes(doc, { ...themes, [axis]: ["Default", "Alternate"] });
+  return axis;
+}
+
+/** Renames a theme value: in the axis, in the variables' values and in the frames that chose it. */
+export function renameThemeValue(doc: Y.Doc, axis: string, from: string, to: string): void {
+  const themes = getThemes(doc);
+  const values = themes[axis];
+  if (!values?.includes(from) || from === to) return;
+  if (!to.trim()) throw new DocError("A theme value needs a name.");
+  if (values.includes(to)) throw new DocError(`"${axis}" already has "${to}".`);
+  setThemes(doc, { ...themes, [axis]: values.map((v) => (v === from ? to : v)) });
+  const swap = (t: Record<string, string>) => (t[axis] === from ? { ...t, [axis]: to } : t);
+  rewriteEntries(doc, (entries) => entries.map((e) => (e.theme ? { ...e, theme: swap(e.theme) } : e)));
+  rewriteThemeProps(doc, swap);
+}
+
+/** Removes a theme value with its values; frames that chose it go back to the default. The last value takes the axis with it. */
+export function removeThemeValue(doc: Y.Doc, axis: string, value: string): void {
+  const themes = getThemes(doc);
+  const values = themes[axis];
+  if (!values?.includes(value)) return;
+  if (values.length === 1) return removeThemeAxis(doc, axis);
+  // Values that held only for the removed one go; the default moves to the next value if it was the first.
+  const keep = values.filter((v) => v !== value);
+  const firstGone = values[0] === value;
+  setThemes(doc, { ...themes, [axis]: keep });
+  rewriteEntries(doc, (entries) => {
+    const out = entries.filter((e) => e.theme?.[axis] !== value);
+    if (firstGone && !out.some((e) => !e.theme)) {
+      const old = entries.find((e) => onlyOn(e, axis) && e.theme![axis] === value);
+      if (old && !out.some((e) => onlyOn(e, axis) && e.theme![axis] === keep[0])) out.push({ value: old.value, theme: { [axis]: keep[0]! } });
+    }
+    return out;
+  });
+  rewriteThemeProps(doc, (t) => {
+    if (t[axis] !== value) return t;
+    const { [axis]: _gone, ...rest } = t;
+    void _gone;
+    return rest;
+  });
+}
+
+/** Renames a theme axis, where variables and frames use it too. */
+export function renameThemeAxis(doc: Y.Doc, from: string, to: string): void {
+  const themes = getThemes(doc);
+  if (!themes[from] || from === to) return;
+  if (!to.trim()) throw new DocError("A theme axis needs a name.");
+  if (themes[to]) throw new DocError(`There is already an axis named "${to}".`);
+  setThemes(doc, Object.fromEntries(Object.entries(themes).map(([k, v]) => [k === from ? to : k, v])));
+  const swap = (t: Record<string, string>) => (from in t ? Object.fromEntries(Object.entries(t).map(([k, v]) => [k === from ? to : k, v])) : t);
+  rewriteEntries(doc, (entries) => entries.map((e) => (e.theme ? { ...e, theme: swap(e.theme) } : e)));
+  rewriteThemeProps(doc, swap);
+}
+
+/** Removes a theme axis: each variable keeps its value in the axis's default, and frames stop choosing on it. */
+export function removeThemeAxis(doc: Y.Doc, axis: string): void {
+  const themes = getThemes(doc);
+  const values = themes[axis];
+  if (!values) return;
+  const first = values[0];
+  rewriteEntries(doc, (entries) => {
+    const out: { value: VariableValue; theme?: Record<string, string> }[] = [];
+    let fromDefault: VariableValue | undefined;
+    for (const e of entries) {
+      if (!e.theme || !(axis in e.theme)) out.push(e);
+      else if (e.theme[axis] === first) {
+        const { [axis]: _gone, ...rest } = e.theme;
+        void _gone;
+        if (Object.keys(rest).length) out.push({ ...e, theme: rest });
+        else fromDefault = e.value;
+      }
+    }
+    // The default's value stands in for the plain one.
+    if (fromDefault === undefined) return out;
+    return [{ value: fromDefault }, ...out.filter((e) => e.theme)];
+  });
+  const { [axis]: _gone, ...rest } = themes;
+  void _gone;
+  setThemes(doc, rest);
+  rewriteThemeProps(doc, (t) => {
+    if (!(axis in t)) return t;
+    const { [axis]: _x, ...others } = t;
+    void _x;
+    return others;
+  });
 }

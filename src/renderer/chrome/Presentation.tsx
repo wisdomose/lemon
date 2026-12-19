@@ -343,8 +343,21 @@ function Still({ id }: { id: string }) {
   );
 }
 
-/** Nodes swapped for others (by node), shared by the layers of one frame. */
-const SwapContext = createContext<{ swaps: Record<string, string>; swap: (id: string, to: string | null) => void }>({ swaps: {}, swap: () => {} });
+/** A swap on its way from one node to another (either may be the node itself, swapped back). */
+type SwapMove = { from: string; to: string; kind: Transition; duration: number; n: number };
+/**
+ * Nodes swapped for others (by node), and the swaps still moving, shared by the layers of one frame.
+ * A swapped or moving node is left out of its layer's picture: its hotspot shows what stands in.
+ */
+const SwapContext = createContext<{
+  swaps: Record<string, string>;
+  moves: Record<string, SwapMove>;
+  swap: (id: string, to: string | null, link?: Interaction) => void;
+  /** A move has finished (unless another took its place). */
+  moved: (id: string, n: number) => void;
+}>({ swaps: {}, moves: {}, swap: () => {}, moved: () => {} });
+const replaced = (c: { swaps: Record<string, string>; moves: Record<string, SwapMove> }) => [...new Set([...Object.keys(c.swaps), ...Object.keys(c.moves)])];
+let swapMoves = 0;
 
 /**
  * A frame as a prototype screen (or overlay): its layer; when it has a viewport, its layer scrolling
@@ -353,6 +366,7 @@ const SwapContext = createContext<{ swaps: Record<string, string>; swap: (id: st
 function FrameView({ node, transparent }: { node: TreeNode; transparent?: boolean }) {
   const stage = useContext(StageContext)!;
   const [swaps, setSwaps] = useState<Record<string, string>>({});
+  const [moves, setMoves] = useState<Record<string, SwapMove>>({});
   const s = presentScene();
   const box = s?.boxes.get(node.id);
 
@@ -368,9 +382,22 @@ function FrameView({ node, transparent }: { node: TreeNode; transparent?: boolea
   const { scale } = stage;
   const viewport = viewportOf(node, box);
   const fixed = fixedLayers(node, box);
-  const swap = (id: string, to: string | null) => setSwaps((all) => (to ? { ...all, [id]: to } : Object.fromEntries(Object.entries(all).filter(([k]) => k !== id))));
+  const swap = (id: string, to: string | null, link?: Interaction) => {
+    const from = swaps[id] ?? id;
+    const next = to ?? id;
+    if (from === next) return;
+    setSwaps((all) => (to ? { ...all, [id]: to } : Object.fromEntries(Object.entries(all).filter(([k]) => k !== id))));
+    // Swapping back runs the link's transition the other way.
+    const kind = link?.transition ?? "instant";
+    const duration = link?.duration ?? 300;
+    setMoves((all) => {
+      const { [id]: _, ...rest } = all;
+      return kind === "instant" || duration <= 0 ? rest : { ...rest, [id]: { from, to: next, kind, duration, n: ++swapMoves } };
+    });
+  };
+  const moved = (id: string, n: number) => setMoves((all) => (all[id]?.n === n ? Object.fromEntries(Object.entries(all).filter(([k]) => k !== id)) : all));
   return (
-    <SwapContext.Provider value={{ swaps, swap }}>
+    <SwapContext.Provider value={{ swaps, moves, swap, moved }}>
       {!viewport ? (
         <Layer nodes={[node]} region={box} transparent={transparent} />
       ) : (
@@ -401,13 +428,14 @@ function FrameView({ node, transparent }: { node: TreeNode; transparent?: boolea
  */
 function Layer({ nodes, region, transparent, cut = [] }: { nodes: TreeNode[]; region: Box; transparent?: boolean; cut?: string[] }) {
   const stage = useContext(StageContext)!;
-  const { swaps } = useContext(SwapContext);
+  const swapping = useContext(SwapContext);
   const s = presentScene();
   if (!s) return null;
   const { scale } = stage;
+  const swapped = replaced(swapping);
   const areas = scrollAreas(nodes, s.boxes);
   const held = areas.flatMap((a) => a.children.map((c) => c.id));
-  const hidden = [...cut, ...held, ...Object.keys(swaps)];
+  const hidden = [...cut, ...held, ...swapped];
   const url = pieceOf(
     nodes.map((n) => n.id),
     region,
@@ -427,7 +455,7 @@ function Layer({ nodes, region, transparent, cut = [] }: { nodes: TreeNode[]; re
       {areas.map((area) => (
         <ScrollArea key={area.id} node={area} region={region} />
       ))}
-      {livePages(nodes, new Set([...skip, ...Object.keys(swaps)])).map((n) => {
+      {livePages(nodes, new Set([...skip, ...swapped])).map((n) => {
         const b = s.boxes.get(n.id)!;
         return <LivePage key={n.id} id={n.id} width={b.w} height={b.h} scale={scale} className="absolute" style={{ left: (b.x - region.x) * scale, top: (b.y - region.y) * scale }} />;
       })}
@@ -529,7 +557,7 @@ function keepOpen(key: number) {
 /** The pressable parts of a frame (and what is swapped in for them). */
 function Spots({ spots }: { spots: Hotspot[] }) {
   const stage = useContext(StageContext)!;
-  const { swaps, swap: onSwap } = useContext(SwapContext);
+  const { swaps, moves, swap: onSwap, moved } = useContext(SwapContext);
   const { scale } = stage;
   const s = presentScene();
   /** The node's box in the screen's pixels (for overlays that open under it). */
@@ -540,7 +568,7 @@ function Spots({ spots }: { spots: Hotspot[] }) {
     return { x: (r.left - screen.left) / scale, y: (r.top - screen.top) / scale, w: r.width / scale, h: r.height / scale };
   };
   const run = (spot: Hotspot, link: Interaction, el: HTMLElement, hover: boolean) => {
-    if (link.action === "swap") return link.destination && onSwap(spot.id, hover || !swaps[spot.id] ? link.destination : null);
+    if (link.action === "swap") return link.destination && onSwap(spot.id, hover || !swaps[spot.id] ? link.destination : null, link);
     follow(link, { anchor: anchorOf(el), hover: hover && link.action === "overlay" ? spot.id : undefined });
   };
   return (
@@ -549,8 +577,9 @@ function Spots({ spots }: { spots: Hotspot[] }) {
         const clicks = spot.links.filter((l) => l.trigger === "click");
         const hovers = spot.links.filter((l) => l.trigger === "hover");
         const swapped = swaps[spot.id];
-        const swapBox = swapped ? s?.boxes.get(swapped) : undefined;
-        const swapUrl = swapped ? pictureOf(swapped, stage.version, stage.pixels, { transparent: true }) : null;
+        const move = moves[spot.id];
+        const swapBox = swapped && !move ? s?.boxes.get(swapped) : undefined;
+        const swapUrl = swapped && !move ? pictureOf(swapped, stage.version, stage.pixels, { transparent: true }) : null;
         return (
           <div
             key={spot.id}
@@ -566,7 +595,7 @@ function Spots({ spots }: { spots: Hotspot[] }) {
             onMouseEnter={(e) => hovers.filter(mayRun).forEach((l) => run(spot, l, e.currentTarget, true))}
             onMouseLeave={() => {
               for (const l of hovers) {
-                if (l.action === "swap") onSwap(spot.id, null);
+                if (l.action === "swap") onSwap(spot.id, null, l);
                 if (l.action === "overlay") {
                   const open = store.get().presenting?.overlays.find((o) => o.hover === spot.id);
                   if (open) closeSoon(open.key);
@@ -583,10 +612,54 @@ function Spots({ spots }: { spots: Hotspot[] }) {
             {swapUrl && swapBox && (
               <img src={swapUrl} alt="" draggable={false} style={{ width: swapBox.w * scale, height: swapBox.h * scale }} className="pointer-events-none absolute top-0 left-0 block max-w-none select-none" />
             )}
+            {move && <SwapMoving key={move.n} move={move} done={() => moved(spot.id, move.n)} />}
           </div>
         );
       })}
     </>
+  );
+}
+
+/**
+ * A swap moving, in its node's place (both pinned at its top left): Dissolve fades the new node in over
+ * the old, which goes once it is halfway; Smart animate moves and resizes the layers they share.
+ */
+function SwapMoving({ move, done }: { move: SwapMove; done: () => void }) {
+  const stage = useContext(StageContext)!;
+  const { scale, version, pixels } = stage;
+  const old = useRef<HTMLImageElement>(null);
+  const next = useRef<HTMLImageElement>(null);
+  const finish = useRef(done);
+  finish.current = done;
+  const smart = move.kind === "smart-animate";
+  useLayoutEffect(() => {
+    if (smart) return;
+    const options: KeyframeAnimationOptions = { duration: move.duration, easing: EASE, fill: "both" };
+    const anims = [
+      old.current?.animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], options),
+      next.current?.animate([{ opacity: 0 }, { opacity: 1 }], options),
+    ].filter((a): a is Animation => !!a);
+    let live = true;
+    Promise.all(anims.map((a) => a.finished)).then(
+      () => live && finish.current(),
+      () => {},
+    );
+    return () => ((live = false), anims.forEach((a) => a.cancel()));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (smart) return <Smart from={move.from} to={move.to} duration={move.duration} done={done} clip={false} />;
+  const s = presentScene();
+  const img = (id: string, ref: RefObject<HTMLImageElement | null>, which: string) => {
+    const box = s?.boxes.get(id);
+    const url = box && pictureOf(id, version, pixels, { transparent: true });
+    return url && box ? (
+      <img ref={ref} data-swap-picture={which} src={url} alt="" draggable={false} style={{ width: box.w * scale, height: box.h * scale }} className="pointer-events-none absolute top-0 left-0 block max-w-none select-none" />
+    ) : null;
+  };
+  return (
+    <div data-swap-moving={move.kind} className="pointer-events-none absolute inset-0">
+      {img(move.from, old, "from")}
+      {img(move.to, next, "to")}
+    </div>
   );
 }
 
@@ -658,7 +731,7 @@ function animateScreen(kind: Transition, back: boolean, duration: number, into: 
  * resizes from where it was to where it is, its old picture giving way to its new one; layers only in
  * the screen left fade out, new ones fade in. The screen shown is under it, hidden until it is done.
  */
-function Smart({ from, to, duration, done }: { from: string; to: string; duration: number; done: () => void }) {
+function Smart({ from, to, duration, done, clip = true }: { from: string; to: string; duration: number; done: () => void; clip?: boolean }) {
   const stage = useContext(StageContext)!;
   const { scale, version, pixels } = stage;
   const s = presentScene();
@@ -711,7 +784,7 @@ function Smart({ from, to, duration, done }: { from: string; to: string; duratio
   const img = (url: string | null, which: string) =>
     url ? <img data-smart-picture={which} src={url} alt="" draggable={false} className="absolute inset-0 block h-full w-full max-w-none select-none" /> : <span className="absolute inset-0" />;
   return (
-    <div data-smart className="pointer-events-none absolute inset-0 overflow-hidden">
+    <div data-smart className={cx("pointer-events-none absolute inset-0", clip && "overflow-hidden")}>
       {parts.map((part, i) => (
         <div
           key={`${part.from ?? ""}>${part.to ?? ""}`}

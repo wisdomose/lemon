@@ -44,13 +44,22 @@ export interface SharedScreen {
   fixed: { id: string; x: number; top: number; layer: SharedLayer }[];
   delay?: Interaction;
 }
+export interface SharedPlace {
+  image: string | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 export interface ShareData {
   title: string;
   start: string;
   slides: string[];
   screens: Record<string, SharedScreen>;
-  /** What swaps show, by node. */
+  /** What swaps show, and the nodes they replace, by node. */
   pieces: Record<string, { image: string; w: number; h: number }>;
+  /** Smart-animated swaps ("from>to"): the layers moving, bottom first, each where it starts and ends (in its node). */
+  smart?: Record<string, { from?: SharedPlace; to?: SharedPlace }[]>;
   /** The variables' values, for links that run only when one has a value. */
   vars: Record<string, VariableValue>;
 }
@@ -138,19 +147,77 @@ export function player(data: ShareData, app: HTMLElement): void {
     const clicks = spot.links.filter((l) => l.trigger === "click");
     const hovers = spot.links.filter((l) => l.trigger === "hover");
     const el = div({ position: "absolute", left: px(spot.x), top: px(spot.y), width: px(spot.w), height: px(spot.h) }, { "data-hotspot": spot.id, class: clicks.length ? "spot click" : "spot" });
-    let swapped: HTMLImageElement | null = null;
-    const swap = (to: string | null) => {
-      swapped?.remove();
-      swapped = null;
-      const piece = to ? data.pieces[to] : undefined;
-      if (!piece) return;
-      swapped = document.createElement("img");
-      swapped.src = piece.image;
-      Object.assign(swapped.style, { position: "absolute", left: "0", top: "0", width: px(piece.w), height: px(piece.h), pointerEvents: "none" });
-      el.append(swapped);
+    // What shows in the node's place: the node itself (drawn on its own when a swap can replace it), or what a swap put there.
+    let current = spot.id;
+    let holder = div({ position: "absolute", left: "0", top: "0", pointerEvents: "none" });
+    let running: Animation[] = [];
+    const picture = (id: string, style: Partial<CSSStyleDeclaration> = {}) => {
+      const piece = data.pieces[id];
+      if (!piece) return null;
+      const img = document.createElement("img");
+      img.src = piece.image;
+      img.draggable = false;
+      img.dataset.swapPicture = id;
+      Object.assign(img.style, { position: "absolute", left: "0", top: "0", width: px(piece.w), height: px(piece.h), pointerEvents: "none", ...style });
+      return img;
+    };
+    const settle = (id: string) => {
+      const next = div({ position: "absolute", left: "0", top: "0", pointerEvents: "none" });
+      const img = picture(id);
+      if (img) next.append(img);
+      holder.replaceWith(next);
+      holder = next;
+    };
+    el.append(holder);
+    settle(current);
+    const swap = (to: string | null, l: Interaction) => {
+      const next = to ?? spot.id;
+      if (next === current) return;
+      const from = current;
+      current = next;
+      running.forEach((a) => a.cancel());
+      running = [];
+      const kind = l.transition ?? "instant";
+      const options: KeyframeAnimationOptions = { duration: l.duration ?? 300, easing: EASE, fill: "both" };
+      if (kind === "instant" || !options.duration) return settle(next);
+      const moving = div({ position: "absolute", left: "0", top: "0", pointerEvents: "none" }, { "data-swap-moving": kind });
+      const parts = kind === "smart-animate" ? data.smart?.[`${from}>${next}`] : undefined;
+      if (parts) {
+        // Each shared layer moves and resizes from its place to its new one, its old picture giving way to its new one.
+        const at = (p: SharedPlace) => ({ left: px(p.x), top: px(p.y), width: px(p.w), height: px(p.h) });
+        for (const part of parts) {
+          const box = div({ position: "absolute", ...at((part.to ?? part.from)!) });
+          const img = (p: SharedPlace) => {
+            const i = document.createElement("img");
+            if (p.image) i.src = p.image;
+            Object.assign(i.style, { position: "absolute", inset: "0", width: "100%", height: "100%", visibility: p.image ? "visible" : "hidden" });
+            box.append(i);
+            return i;
+          };
+          if (part.from && part.to) {
+            running.push(box.animate([at(part.from), at(part.to)], options));
+            running.push(img(part.from).animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], options));
+            running.push(img(part.to).animate([{ opacity: 0 }, { opacity: 1 }], options));
+          } else running.push(img((part.to ?? part.from)!).animate([{ opacity: part.to ? 0 : 1 }, { opacity: part.to ? 1 : 0 }], options));
+          moving.append(box);
+        }
+      } else {
+        // Dissolve: the new node fades in over the old, which goes once it is halfway.
+        const old = picture(from);
+        const now = picture(next);
+        if (old) (moving.append(old), running.push(old.animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], options)));
+        if (now) (moving.append(now), running.push(now.animate([{ opacity: 0 }, { opacity: 1 }], options)));
+      }
+      holder.replaceWith(moving);
+      holder = moving;
+      const mine = running;
+      Promise.all(mine.map((a) => a.finished)).then(
+        () => mine === running && settle(next),
+        () => {},
+      );
     };
     const run = (l: Interaction, hover: boolean) => {
-      if (l.action === "swap") return swap(hover || !swapped ? (l.destination ?? null) : null);
+      if (l.action === "swap") return swap(hover || current === spot.id ? (l.destination ?? null) : null, l);
       follow(l, el, hover ? spot.id : undefined);
     };
     el.addEventListener("click", (e) => {
@@ -161,7 +228,7 @@ export function player(data: ShareData, app: HTMLElement): void {
     el.addEventListener("mouseenter", () => hovers.filter(holds).forEach((l) => run(l, true)));
     el.addEventListener("mouseleave", () => {
       for (const l of hovers) {
-        if (l.action === "swap") swap(null);
+        if (l.action === "swap") swap(null, l);
         const open = overlays.find((o) => o.hover === spot.id);
         if (l.action === "overlay" && open) open.timer = setTimeout(() => close(open.key), 120);
       }

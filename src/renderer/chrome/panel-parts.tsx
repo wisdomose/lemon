@@ -27,6 +27,7 @@ import { MENU_PANEL, MENU_ROW } from "../ui/menu.js";
 import { cx } from "../ui/kit.js";
 import { doc, edit, fontFamilies } from "../scene.js";
 import { bridge } from "../bridge.js";
+import { ApplyVariable, refName, valueAt, VariableChip, type Bind } from "./variable-bind.js";
 import { shaderUniforms, type ShaderUniform } from "../../render/shader-source.js";
 
 // Measured: 24px fields on #37373a, 6px apart; sections pad 10px above the title and 15px below.
@@ -60,6 +61,7 @@ export function NumberField({
   disabled,
   className,
   title,
+  variable,
 }: {
   lead: ReactNode;
   value: number | string;
@@ -68,6 +70,8 @@ export function NumberField({
   disabled?: boolean;
   className?: string;
   title?: string;
+  /** The property can follow a number variable (Apply variable). */
+  variable?: Omit<Bind, "type">;
 }) {
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
@@ -76,8 +80,10 @@ export function NumberField({
     if (Number.isFinite(n) && onCommit) onCommit(n);
     else setText(String(value));
   };
+  const bind = variable && !disabled ? { ...variable, type: "number" as const } : undefined;
+  if (bind && refName(bind.raw)) return <VariableChip bind={bind} lead={lead} title={title} className={className} />;
   return (
-    <label title={title} className={cx(FIELD, "focus-within:ring-1 focus-within:ring-[#3b82f6] hover:ring-1 hover:ring-input", disabled && "pointer-events-none opacity-50", className)}>
+    <label title={title} className={cx(FIELD, "group/field focus-within:ring-1 focus-within:ring-[#3b82f6] hover:ring-1 hover:ring-input", bind && "pr-0.5", disabled && "pointer-events-none opacity-50", className)}>
       <span className="flex w-3 shrink-0 justify-center text-[11px] font-semibold text-muted-foreground">{lead}</span>
       <input
         value={text}
@@ -89,13 +95,14 @@ export function NumberField({
         className="w-full min-w-0 bg-transparent outline-none"
       />
       {suffix && <span className="text-muted-foreground">{suffix}</span>}
+      {bind && <ApplyVariable bind={bind} className="hidden group-hover/field:flex data-[state=open]:flex" />}
     </label>
   );
 }
 
 export function Section({ title, action, children, last }: { title: ReactNode; action?: ReactNode; children?: ReactNode; last?: boolean }) {
   return (
-    <section className={cx("pr-[13px] pl-[15px]", children ? "pt-[10px] pb-[15px]" : "py-[9px]", !last && "border-b border-line")}>
+    <section data-section={typeof title === "string" ? title : undefined} className={cx("pr-[13px] pl-[15px]", children ? "pt-[10px] pb-[15px]" : "py-[9px]", !last && "border-b border-line")}>
       <div className="flex h-5 items-center text-[11px] font-semibold text-foreground">
         {title}
         <span className="ml-auto flex items-center text-muted-foreground">{action}</span>
@@ -270,6 +277,7 @@ export function ColourRow({
   allowGradient = false,
   pictures: source,
   bare,
+  node,
 }: {
   value: Fill;
   onChange: (c: Fill) => void;
@@ -278,6 +286,8 @@ export function ColourRow({
   pictures?: PictureSource;
   /** Just the field: no eye (an effect's colour, as in Pen's effect editor). */
   bare?: boolean;
+  /** The node it colours: a solid colour can then follow a colour variable (Apply variable). */
+  node?: string;
 }) {
   const solid = solidOf(value);
   const [text, setText] = useState(solid && !solid.startsWith("$") ? hex(toHex({ ...toHsva(solid), a: 1 })) : "");
@@ -285,11 +295,16 @@ export function ColourRow({
   const [open, setOpen] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   const isVar = !!solid?.startsWith("$");
+  const bind: Bind | undefined =
+    node && solid
+      ? { raw: solid, node, type: "color", apply: (c) => onChange(typeof value === "object" && value.type === "color" ? { ...value, color: String(c) } : String(c)) }
+      : undefined;
   const picture = typeof value === "object" && value.type === "image" ? value : undefined;
   const pictureUrl = picture?.url ? source?.url(picture.url) : undefined;
   const on = isOn(value);
+  const varColour = isVar && node ? valueAt(node, solid!.slice(1)) : undefined;
   const swatch = solid
-    ? isVar ? "transparent" : solid
+    ? isVar ? (typeof varColour === "string" ? varColour : "transparent") : solid
     : picture
       ? pictureUrl ? `center / cover url(${pictureUrl})` : "#777"
       : typeof value === "object" && value.type === "gradient"
@@ -314,6 +329,9 @@ export function ColourRow({
           <Popover.Trigger asChild>
             <button type="button" aria-label="Edit colour" className="ml-1 h-4 w-4 shrink-0 rounded-[3px] border border-input" style={{ background: swatch }} />
           </Popover.Trigger>
+          {bind && isVar ? (
+            <VariableChip bind={bind} swatch={false} className="ml-1 h-6 flex-1 bg-transparent pl-0" />
+          ) : (
           <input
             value={isVar ? solid : solid ? text : kind}
             readOnly={isVar || !solid}
@@ -327,6 +345,8 @@ export function ColourRow({
             onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
             className="ml-2 w-full min-w-0 bg-transparent outline-none"
           />
+          )}
+          {bind && !isVar && <ApplyVariable bind={bind} className="hidden group-hover:flex data-[state=open]:flex" />}
           <OpacityField value={fillOpacity(value)} onCommit={(pct) => onChange(withOpacity(value, pct))} />
         </div>
         {!bare && (
@@ -389,11 +409,14 @@ export function PaintList({
   paints,
   onChange,
   pictures,
+  node,
 }: {
   paints: Fill[];
   /** The whole list, bottom first (as the file keeps it). */
   onChange: (list: Fill[]) => void;
   pictures?: PictureSource;
+  /** The node painted: its colours can follow variables. */
+  node?: string;
 }) {
   const shown = paints.map((f, i) => ({ f, i })).reverse();
   return (
@@ -404,6 +427,7 @@ export function PaintList({
           value={f}
           allowGradient
           pictures={pictures}
+          node={node}
           onChange={(next) => onChange(paints.map((x, j) => (j === i ? next : x)))}
           onRemove={() => onChange(paints.filter((_, j) => j !== i))}
         />

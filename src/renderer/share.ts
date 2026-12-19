@@ -4,7 +4,7 @@
 // does the rest. What only Lemon can do stays still: links that set variables do nothing, browsers
 // show their address bar and shaders their first frame.
 import { toast } from "sonner";
-import { contentBox, delayed, fixedLayers, fixedTop, hotspots, interactionsOf, overlayFrames, scrollAreas, scrollOf, viewportOf } from "../doc/prototype.js";
+import { contentBox, delayed, fixedLayers, fixedTop, hotspots, interactionsOf, overlayFrames, scrollAreas, scrollOf, smartParts, viewportOf } from "../doc/prototype.js";
 import type { TreeNode } from "../doc/schema.js";
 import type { Box } from "../layout/layout.js";
 import { varsAt } from "../render/draw.js";
@@ -30,9 +30,22 @@ function base64(bytes: Uint8Array): string {
 export async function shareData(s: Scene, start: string, title: string): Promise<ShareData> {
   const frames = s.tree.children.filter((f) => f.type === "frame" && f.props.enabled !== false);
   const overlays = overlayFrames(s.tree);
-  // Swaps show other nodes (a component, a frame): each drawn on its own.
+  // Swaps show other nodes (a component, a frame), each drawn on its own; so is the node they replace
+  // (out of its screen's picture, as Present does), unless it is a whole screen. Smart animate moves
+  // their shared layers, both ways.
   const swapped = new Set<string>();
-  const walk = (n: TreeNode) => (interactionsOf(n).forEach((l) => l.action === "swap" && l.destination && swapped.add(l.destination)), n.children.forEach(walk));
+  const sources = new Set<string>();
+  const smartPairs: [string, string][] = [];
+  const top = new Set(frames.map((f) => f.id));
+  const walk = (n: TreeNode) => {
+    for (const l of interactionsOf(n)) {
+      if (l.action !== "swap" || !l.destination) continue;
+      swapped.add(l.destination);
+      if (!top.has(n.id)) sources.add(n.id);
+      if (l.transition === "smart-animate") smartPairs.push([n.id, l.destination], [l.destination, n.id]);
+    }
+    n.children.forEach(walk);
+  };
   frames.forEach(walk);
   const ids = [...frames.map((f) => f.id), ...swapped];
   const assets = await wholePictures(s.tree, ids);
@@ -55,7 +68,7 @@ export async function shareData(s: Scene, start: string, title: string): Promise
     const held = areas.flatMap((a) => a.children.map((c) => c.id));
     const skip = new Set([...cut, ...held]);
     const out: SharedLayer = {
-      image: await draw(nodes, region, transparent, [...cut, ...held]),
+      image: await draw(nodes, region, transparent, [...cut, ...held, ...sources]),
       w: region.w,
       h: region.h,
       spots: nodes.flatMap((n) => hotspots(n, s.boxes, skip, region)).map((h) => ({ id: h.id, ...h.box, links: h.links })),
@@ -104,13 +117,40 @@ export async function shareData(s: Scene, start: string, title: string): Promise
     }
   }
   const pieces: ShareData["pieces"] = {};
-  for (const id of swapped) {
+  for (const id of new Set([...swapped, ...sources])) {
     const node = findNode(s.tree, id);
     const b = s.boxes.get(id);
     const image = node && b ? await draw([node], b, true) : null;
     if (image && b) pieces[id] = { image, w: b.w, h: b.h };
   }
-  return { title, start, slides: slides(s.tree).map((f) => f.id), screens, pieces, vars: { ...s.vars } };
+  // Smart animate: each part's picture (a pair holding matched layers without them) and its place in its node.
+  const smart: ShareData["smart"] = {};
+  const parts = new Map<string, string | null>();
+  const partPicture = async (id: string, own?: boolean) => {
+    const key = `${id}|${own ? 1 : 0}`;
+    if (!parts.has(key)) {
+      const node = findNode(s.tree, id);
+      const b = s.boxes.get(id);
+      parts.set(key, node && b ? await draw([node], b, true, own ? node.children.map((c) => c.id) : []) : null);
+    }
+    return parts.get(key)!;
+  };
+  const place = async (id: string, root: string, own?: boolean) => {
+    const b = s.boxes.get(id);
+    const r = s.boxes.get(root);
+    return b && r ? { image: await partPicture(id, own), x: b.x - r.x, y: b.y - r.y, w: b.w, h: b.h } : undefined;
+  };
+  for (const [a, b] of smartPairs) {
+    const na = findNode(s.tree, a);
+    const nb = findNode(s.tree, b);
+    if (!na || !nb || smart[`${a}>${b}`]) continue;
+    const list: NonNullable<ShareData["smart"]>[string] = [];
+    for (const part of smartParts(na, nb)) {
+      list.push({ ...(part.from ? { from: await place(part.from, a, part.own) } : {}), ...(part.to ? { to: await place(part.to, b, part.own) } : {}) });
+    }
+    smart[`${a}>${b}`] = list;
+  }
+  return { title, start, slides: slides(s.tree).map((f) => f.id), screens, pieces, ...(smartPairs.length ? { smart } : {}), vars: { ...s.vars } };
 }
 
 /** The file: the data and its player, on a black page that fits the screen. */

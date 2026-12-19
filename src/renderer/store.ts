@@ -124,6 +124,8 @@ export interface EditorState {
   exportScale: number;
   exportFormat: "png" | "jpeg" | "webp" | "svg" | "pdf";
   shortcutsOpen: boolean;
+  /** The Variables panel (the rail's Variables button). */
+  variablesOpen: boolean;
   paletteOpen: boolean;
   /** The left column (panel and chat box), Ctrl+\. */
   panelOpen: boolean;
@@ -175,6 +177,7 @@ const initial: EditorState = {
   exportScale: 1,
   exportFormat: "png",
   shortcutsOpen: false,
+  variablesOpen: false,
   paletteOpen: false,
   panelOpen: true,
   sidebar: null,
