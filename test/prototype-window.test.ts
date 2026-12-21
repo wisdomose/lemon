@@ -1221,6 +1221,8 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     // A frame starts a flow from the Prototype section, by a name.
     await expect.poll(() => shown()).toBeNull();
     await select("Detail");
+    // Flows are edited in Prototype mode.
+    await page.getByRole("radio", { name: "Prototype" }).click();
     await page.locator("[data-flow]").getByText("Starts a flow").click();
     const flow = async () => {
       const node = await id("Detail");
@@ -1265,7 +1267,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
       w.lemon.scene.bridge.saveExport = async (bytes, _name, ext) => ((w.saved = { ext, text: new TextDecoder().decode(bytes) }), true);
     });
     await select("Open");
-    await page.getByRole("button", { name: "Slides" }).click();
+    await page.getByRole("tab", { name: "Slides" }).click();
     await page.locator("[data-export-pdf]").click();
     await page.getByRole("menuitem", { name: "Clickable prototype (HTML)" }).click();
     const read = () => page.evaluate(() => (window as unknown as { saved?: { ext: string; text: string } }).saved);
