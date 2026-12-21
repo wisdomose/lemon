@@ -9,17 +9,20 @@
 // open over the screen, dimming it. Frames are drawn by the same engine as the canvas, sharp at the
 // screen's pixel density, and redrawn when the document changes. A browser in a screen shows its live
 // page and can be used (its keys go to it until Escape); a shader that reads the time moves.
-import { ChevronLeft, ChevronRight, Maximize, Scaling, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Maximize, Scaling, Smartphone, Waypoints, X } from "lucide-react";
+import { DropdownMenu } from "radix-ui";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Interaction, Transition, TreeNode } from "../../doc/schema.js";
 import type { Box } from "../../layout/layout.js";
 import { findNode, picture, without } from "../../render/screenshot.js";
-import { drawNode } from "../../render/draw.js";
+import { drawNode, varsAt } from "../../render/draw.js";
 import { moves, presentShaders } from "../present-shaders.js";
-import { closeOverlay, follow, isScreen, mayRun, presentedKey, presentScene, restart, slides, stepSlide, stopPresenting, type Overlay, type Presenting } from "../present.js";
-import { smartParts } from "../../doc/prototype.js";
+import { closeOverlay, follow, isScreen, mayRun, presentedKey, presentScene, restart, slides, startPresenting, stepSlide, stopPresenting, type Overlay, type Presenting } from "../present.js";
+import { flowsOf, lookCss, plainLook, smartParts, type PlainLook } from "../../doc/prototype.js";
 import { contentBox, delayed, fixedLayers, fixedTop, hotspots, overlaySpot, scrollAreas, scrollOf, viewportOf, type Hotspot } from "../prototype.js";
-import { assets, engine } from "../scene.js";
+import { assets, doc, edit, engine } from "../scene.js";
+import { DEVICES, getDevice, setDevice, type Device } from "../../doc/store.js";
+import { DEVICE_LABELS, deviceRoom, SHAPES, type DeviceShape } from "../device.js";
 import { store, useEditor } from "../store.js";
 import { cx } from "../ui/kit.js";
 import { pageKey } from "../canvas/live-pages.js";
@@ -162,9 +165,13 @@ function Shown({ p }: { p: Presenting }) {
   const frame = s?.tree.children.find((f) => f.id === slide);
   const box = s?.boxes.get(slide);
   const all = s ? slides(s.tree) : [];
+  const flows = s ? flowsOf(s.tree) : [];
   const index = all.findIndex((f) => f.id === slide);
   const shownHeight = frame && box ? (viewportOf(frame, box) ?? box.h) : 0;
-  const scale = box ? (fit ? Math.min(screen.w / box.w, screen.h / shownHeight) : 1) : 1;
+  const kind = getDevice(doc);
+  const shape = kind === "none" ? null : SHAPES[kind];
+  const room = deviceRoom(kind);
+  const scale = box ? (fit ? Math.min((screen.w - room.w) / box.w, (screen.h - room.h) / shownHeight) : 1) : 1;
   const stage: Stage = { scale, pixels: Math.min(2, scale * screen.dpr), version: `${version}|${presentedKey()}`, flash: flash > 0, screen: device };
 
   // The frame went away (deleted, no longer top-level): back to the canvas.
@@ -185,7 +192,7 @@ function Shown({ p }: { p: Presenting }) {
     if (t.kind === "smart-animate") return void (setLeaving(null), setSmart({ from: before, to: slide, duration: t.duration }));
     setSmart(null);
     setLeaving(before);
-    const anim = animateScreen(t.kind, t.back, t.duration, device.current, () => previous.current);
+    const anim = animateScreen(t.kind, t.back, t.duration, device.current, () => previous.current, !!shape);
     const done = () => setLeaving(null);
     anim.finished.then(done, done);
     return () => anim.cancel();
@@ -213,6 +220,8 @@ function Shown({ p }: { p: Presenting }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       e.stopImmediatePropagation();
+      // A menu in the bar (flow, device) takes its own keys.
+      if ((e.target as Element | null)?.closest?.("[role=menu]")) return;
       // A page in the screen that was pressed takes the keys; Escape gives them back.
       const page = focusedPage();
       if (page) {
@@ -285,19 +294,37 @@ function Shown({ p }: { p: Presenting }) {
         }}
         className={cx("fixed inset-0 z-50 bg-black outline-none", fit ? "overflow-hidden" : "overflow-auto", !controls && "cursor-none")}
       >
-        {leaving && (
+        {leaving && !shape && (
           <div ref={previous} data-leaving className="pointer-events-none fixed inset-0 flex items-center justify-center">
             <Still id={leaving} />
           </div>
         )}
-        <div className="relative flex min-h-full min-w-full items-center justify-center" style={{ width: fit ? undefined : Math.max(w, screen.w), height: fit ? undefined : Math.max(h, screen.h) }}>
-          <div ref={device} data-frame={slide} className="relative overflow-hidden bg-black" style={{ width: w, height: h }}>
-            <div data-screen style={{ visibility: smart?.to === slide ? "hidden" : undefined }}>{frame && <FrameView key={slide} node={frame} />}</div>
-            {smart?.to === slide && <Smart key={`${smart.from}>${smart.to}`} {...smart} done={() => setSmart(null)} />}
-            {p.overlays.map((o) => (
-              <OverlayView key={o.key} overlay={o} />
-            ))}
-          </div>
+        <div className="relative flex min-h-full min-w-full items-center justify-center" style={{ width: fit ? undefined : Math.max(w + room.w, screen.w), height: fit ? undefined : Math.max(h + room.h, screen.h) }}>
+          {(() => {
+            const shown = (
+              <div ref={device} data-frame={slide} className="relative overflow-hidden bg-black" style={{ width: w, height: h }}>
+                <div data-screen style={{ visibility: smart?.to === slide ? "hidden" : undefined }}>{frame && <FrameView key={slide} node={frame} />}</div>
+                {smart?.to === slide && <Smart key={`${smart.from}>${smart.to}`} {...smart} done={() => setSmart(null)} />}
+                {p.overlays.map((o) => (
+                  <OverlayView key={o.key} overlay={o} />
+                ))}
+              </div>
+            );
+            if (!shape) return shown;
+            // In a device, screens move inside its glass.
+            return (
+              <DeviceBody kind={kind as Exclude<Device, "none">} shape={shape} w={w} h={h}>
+                <div data-glass className="absolute inset-0 overflow-hidden" style={{ borderRadius: shape.screen }}>
+                  {leaving && (
+                    <div ref={previous} data-leaving className="pointer-events-none absolute inset-0">
+                      <Still id={leaving} />
+                    </div>
+                  )}
+                  {shown}
+                </div>
+              </DeviceBody>
+            );
+          })()}
         </div>
         <div
           onClick={(e) => e.stopPropagation()}
@@ -313,7 +340,30 @@ function Shown({ p }: { p: Presenting }) {
           <BarButton label="Next slide (→)" disabled={index >= all.length - 1} onClick={() => stepSlide(1)}>
             <ChevronRight size={18} strokeWidth={1.5} />
           </BarButton>
+          {flows.length > 0 && (
+            <>
+              <span className="mx-1 h-5 w-px bg-white/15" />
+              <BarMenu
+                label="Flow"
+                icon={<Waypoints size={15} strokeWidth={1.5} />}
+                text={flows.find((f) => f.id === p.start)?.name ?? "Flows"}
+                value={p.start}
+                options={flows.map((f) => ({ value: f.id, label: f.name }))}
+                onChange={(id) => startPresenting(id)}
+                container={root}
+              />
+            </>
+          )}
           <span className="mx-1 h-5 w-px bg-white/15" />
+          <BarMenu
+            label="Device"
+            icon={<Smartphone size={15} strokeWidth={1.5} />}
+            text={kind === "none" ? "Device" : DEVICE_LABELS[kind]}
+            value={kind}
+            options={DEVICES.map((d) => ({ value: d, label: DEVICE_LABELS[d] }))}
+            onChange={(d) => edit(() => setDevice(doc, d))}
+            container={root}
+          />
           <BarButton label={fit ? "Show at 100% (F)" : "Fit to screen (F)"} onClick={toggleFit}>
             {fit ? <Scaling size={16} strokeWidth={1.5} /> : <Maximize size={16} strokeWidth={1.5} />}
           </BarButton>
@@ -714,13 +764,14 @@ const FROM: Record<Way, [number, number]> = { left: [1, 0], right: [-1, 0], up: 
  * A screen transition: the new screen (`into`) comes in over the one left (`from`, mounted by the next
  * render). "slide" moves only the new screen, "push" both; going back runs it the other way.
  */
-function animateScreen(kind: Transition, back: boolean, duration: number, into: HTMLElement, from: () => HTMLElement | null): Animation {
+function animateScreen(kind: Transition, back: boolean, duration: number, into: HTMLElement, from: () => HTMLElement | null, inDevice = false): Animation {
   const options: KeyframeAnimationOptions = { duration, easing: EASE };
   if (kind === "dissolve" || kind === "instant" || kind === "smart-animate") return into.animate([{ opacity: 0 }, { opacity: 1 }], { ...options, duration: kind === "instant" ? 0 : duration });
   const [type, way] = kind.split("-") as ["slide" | "push", Way];
   let [dx, dy] = FROM[way];
   if (back) [dx, dy] = [-dx, -dy];
-  const at = (x: number, y: number) => ({ transform: `translate(${x * 100}vw, ${y * 100}vh)` });
+  // Across the window, or across the device's glass (the screen's own size).
+  const at = (x: number, y: number) => ({ transform: inDevice ? `translate(${x * 100}%, ${y * 100}%)` : `translate(${x * 100}vw, ${y * 100}vh)` });
   const anim = into.animate([at(dx, dy), at(0, 0)], options);
   if (type === "push") requestAnimationFrame(() => from()?.animate([at(0, 0), at(-dx, -dy)], { ...options, fill: "forwards" }));
   return anim;
@@ -738,6 +789,16 @@ function Smart({ from, to, duration, done, clip = true }: { from: string; to: st
   const a = s && findNode(s.tree, from);
   const b = s && findNode(s.tree, to);
   const parts = a && b ? smartParts(a, b) : [];
+  // Plain shapes on both sides change colour, corners and opacity smoothly (no pictures to fade).
+  const lookOf = (id: string, own?: boolean): PlainLook | null => {
+    const n = s && findNode(s.tree, id);
+    return n && s ? plainLook(n, varsAt(s.tree, id, s.vars), own) : null;
+  };
+  const looks = parts.map((part) => {
+    if (!part.from || !part.to) return null;
+    const [x, y] = [lookOf(part.from, part.own), lookOf(part.to, part.own)];
+    return x && y ? ([x, y] as const) : null;
+  });
   const els = useRef<(HTMLDivElement | null)[]>([]);
   const finish = useRef(done);
   finish.current = done;
@@ -749,7 +810,9 @@ function Smart({ from, to, duration, done, clip = true }: { from: string; to: st
       const el = els.current[i];
       if (!el) return;
       const [was, now] = [part.from && place(part.from, from), part.to && place(part.to, to)];
-      if (was && now) {
+      const look = looks[i];
+      if (was && now && look) anims.push(el.animate([{ ...was, ...lookCss(look[0], scale) }, { ...now, ...lookCss(look[1], scale) }], options));
+      else if (was && now) {
         anims.push(el.animate([was, now], options));
         const [old, next] = el.children as unknown as [HTMLElement, HTMLElement];
         // The old picture stays until halfway, under the new one fading in: no dip as they cross.
@@ -790,10 +853,11 @@ function Smart({ from, to, duration, done, clip = true }: { from: string; to: st
           key={`${part.from ?? ""}>${part.to ?? ""}`}
           ref={(el) => void (els.current[i] = el)}
           data-smart-part={`${part.from ?? ""}>${part.to ?? ""}`}
+          data-smart-look={looks[i] ? "" : undefined}
           className="absolute"
-          style={part.to ? place(part.to, to) : place(part.from!, from)}
+          style={looks[i] ? { ...place(part.from!, from), ...lookCss(looks[i]![0], scale) } : part.to ? place(part.to, to) : place(part.from!, from)}
         >
-          {part.from && part.to ? (
+          {looks[i] ? null : part.from && part.to ? (
             <>
               {img(pic(part.from, part.own), "from")}
               {img(pic(part.to, part.own), "to")}
@@ -818,6 +882,87 @@ function animateOverlay(kind: Transition, duration: number, el: HTMLElement): vo
 
 function toggleFit() {
   store.set((s) => (s.presenting ? { presenting: { ...s.presenting, fit: !s.presenting.fit, transition: undefined } } : {}));
+}
+
+/** The device around the screen (w × h on screen): its body behind, its marks (a phone's island, a laptop's base, a window's buttons). */
+function DeviceBody({ kind, shape, w, h, children }: { kind: Exclude<Device, "none">; shape: DeviceShape; w: number; h: number; children: ReactNode }) {
+  const base = 14;
+  return (
+    <div data-device={kind} className="relative shrink-0" style={{ width: w, height: h }}>
+      <div
+        className="pointer-events-none absolute"
+        style={{
+          left: -shape.side,
+          right: -shape.side,
+          top: -shape.top,
+          bottom: -(kind === "laptop" ? shape.bottom - base : shape.bottom),
+          borderRadius: kind === "browser" ? `${shape.body}px ${shape.body}px 0 0` : shape.body,
+          background: kind === "browser" ? "#2b2c30" : "#0b0b0c",
+          boxShadow: "0 0 0 1px rgba(255,255,255,0.14), 0 24px 80px rgba(0,0,0,0.55)",
+        }}
+      />
+      {kind === "browser" && (
+        <div className="pointer-events-none absolute flex items-center gap-2" style={{ left: 14, top: -shape.top, height: shape.top }}>
+          {["#ff5f57", "#febc2e", "#28c840"].map((c) => (
+            <span key={c} className="h-3 w-3 rounded-full" style={{ background: c }} />
+          ))}
+        </div>
+      )}
+      {kind === "laptop" && (
+        <div
+          className="pointer-events-none absolute"
+          style={{ left: -shape.side - 56, right: -shape.side - 56, top: h + shape.bottom - base, height: base, borderRadius: "2px 2px 14px 14px", background: "linear-gradient(#d4d6db, #8f9299)" }}
+        >
+          <span className="absolute top-0 left-1/2 h-[5px] w-[96px] -translate-x-1/2 rounded-b-[6px] bg-[#a3a6ad]" />
+        </div>
+      )}
+      {children}
+      {kind === "phone" && <span className="pointer-events-none absolute top-[10px] left-1/2 z-10 h-[28px] w-[96px] -translate-x-1/2 rounded-full bg-black" />}
+    </div>
+  );
+}
+
+/** A choice in the bar (the flow, the device), its menu inside the presentation (which may be full screen). */
+function BarMenu<T extends string>({
+  label,
+  icon,
+  text,
+  value,
+  options,
+  onChange,
+  container,
+}: {
+  label: string;
+  icon: ReactNode;
+  text: string;
+  value: T | undefined;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+  container: RefObject<HTMLElement | null>;
+}) {
+  // Controlled, so opening renders again and finds the presentation (there on the first render only after it).
+  const [open, setOpen] = useState(false);
+  return (
+    <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
+      <DropdownMenu.Trigger asChild>
+        <button type="button" title={label} aria-label={label} className="flex h-8 max-w-[180px] items-center gap-1.5 rounded-full px-2.5 hover:bg-white/10 data-[state=open]:bg-white/10">
+          {icon}
+          <span className="truncate">{text}</span>
+          <ChevronDown size={12} strokeWidth={1.5} className="shrink-0 text-white/60" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal container={container.current}>
+        <DropdownMenu.Content side="top" sideOffset={8} onClick={(e) => e.stopPropagation()} className="z-[60] min-w-[160px] rounded-[10px] border border-white/10 bg-[#1e1f22] p-1 text-[13px] text-white/90 shadow-lg">
+          {options.map((o) => (
+            <DropdownMenu.Item key={o.value} onSelect={() => onChange(o.value)} className="flex h-8 cursor-default items-center gap-2 rounded-[6px] px-2.5 outline-none data-[highlighted]:bg-white/10">
+              <span className="flex-1 truncate">{o.label}</span>
+              {o.value === value && <Check size={14} strokeWidth={1.5} />}
+            </DropdownMenu.Item>
+          ))}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
 }
 
 function BarButton({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick: () => void; children: ReactNode }) {

@@ -12,6 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { ROOT_ID } from "../src/doc/schema.js";
 import { insert, setVariables, update } from "../src/doc/store.js";
+import { pdfText } from "./pdf-text.js";
 
 // Playwright isn't a dependency (CI has no browser): the little of its API used here.
 type Box = { x: number; y: number; width: number; height: number };
@@ -27,11 +28,13 @@ interface Locator {
   first(): Locator;
   last(): Locator;
   inputValue(): Promise<string>;
+  selectOption(value: string): Promise<unknown>;
   evaluateAll<R>(fn: (els: Element[]) => R): Promise<R>;
   getByRole(role: string, options: { name: string; exact?: boolean }): Locator;
   getByText(text: string, options?: { exact?: boolean }): Locator;
   fill(value: string): Promise<void>;
   press(key: string): Promise<void>;
+  isVisible(): Promise<boolean>;
 }
 interface Page {
   goto(url: string): Promise<unknown>;
@@ -95,9 +98,9 @@ function app(): Uint8Array {
     add(parent, { type: "rectangle", name, x, y, width: w, height: h, cornerRadius: 8, fill: "#444444", interactions });
 
   const splash = frame("Splash", 0, 390, 844);
-  const home = frame("Home", 500, 390, 844);
+  const home = frame("Home", 500, 390, 844, { flow: "Onboarding" });
   const detail = frame("Detail", 1000, 390, 844, { fill: "#1f6feb" });
-  const feed = frame("Feed", 1500, 390, 2000, { viewportHeight: 844 });
+  const feed = frame("Feed", 1500, 390, 2000, { viewportHeight: 844, flow: "Browse" });
   const menu = frame("Menu", 2000, 200, 240, { fill: "#222222" });
   const sheet = frame("Sheet", 2300, 390, 300, { fill: "#f0b429" });
   const modal = frame("Modal", 2800, 300, 200, { fill: "#eeeeee" });
@@ -120,7 +123,8 @@ function app(): Uint8Array {
   // (A group: a top-level frame would be a slide.)
   const morphOn = add(ROOT_ID, { type: "group", name: "Morph on", reusable: true, x: 4000, y: 200 });
   add(morphOn, { type: "rectangle", name: "Pill", x: 0, y: 0, width: 160, height: 44, fill: "#dddddd" });
-  add(morphOn, { type: "rectangle", name: "Dot", x: 120, y: 4, width: 36, height: 36, fill: "#1f6feb" });
+  // The dot ends red and round: Smart animate changes its colour and corners as it moves.
+  add(morphOn, { type: "rectangle", name: "Dot", x: 120, y: 4, width: 36, height: 36, fill: "#e5534b", cornerRadius: 18 });
 
   doc.transact(() => {
     add(detail, { type: "browser", name: "Web", x: 20, y: 300, width: 350, height: 300, url: "https://example.org" });
@@ -339,8 +343,10 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect(m.y).toBeCloseTo(b.y + b.height, 0);
     // Not dimmed: the backdrop is clear.
     expect(await page.locator("[data-backdrop]").getAttribute("class")).not.toMatch(/bg-black/);
+    // A press on an empty part of the screen (clear of the bar at the bottom).
     const device = (await page.locator("[data-frame]").boundingBox())!;
-    await page.mouse.click(device.x + 40, device.y + device.height - 40);
+    const k = device.height / 844;
+    await page.mouse.click(device.x + 30 * k, device.y + 250 * k);
     await until({ overlays: [] });
     // A press outside the screen closes it too.
     await button.click();
@@ -447,6 +453,16 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     const at = ((await dot.boundingBox())!.x - start.x) / k;
     expect(at).toBeGreaterThan(10);
     expect(at).toBeLessThan(115);
+    // A plain shape: no pictures, its colour part way from blue to red, its corners part way round.
+    expect(await dot.getAttribute("data-smart-look")).toBe("");
+    const look = await dot.evaluate((e) => ({ bg: getComputedStyle(e).backgroundColor, r: parseFloat(getComputedStyle(e).borderTopLeftRadius), imgs: e.querySelectorAll("img").length }));
+    expect(look.imgs).toBe(0);
+    const [r, , b] = look.bg.match(/[\d.]+/g)!.map(Number);
+    expect(r).toBeGreaterThan(0x1f + 10);
+    expect(r).toBeLessThan(0xe5 - 10);
+    expect(b).toBeLessThan(0xeb - 10);
+    expect(look.r / k).toBeGreaterThan(1);
+    expect(look.r / k).toBeLessThan(17);
     // It ends as the node swapped in, and back again on a second press.
     await expect.poll(() => morph.locator("[data-smart]").count(), { timeout: 4000 }).toBe(0);
     expect(await morph.locator("img").count()).toBe(1);
@@ -786,7 +802,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect(saved.ext).toBe("html");
     const file = join(dirname(DOC), "prototype-window.html");
     writeFileSync(file, saved.text);
-    const ids = Object.fromEntries(await Promise.all(["Home", "Detail", "Feed", "Sheet", "Like", "Like on", "Fade", "Fade on", "Morph", "Morph on", "Open", "Sheet button", "Feed button", "Carousel", "Plain", "Go if liked"].map(async (n) => [n, await id(n)] as const)));
+    const ids = Object.fromEntries(await Promise.all(["Home", "Detail", "Feed", "Sheet", "Like", "Like on", "Fade", "Fade on", "Morph", "Morph on", "Smart button", "Open", "Sheet button", "Feed button", "Carousel", "Plain", "Go if liked", "Heart", "Dim box", "Pulse", "Web", "Like toggle", "Brighter"].map(async (n) => [n, await id(n)] as const)));
 
     // A page of its own: no Lemon, no server.
     const shared = await browser.newPage({ viewport: { width: 1000, height: 800 } });
@@ -797,6 +813,16 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     const hot = (name: string) => shared.locator(`[data-frame="${ids.Home}"] [data-hotspot="${ids[name]}"]`);
     // It starts where the selection is, fitted to the window.
     await expect.poll(frame).toBe(ids.Home);
+    // The flows, in a menu: one starts there.
+    expect(await shared.locator("[data-flows] option").evaluateAll((els) => els.map((e) => e.textContent))).toEqual(["Onboarding", "Browse"]);
+    // Smart animate between screens: the hero (a plain shape) changes its size and look on the way.
+    await hot("Smart button").click();
+    await expect.poll(() => shared.locator("[data-smart] [data-smart-look]").count()).toBeGreaterThan(0);
+    await expect.poll(() => shared.locator("[data-smart]").count(), { timeout: 4000 }).toBe(0);
+    expect(await frame()).toBe(ids.Detail);
+    await shared.keyboard.press("Backspace");
+    await expect.poll(frame).toBe(ids.Home);
+    await expect.poll(() => shared.locator("[data-smart]").count(), { timeout: 4000 }).toBe(0);
     const box = (await shared.locator("[data-frame]").boundingBox())!;
     expect(Math.round(box.height)).toBe(800);
     // A press on nothing flashes what can be pressed.
@@ -822,6 +848,8 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await hot("Morph").click();
     // The node, its pill and its dot: matched, they move as parts.
     expect(await hot("Morph").locator("[data-swap-moving='smart-animate'] > div").count()).toBe(3);
+    // The pill and the dot are plain shapes: they change their look instead of fading pictures.
+    expect(await hot("Morph").locator("[data-swap-moving='smart-animate'] > [data-smart-look]").count()).toBe(2);
     await expect.poll(() => hot("Morph").locator("[data-swap-moving]").count(), { timeout: 4000 }).toBe(0);
     expect(await hot("Morph").locator("img").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.swapPicture))).toEqual([ids["Morph on"]]);
     // A carousel that scrolls sideways.
@@ -831,7 +859,17 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await hot("Open").click();
     await expect.poll(() => shared.locator("[data-frame]").count()).toBe(1);
     await expect.poll(frame).toBe(ids.Detail);
+    // A browser loads its page, at its own size.
+    const web = shared.locator(`[data-frame="${ids.Detail}"] [data-page="${ids.Web}"] iframe`);
+    expect(await web.getAttribute("src")).toBe("https://example.org");
+    const webBox = (await shared.locator(`[data-page="${ids.Web}"]`).boundingBox())!;
+    expect(Math.round(webBox.width / webBox.height * 100)).toBe(Math.round(350 / 300 * 100));
     await shared.keyboard.press("Backspace");
+    await expect.poll(frame).toBe(ids.Home);
+    // Another flow; R goes back to where it starts.
+    await shared.locator("[data-flows]").selectOption(ids.Feed!);
+    await expect.poll(frame).toBe(ids.Feed);
+    await shared.locator("[data-flows]").selectOption(ids.Home!);
     await expect.poll(frame).toBe(ids.Home);
     // A frame that scrolls under its fixed header.
     await shared.locator(`[data-frame="${ids.Home}"] [data-hotspot="${ids["Feed button"]}"]`).click();
@@ -845,6 +883,30 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await shared.locator(`[data-hotspot="${ids["Go if liked"]}"]`).click();
     await shared.waitForTimeout(200);
     expect(await frame()).toBe(ids.Plain);
+    // A shader that moves with time runs.
+    const frames = () => shared.locator(`[data-shader="${ids.Pulse}"]`).evaluate((e) => Number((e as HTMLElement).dataset.frames ?? 0));
+    const first = await frames();
+    await expect.poll(frames).toBeGreaterThan(first + 2);
+    expect(await shared.locator(`[data-shader="${ids.Pulse}"]`).isVisible()).toBe(true);
+    // Links that set variables: the heart shows once liked, the box gets darker, and the link waiting
+    // on "liked" now goes.
+    const heart = shared.locator(`[data-follows="${ids.Heart}"]`);
+    const dim = shared.locator(`[data-follows="${ids["Dim box"]}"]`);
+    expect(await heart.isVisible()).toBe(false);
+    expect(Number(await dim.evaluate((e) => getComputedStyle(e).opacity))).toBeCloseTo(0.2);
+    await shared.locator(`[data-hotspot="${ids["Like toggle"]}"]`).click();
+    await expect.poll(() => heart.isVisible()).toBe(true);
+    await shared.locator(`[data-hotspot="${ids.Brighter}"]`).click();
+    await expect.poll(() => dim.evaluate((e) => Number(getComputedStyle(e).opacity))).toBeCloseTo(0.6);
+    // R starts again, variables and all.
+    await shared.keyboard.press("r");
+    await expect.poll(frame).toBe(ids.Home);
+    await shared.keyboard.press("End");
+    await expect.poll(frame).toBe(ids.Plain);
+    expect(await shared.locator(`[data-follows="${ids.Heart}"]`).isVisible()).toBe(false);
+    await shared.locator(`[data-hotspot="${ids["Like toggle"]}"]`).click();
+    await shared.locator(`[data-hotspot="${ids["Go if liked"]}"]`).click();
+    await expect.poll(frame).toBe(ids.Detail);
     expect(errors).toEqual([]);
     await shared.close();
   });
@@ -880,6 +942,9 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect([...text.matchAll(/\/MediaBox \[[^\]]*\]/g)].map((m) => m[0])).toEqual(expected);
     expect(text.match(/\/Filter \/DCTDecode/g)).toHaveLength(expected.length);
     expect(text.split("stream\n\xff\xd8").length - 1).toBe(expected.length);
+    // Its text lies unseen over the pictures, so it can be selected and searched: the browser's address
+    // (wrapped as drawn) and a caption.
+    expect(pdfText(pdf).flat()).toEqual(expect.arrayContaining(["examp", "le.org", "Plain"]));
   });
 
   it("edits links and scrolling in the Properties panel", async () => {
@@ -1086,6 +1151,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
         vars.set("size", { type: "number", value: 200 });
         vars.set("label", { type: "string", value: "Hello there" });
         vars.set("serif", { type: "string", value: "Georgia" });
+        vars.set("heavy", { type: "number", value: 700 });
         // Reads as text in a text's content ("$4u"), so it isn't offered for it.
         vars.set("4u", { type: "string", value: "four" });
       });
@@ -1101,6 +1167,10 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(async () => (await props("Hero")).width).toBe("$size");
     await expect.poll(() => width("Hero")).toBe(200);
     expect(await section("Layout").locator('[data-variable-chip="size"]').count()).toBe(1);
+    // With a node that doesn't follow it also selected, the field doesn't claim it does.
+    const [hero, smart] = [await id("Hero"), await id("Smart button")];
+    await page.evaluate(async (sel: string[]) => (window as unknown as W).lemon.store.store.set({ selection: sel }), [smart, hero]);
+    await expect.poll(() => section("Layout").locator('[data-variable-chip="size"]').count()).toBe(0);
     // The text follows "label", and is as wide as "Hello there" (wider than "Plain").
     await select("Caption");
     const before = await width("Caption");
@@ -1115,6 +1185,12 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await section("Typography").getByRole("button", { name: "Apply variable to the font" }).click();
     await pick("serif");
     await expect.poll(async () => (await props("Caption")).fontFamily).toBe("$serif");
+    // The weight follows "heavy".
+    await section("Typography").locator("[data-weight-row]").hover();
+    await section("Typography").getByRole("button", { name: "Apply variable to the weight" }).click();
+    await pick("heavy");
+    await expect.poll(async () => (await props("Caption")).fontWeight).toBe("$heavy");
+    await expect.poll(() => section("Typography").locator('[data-variable-chip="heavy"]').count()).toBe(1);
     // Detached, the text keeps what it said.
     const chip = section("Typography").locator('[data-variable-chip="label"]');
     await chip.hover();
@@ -1122,5 +1198,90 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(async () => (await props("Caption")).content).toBe("Hello there");
     const box = (await page.locator("[data-props]").boundingBox())!;
     writeFileSync(join(here, ".cache", "text-variables.png"), await page.screenshot({ clip: { x: box.x, y: box.y, width: box.width, height: Math.min(box.height, 760) } }));
+  });
+
+  it("presents a flow from the top bar or the bar in Present, and R goes back to where it starts", async () => {
+    // The top bar's menu beside Present lists the flows.
+    await page.getByRole("button", { name: "Present a flow" }).click();
+    expect(await page.getByRole("menuitem").evaluateAll((els) => els.map((e) => e.textContent))).toEqual(["From the selectionCtrl↵", "Onboarding", "Browse"]);
+    await page.getByRole("menuitem", { name: "Browse" }).click();
+    await until({ slide: "Feed" });
+    // The bar in Present switches flows.
+    await page.mouse.move(700, 450);
+    await page.getByRole("button", { name: "Flow", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Onboarding" }).click();
+    await until({ slide: "Home", history: [] });
+    await (await spot("Open")).click();
+    await until({ slide: "Detail" });
+    await page.keyboard.press("r");
+    await until({ slide: "Home", history: [] });
+    await page.keyboard.press("Escape");
+    // A frame starts a flow from the Prototype section, by a name.
+    await expect.poll(() => shown()).toBeNull();
+    await select("Detail");
+    await page.locator("[data-flow]").getByText("Starts a flow").click();
+    const flow = async () => {
+      const node = await id("Detail");
+      return page.evaluate(async (node: string) => (window as unknown as W).lemon.scene.currentScene()!.tree.children.find((f) => f.id === node)!.props.flow, node);
+    };
+    await expect.poll(flow).toBe("Flow 3");
+    const name = page.getByRole("textbox", { name: "Flow name" });
+    await name.fill("Checkout");
+    await name.press("Enter");
+    await expect.poll(flow).toBe("Checkout");
+    await page.locator("[data-flow]").getByText("Starts a flow").click();
+    await expect.poll(flow).toBeUndefined();
+  });
+
+  it("shows the prototype in a device, screens moving inside it, in Present and in a shared file", async () => {
+    await present("Home");
+    const frameWidth = async () => (await page.locator("[data-frame]").last().boundingBox())!.width;
+    const plain = await frameWidth();
+    await page.mouse.move(700, 450);
+    await page.getByRole("button", { name: "Device", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Phone" }).click();
+    await expect.poll(() => page.locator("[data-device='phone'] [data-glass] [data-frame]").count()).toBe(1);
+    expect(await page.evaluate(() => (window as unknown as W).lemon.scene.doc.getMap("meta").get("device"))).toBe("phone");
+    // The phone takes room: the screen is smaller, and its glass is rounded.
+    expect(await frameWidth()).toBeLessThan(plain);
+    expect(await page.locator("[data-glass]").evaluate((e) => getComputedStyle(e).borderRadius)).toBe("42px");
+    // A slide moves the screen across the glass (its own width), not across the window.
+    await (await spot("Open")).click();
+    await page.waitForTimeout(120);
+    const moving = await page.locator("[data-glass] [data-frame]").last().evaluate((e) => {
+      const m = new DOMMatrix(getComputedStyle(e).transform);
+      return { x: m.m41, w: e.getBoundingClientRect().width };
+    });
+    expect(moving.x).toBeGreaterThan(0);
+    expect(moving.x).toBeLessThan(moving.w);
+    await until({ slide: "Detail" });
+    await page.keyboard.press("Escape");
+    await expect.poll(() => shown()).toBeNull();
+    // A shared file shows it in the phone too.
+    await page.evaluate(() => {
+      const w = window as unknown as W & { saved?: { ext: string; text: string } };
+      w.lemon.scene.bridge.saveExport = async (bytes, _name, ext) => ((w.saved = { ext, text: new TextDecoder().decode(bytes) }), true);
+    });
+    await select("Open");
+    await page.getByRole("button", { name: "Slides" }).click();
+    await page.locator("[data-export-pdf]").click();
+    await page.getByRole("menuitem", { name: "Clickable prototype (HTML)" }).click();
+    const read = () => page.evaluate(() => (window as unknown as { saved?: { ext: string; text: string } }).saved);
+    await expect.poll(read, { timeout: 30000 }).toBeTruthy();
+    const file = join(dirname(DOC), "prototype-device.html");
+    writeFileSync(file, (await read())!.text);
+    const shared = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const errors: string[] = [];
+    shared.on("pageerror", (e) => errors.push(String(e)));
+    await shared.goto(`file://${file.replace(/\\/g, "/").replace(/^\/?/, "/")}`);
+    await expect.poll(() => shared.locator("[data-glass] [data-frame]").count()).toBe(1);
+    expect(await shared.locator("[data-device='phone']").count()).toBe(1);
+    const glass = (await shared.locator("[data-glass]").boundingBox())!;
+    // Room for the phone around it: 12px of body and a margin, within the window.
+    expect(glass.y).toBeGreaterThanOrEqual(12);
+    expect(glass.y + glass.height).toBeLessThanOrEqual(800 - 12);
+    writeFileSync(join(here, ".cache", "device-shared.png"), await shared.screenshot({ clip: { x: 0, y: 0, width: 1000, height: 800 } }));
+    await shared.close();
+    expect(errors).toEqual([]);
   });
 });

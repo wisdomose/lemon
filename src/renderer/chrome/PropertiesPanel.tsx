@@ -119,7 +119,13 @@ const shown = (v: unknown, fallback: number | string = 0): number | string => (t
 const unit = (v: number | string, u: string) => (typeof v === "number" ? `${v}${u}` : v);
 
 /** A property that can follow a number variable (Apply variable), set on every selected node. */
-const numberBind = (node: TreeNode, ids: string[], key: keyof NodeProps) => ({ raw: node.props[key], node: node.id, apply: (v: unknown) => set(ids, { [key]: v } as never) });
+const numberBind = (node: TreeNode, ids: string[], key: keyof NodeProps) => ({ raw: sharedRaw(node, ids, key), node: node.id, apply: (v: unknown) => set(ids, { [key]: v } as never) });
+
+/** A property as the file has it, when every selected node has the same (else nothing: a field shows "Mixed", not one node's variable). */
+function sharedRaw(node: TreeNode, ids: string[], key: keyof NodeProps): unknown {
+  const raw = node.props[key];
+  return ids.every((id) => id === node.id || JSON.stringify(store.propsOf(doc, id)[key]) === JSON.stringify(raw)) ? raw : undefined;
+}
 
 /** Padding as [top, right, bottom, left]. */
 function sides(p: Padding | undefined): [unknown, unknown, unknown, unknown] {
@@ -506,8 +512,8 @@ export function PropertiesPanel() {
 /** Showing or hiding the node: the eye, or the boolean variable it follows (Apply variable beside it). */
 function Visibility({ node, ids }: { node: TreeNode; ids: string[] }) {
   const p = node.props;
-  const bind: Bind = { raw: p.enabled, node: node.id, type: "boolean", apply: (v) => set(ids, { enabled: v === true ? null : v } as never) };
-  if (refName(p.enabled)) return <VariableChip bind={bind} title="Visible while" className="h-5 max-w-[130px] bg-transparent pl-0 font-normal" />;
+  const bind: Bind = { raw: sharedRaw(node, ids, "enabled"), node: node.id, type: "boolean", apply: (v) => set(ids, { enabled: v === true ? null : v } as never) };
+  if (refName(bind.raw)) return <VariableChip bind={bind} title="Visible while" className="h-5 max-w-[130px] bg-transparent pl-0 font-normal" />;
   return (
     <span className="group/vis flex items-center gap-1">
       <ApplyVariable bind={bind} className="opacity-0 group-hover/vis:opacity-100 focus-visible:opacity-100" />
@@ -798,7 +804,9 @@ function Stroke({ node, ids }: { node: TreeNode; ids: string[] }) {
 function Typography({ node, ids }: { node: TreeNode; ids: string[] }) {
   const p = node.props;
   const family = typeof p.fontFamily === "string" ? p.fontFamily : "Inter";
-  const stringBind = (key: "fontFamily" | "content"): Bind => ({ raw: p[key], node: node.id, type: "string", apply: (v) => set(ids, { [key]: String(v) } as never) });
+  const stringBind = (key: "fontFamily" | "content"): Bind => ({ raw: sharedRaw(node, ids, key), node: node.id, type: "string", apply: (v) => set(ids, { [key]: String(v) } as never) });
+  // A weight variable is a number (600); detached, it is written as the file writes weights ("600").
+  const weightBind: Bind = { raw: sharedRaw(node, ids, "fontWeight"), node: node.id, type: "number", apply: (v) => set(ids, { fontWeight: String(v) } as never) };
   const familyBind = stringBind("fontFamily");
   const contentBind = stringBind("content");
   const italic = p.fontStyle === "italic";
@@ -815,10 +823,10 @@ function Typography({ node, ids }: { node: TreeNode; ids: string[] }) {
     <Section
       title="Typography"
       // The text itself can follow a string variable (a label written once, used everywhere).
-      action={!refName(p.content) && <ApplyVariable bind={contentBind} label="Apply variable to the text" />}
+      action={!refName(contentBind.raw) && <ApplyVariable bind={contentBind} label="Apply variable to the text" />}
     >
-      {refName(p.content) && <VariableChip bind={contentBind} lead="T" title="Text" />}
-      {refName(p.fontFamily) ? (
+      {refName(contentBind.raw) && <VariableChip bind={contentBind} lead="T" title="Text" />}
+      {refName(familyBind.raw) ? (
         <VariableChip bind={familyBind} lead="F" title="Font" />
       ) : (
         <div data-font-row className="group/font flex items-center gap-1 [&>*:first-child]:min-w-0 [&>*:first-child]:flex-1">
@@ -827,7 +835,14 @@ function Typography({ node, ids }: { node: TreeNode; ids: string[] }) {
         </div>
       )}
       <div className="grid grid-cols-2 gap-[6px]">
-        <Dropdown value={current} options={options} onChange={(s) => set(ids, { fontWeight: String(parseInt(s, 10)), fontStyle: s.endsWith("i") ? "italic" : null } as never)} />
+        {refName(weightBind.raw) ? (
+          <VariableChip bind={weightBind} lead="B" title="Weight" />
+        ) : (
+          <div data-weight-row className="group/weight flex min-w-0 items-center gap-1 [&>*:first-child]:min-w-0 [&>*:first-child]:flex-1">
+            <Dropdown value={current} options={options} onChange={(s) => set(ids, { fontWeight: String(parseInt(s, 10)), fontStyle: s.endsWith("i") ? "italic" : null } as never)} />
+            <ApplyVariable bind={weightBind} label="Apply variable to the weight" className="hidden group-hover/weight:flex data-[state=open]:flex" />
+          </div>
+        )}
         <NumberField lead="Aa" title="Font size" value={shown(p.fontSize, 14)} onCommit={(fontSize) => set(ids, { fontSize: Math.max(1, fontSize) })} variable={numberBind(node, ids, "fontSize")} />
         <Label>Line height</Label>
         <Label>Letter spacing</Label>

@@ -21,6 +21,35 @@ export interface SharedLayer {
   h: number;
   spots: SharedSpot[];
   areas: SharedArea[];
+  /** Nodes shown or faded by variables links set, each drawn on its own. */
+  floats?: SharedFloat[];
+  /** Browsers showing a page: the page itself, live. */
+  pages?: { id: string; url: string; x: number; y: number; w: number; h: number }[];
+  /** Shader fills that read the time, run here. */
+  shaders?: SharedShader[];
+}
+export interface SharedFloat {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  image: string;
+  /** Shown while this variable is true. */
+  show?: string;
+  /** As opaque as this variable. */
+  fade?: string;
+}
+export interface SharedShader {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Ready for WebGL 1.0 (render/shader-source's webglSource). */
+  source: string;
+  uniforms: { name: string; type: string; bound?: string; value?: number[] }[];
+  radius: number[] | "round";
 }
 export interface SharedArea {
   id: string;
@@ -51,6 +80,12 @@ export interface SharedPlace {
   w: number;
   h: number;
 }
+/** A plain shape's look, changed smoothly by Smart animate: its colour (CSS), corners (or round) and opacity. */
+export interface SharedLook {
+  color: string;
+  radius: number[] | "round";
+  opacity: number;
+}
 export interface ShareData {
   title: string;
   start: string;
@@ -59,7 +94,11 @@ export interface ShareData {
   /** What swaps show, and the nodes they replace, by node. */
   pieces: Record<string, { image: string; w: number; h: number }>;
   /** Smart-animated swaps ("from>to"): the layers moving, bottom first, each where it starts and ends (in its node). */
-  smart?: Record<string, { from?: SharedPlace; to?: SharedPlace }[]>;
+  smart?: Record<string, { from?: SharedPlace; to?: SharedPlace; look?: { from: SharedLook; to: SharedLook } }[]>;
+  /** The device it is shown in (as Present shows it): its kind and the room it takes around the screen, in the window's pixels. */
+  device?: { kind: string; side: number; top: number; bottom: number; body: number; screen: number };
+  /** Where the prototype's flows start, by name (a menu offers them when there are any). */
+  flows?: { id: string; name: string }[];
   /** The variables' values, for links that run only when one has a value. */
   vars: Record<string, VariableValue>;
 }
@@ -69,11 +108,15 @@ export function player(data: ShareData, app: HTMLElement): void {
   const FROM: Record<string, [number, number]> = { left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1] };
   type Open = { key: number; frame: string; els: HTMLElement[]; hover?: string; closeOutside: boolean; timer?: ReturnType<typeof setTimeout> };
   let slide = data.start;
+  /** Where R goes back to: the start, or the flow chosen. */
+  let begin = data.start;
   let history: string[] = [];
   let overlays: Open[] = [];
   let keys = 0;
   let k = 1;
   let device: HTMLElement | null = null;
+  /** The screen on show (a move from it can smart-animate). */
+  let shownSlide: string | null = null;
   let delayTimer: ReturnType<typeof setTimeout> | undefined;
   const scrolled: Record<string, { left: number; top: number }> = {};
 
@@ -86,6 +129,89 @@ export function player(data: ShareData, app: HTMLElement): void {
   };
   const px = (n: number) => `${n * k}px`;
   const shownHeight = (s: SharedScreen) => s.viewport ?? s.h;
+
+  // Variables as links set them (as Present keeps them): what follows them shows, hides or fades.
+  const startVars = { ...data.vars };
+  const followers = new Set<{ el: HTMLElement; show?: string; fade?: string }>();
+  function refresh() {
+    for (const f of followers) {
+      if (f.show) f.el.style.display = data.vars[f.show] === true || data.vars[f.show] === "true" ? "" : "none";
+      if (f.fade) f.el.style.opacity = String(Math.max(0, Math.min(1, Number(data.vars[f.fade]) || 0)));
+    }
+  }
+  function setVariable(l: Interaction) {
+    if (!l.variable) return;
+    const now = data.vars[l.variable];
+    const next = typeof l.add === "number" ? (typeof now === "number" ? now : Number(now) || 0) + l.add : l.value !== undefined ? l.value : typeof now === "boolean" ? !now : undefined;
+    if (next === undefined) return;
+    data.vars[l.variable] = next;
+    // What left the page is let go.
+    for (const f of followers) if (!f.el.isConnected) followers.delete(f);
+    refresh();
+  }
+  function resetVariables() {
+    data.vars = { ...startVars };
+    followers.clear();
+  }
+
+  /** Runs a shader that reads the time on `canvas`, every frame while it is on the page. */
+  function runShader(canvas: HTMLCanvasElement, sh: SharedShader) {
+    const dpr = devicePixelRatio || 1;
+    const W = Math.max(1, Math.round(sh.w * k * dpr));
+    const H = Math.max(1, Math.round(sh.h * k * dpr));
+    canvas.width = W;
+    canvas.height = H;
+    const gl = canvas.getContext("webgl", { premultipliedAlpha: true });
+    if (!gl) return;
+    const compile = (type: number, text: string) => {
+      const s = gl.createShader(type)!;
+      gl.shaderSource(s, text);
+      gl.compileShader(s);
+      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+    };
+    const vs = compile(gl.VERTEX_SHADER, "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }");
+    const fs = compile(gl.FRAGMENT_SHADER, sh.source);
+    // One that doesn't compile here leaves its still picture showing.
+    if (!vs || !fs) return void (canvas.style.display = "none");
+    const program = gl.createProgram()!;
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.bindAttribLocation(program, 0, "p");
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return void (canvas.style.display = "none");
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const at = (name: string) => gl.getUniformLocation(program, name);
+    const start = performance.now();
+    const frame = () => {
+      if (!canvas.isConnected) return;
+      gl.viewport(0, 0, W, H);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(program);
+      gl.uniform2f(at("_pen_scale"), W / sh.w, H / sh.h);
+      gl.uniform2f(at("_pen_origin"), 0, 0);
+      for (const u of sh.uniforms) {
+        const loc = at(u.name);
+        if (!loc) continue;
+        const v = u.bound === "resolution" ? [sh.w, sh.h] : u.bound === "time" ? [(performance.now() - start) / 1000] : u.bound === "mouse" ? [sh.w / 2, sh.h / 2] : (u.value ?? [0]);
+        if (u.type === "int" || u.type === "bool") gl.uniform1i(loc, Math.round(v[0] ?? 0));
+        else if (u.type === "ivec2") gl.uniform2iv(loc, v.map(Math.round));
+        else if (u.type === "ivec3") gl.uniform3iv(loc, v.map(Math.round));
+        else if (u.type === "ivec4") gl.uniform4iv(loc, v.map(Math.round));
+        else if (u.type === "vec2") gl.uniform2fv(loc, v);
+        else if (u.type === "vec3") gl.uniform3fv(loc, v);
+        else if (u.type === "vec4") gl.uniform4fv(loc, v);
+        else gl.uniform1f(loc, v[0] ?? 0);
+      }
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      canvas.dataset.frames = String(Number(canvas.dataset.frames ?? 0) + 1);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
 
   /** Remembers and restores where a scroller was; drags it with the mouse, swallowing the click that ends a drag. */
   function scroller(el: HTMLElement, key: string, start: { left: number; top: number }) {
@@ -130,6 +256,37 @@ export function player(data: ShareData, app: HTMLElement): void {
       Object.assign(img.style, { display: "block", width: px(layer.w), height: px(layer.h) });
       box.append(img);
     }
+    for (const sh of layer.shaders ?? []) {
+      const canvas = document.createElement("canvas");
+      canvas.dataset.shader = sh.id;
+      Object.assign(canvas.style, {
+        position: "absolute", left: px(sh.x), top: px(sh.y), width: px(sh.w), height: px(sh.h), pointerEvents: "none",
+        borderRadius: sh.radius === "round" ? "50%" : sh.radius.map(px).join(" "),
+      });
+      box.append(canvas);
+      runShader(canvas, sh);
+    }
+    for (const f of layer.floats ?? []) {
+      const img = document.createElement("img");
+      img.src = f.image;
+      img.draggable = false;
+      img.dataset.follows = f.id;
+      Object.assign(img.style, { position: "absolute", left: px(f.x), top: px(f.y), width: px(f.w), height: px(f.h), pointerEvents: "none" });
+      followers.add({ el: img, show: f.show, fade: f.fade });
+      box.append(img);
+    }
+    refresh();
+    for (const pg of layer.pages ?? []) {
+      // The page at the browser's own size, scaled to the screen's.
+      const holder = div({ position: "absolute", left: px(pg.x), top: px(pg.y), width: px(pg.w), height: px(pg.h), overflow: "hidden" }, { "data-page": pg.id });
+      const frame = document.createElement("iframe");
+      frame.src = /^[a-z][a-z0-9+.-]*:/i.test(pg.url) ? pg.url : `https://${pg.url}`;
+      frame.title = pg.url;
+      frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups");
+      Object.assign(frame.style, { position: "absolute", left: "0", top: "0", width: `${pg.w}px`, height: `${pg.h}px`, border: "0", background: "#fff", transform: `scale(${k})`, transformOrigin: "0 0" });
+      holder.append(frame);
+      box.append(holder);
+    }
     for (const spot of layer.spots) box.append(spotEl(spot));
     for (const a of layer.areas) {
       const area = div(
@@ -141,6 +298,40 @@ export function player(data: ShareData, app: HTMLElement): void {
       box.append(area);
     }
     return box;
+  }
+
+  /**
+   * Smart animate's layers into `into` (a swap's place, or a screen): each shared layer moves and resizes
+   * from its place to its new one, its old picture giving way to its new one; a plain shape changes its
+   * colour, corners and opacity instead. Layers on one side only fade.
+   */
+  function smartInto(into: HTMLElement, parts: NonNullable<ShareData["smart"]>[string], options: KeyframeAnimationOptions): Animation[] {
+    const anims: Animation[] = [];
+    const at = (p: SharedPlace) => ({ left: px(p.x), top: px(p.y), width: px(p.w), height: px(p.h) });
+    const css = (l: SharedLook) => ({ backgroundColor: l.color, borderRadius: l.radius === "round" ? "50%" : l.radius.map(px).join(" "), opacity: String(l.opacity) });
+    for (const part of parts) {
+      if (part.look && part.from && part.to) {
+        const box = div({ position: "absolute", ...at(part.from), ...css(part.look.from) }, { "data-smart-look": "" });
+        anims.push(box.animate([{ ...at(part.from), ...css(part.look.from) }, { ...at(part.to), ...css(part.look.to) }], options));
+        into.append(box);
+        continue;
+      }
+      const box = div({ position: "absolute", ...at((part.to ?? part.from)!) });
+      const img = (p: SharedPlace) => {
+        const i = document.createElement("img");
+        if (p.image) i.src = p.image;
+        Object.assign(i.style, { position: "absolute", inset: "0", width: "100%", height: "100%", visibility: p.image ? "visible" : "hidden" });
+        box.append(i);
+        return i;
+      };
+      if (part.from && part.to) {
+        anims.push(box.animate([at(part.from), at(part.to)], options));
+        anims.push(img(part.from).animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], options));
+        anims.push(img(part.to).animate([{ opacity: 0 }, { opacity: 1 }], options));
+      } else anims.push(img((part.to ?? part.from)!).animate([{ opacity: part.to ? 0 : 1 }, { opacity: part.to ? 1 : 0 }], options));
+      into.append(box);
+    }
+    return anims;
   }
 
   function spotEl(spot: SharedSpot): HTMLElement {
@@ -182,26 +373,8 @@ export function player(data: ShareData, app: HTMLElement): void {
       if (kind === "instant" || !options.duration) return settle(next);
       const moving = div({ position: "absolute", left: "0", top: "0", pointerEvents: "none" }, { "data-swap-moving": kind });
       const parts = kind === "smart-animate" ? data.smart?.[`${from}>${next}`] : undefined;
-      if (parts) {
-        // Each shared layer moves and resizes from its place to its new one, its old picture giving way to its new one.
-        const at = (p: SharedPlace) => ({ left: px(p.x), top: px(p.y), width: px(p.w), height: px(p.h) });
-        for (const part of parts) {
-          const box = div({ position: "absolute", ...at((part.to ?? part.from)!) });
-          const img = (p: SharedPlace) => {
-            const i = document.createElement("img");
-            if (p.image) i.src = p.image;
-            Object.assign(i.style, { position: "absolute", inset: "0", width: "100%", height: "100%", visibility: p.image ? "visible" : "hidden" });
-            box.append(i);
-            return i;
-          };
-          if (part.from && part.to) {
-            running.push(box.animate([at(part.from), at(part.to)], options));
-            running.push(img(part.from).animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], options));
-            running.push(img(part.to).animate([{ opacity: 0 }, { opacity: 1 }], options));
-          } else running.push(img((part.to ?? part.from)!).animate([{ opacity: part.to ? 0 : 1 }, { opacity: part.to ? 1 : 0 }], options));
-          moving.append(box);
-        }
-      } else {
+      if (parts) running.push(...smartInto(moving, parts, options));
+      else {
         // Dissolve: the new node fades in over the old, which goes once it is halfway.
         const old = picture(from);
         const now = picture(next);
@@ -251,26 +424,82 @@ export function player(data: ShareData, app: HTMLElement): void {
     return frame;
   }
 
+  // In a device, screens show (and move) inside its glass, its body around it.
+  const dev = data.device;
+  let glass: HTMLElement | null = null;
+  let chrome: HTMLElement | null = null;
+  let island: HTMLElement | null = null;
+  function placeDevice(w: number, h: number) {
+    if (!dev) return;
+    const left = (innerWidth - w) / 2;
+    const top = (innerHeight - h) / 2;
+    const base = 14;
+    if (!glass) {
+      glass = div({ position: "absolute", overflow: "hidden", background: "#000" }, { "data-glass": "" });
+      app.append(glass);
+    }
+    Object.assign(glass.style, { left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${h}px`, borderRadius: `${dev.screen}px` });
+    chrome?.remove();
+    island?.remove();
+    chrome = div({ position: "absolute", inset: "0", pointerEvents: "none" }, { "data-device": dev.kind });
+    const at = (style: Partial<CSSStyleDeclaration>) => chrome!.appendChild(div({ position: "absolute", pointerEvents: "none", ...style }));
+    const lid = dev.kind === "laptop" ? dev.bottom - base : dev.bottom;
+    at({
+      left: `${left - dev.side}px`, top: `${top - dev.top}px`, width: `${w + dev.side * 2}px`, height: `${h + dev.top + lid}px`,
+      borderRadius: dev.kind === "browser" ? `${dev.body}px ${dev.body}px 0 0` : `${dev.body}px`,
+      background: dev.kind === "browser" ? "#2b2c30" : "#0b0b0c", boxShadow: "0 0 0 1px rgba(255,255,255,0.14), 0 24px 80px rgba(0,0,0,0.55)",
+    });
+    if (dev.kind === "browser")
+      ["#ff5f57", "#febc2e", "#28c840"].forEach((c, i) => at({ left: `${left + 14 + i * 20}px`, top: `${top - dev.top + 12}px`, width: "12px", height: "12px", borderRadius: "50%", background: c }));
+    if (dev.kind === "laptop") at({ left: `${left - dev.side - 56}px`, top: `${top + h + lid}px`, width: `${w + dev.side * 2 + 112}px`, height: `${base}px`, borderRadius: "2px 2px 14px 14px", background: "linear-gradient(#d4d6db, #8f9299)" });
+    app.insertBefore(chrome, glass);
+    // A phone's island is over the screen.
+    if (dev.kind === "phone") {
+      island = div({ position: "absolute", left: `${left + w / 2 - 48}px`, top: `${top + 10}px`, width: "96px", height: "28px", borderRadius: "999px", background: "#000", pointerEvents: "none" });
+      app.append(island);
+    }
+  }
+
   function show(transition?: { kind: Transition; duration: number; back: boolean }) {
     const screen = data.screens[slide];
     if (!screen) return;
-    k = Math.min(innerWidth / screen.w, innerHeight / shownHeight(screen));
-    const next = div({ position: "absolute", inset: "0", margin: "auto", width: px(screen.w), height: px(shownHeight(screen)), overflow: "hidden", background: "#000" }, { "data-frame": slide });
+    const room = dev ? { w: dev.side * 2 + 48, h: dev.top + dev.bottom + 48 } : { w: 0, h: 0 };
+    k = Math.min((innerWidth - room.w) / screen.w, (innerHeight - room.h) / shownHeight(screen));
+    placeDevice(screen.w * k, shownHeight(screen) * k);
+    const next = div(
+      glass ? { position: "absolute", inset: "0", overflow: "hidden", background: "#000" } : { position: "absolute", inset: "0", margin: "auto", width: px(screen.w), height: px(shownHeight(screen)), overflow: "hidden", background: "#000" },
+      { "data-frame": slide },
+    );
     next.append(screenEl(screen));
     overlays = [];
     const before = device;
+    const was = shownSlide;
+    shownSlide = slide;
     device = next;
-    app.append(next);
+    (glass ?? app).append(next);
     if (before) {
       const kind = transition?.kind ?? "instant";
       const options: KeyframeAnimationOptions = { duration: transition?.duration ?? 0, easing: EASE };
+      const parts = kind === "smart-animate" ? data.smart?.[`${was}>${slide}`] : undefined;
       if (kind === "instant") before.remove();
-      else if (kind === "dissolve" || kind === "smart-animate") next.animate([{ opacity: 0 }, { opacity: 1 }], options).finished.then(() => before.remove(), () => before.remove());
+      else if (parts) {
+        // The layers both screens share move to their places over the new screen, shown once they are there.
+        before.remove();
+        // Where the new screen is, as it is placed.
+        const layer = div({}, { "data-smart": "" });
+        layer.style.cssText = next.style.cssText;
+        Object.assign(layer.style, { pointerEvents: "none", background: "transparent" });
+        next.style.visibility = "hidden";
+        (glass ?? app).append(layer);
+        const anims = smartInto(layer, parts, { ...options, fill: "both" });
+        const done = () => (layer.remove(), (next.style.visibility = ""));
+        Promise.all(anims.map((a) => a.finished)).then(done, done);
+      } else if (kind === "dissolve" || kind === "smart-animate") next.animate([{ opacity: 0 }, { opacity: 1 }], options).finished.then(() => before.remove(), () => before.remove());
       else {
         const [type, way] = kind.split("-") as [string, string];
         let [dx, dy] = FROM[way]!;
         if (transition!.back) [dx, dy] = [-dx, -dy];
-        const at = (x: number, y: number) => ({ transform: `translate(${x * 100}vw, ${y * 100}vh)` });
+        const at = (x: number, y: number) => ({ transform: glass ? `translate(${x * 100}%, ${y * 100}%)` : `translate(${x * 100}vw, ${y * 100}vh)` });
         if (type === "push") before.animate([at(0, 0), at(-dx, -dy)], { ...options, fill: "forwards" });
         next.animate([at(dx, dy), at(0, 0)], options).finished.then(() => before.remove(), () => before.remove());
       }
@@ -356,6 +585,7 @@ export function player(data: ShareData, app: HTMLElement): void {
       if (to) (slide = to), show(moving && { ...moving, back: true });
     } else if (l.action === "overlay") open(l, from, hover);
     else if (l.action === "navigate" && l.destination) go(l.destination, moving && { ...moving, back: false });
+    else if (l.action === "set") setVariable(l);
   }
 
   // A press on nothing shows, for a moment, what can be pressed; one outside an overlay closes it.
@@ -373,7 +603,7 @@ export function player(data: ShareData, app: HTMLElement): void {
     else if (e.key === "Home") data.slides[0] && go(data.slides[0]);
     else if (e.key === "End") data.slides.at(-1) && go(data.slides.at(-1)!);
     else if (e.key === "Backspace") follow({ trigger: "click", action: "back" });
-    else if (e.key.toLowerCase() === "r") (slide = history[0] ?? slide), (history = []), show();
+    else if (e.key.toLowerCase() === "r") (slide = begin), (history = []), resetVariables(), show();
     else return;
     e.preventDefault();
   });
@@ -383,5 +613,27 @@ export function player(data: ShareData, app: HTMLElement): void {
     clearTimeout(resizing);
     resizing = setTimeout(() => show(), 100);
   });
+  // The flows, as a menu in the corner (as Present's bar offers them).
+  if (data.flows?.length) {
+    const pick = document.createElement("select");
+    pick.setAttribute("aria-label", "Flow");
+    pick.dataset.flows = "";
+    Object.assign(pick.style, {
+      position: "fixed", left: "12px", bottom: "12px", zIndex: "10", font: "13px system-ui, sans-serif", color: "#eee",
+      background: "rgba(30,31,34,0.9)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "999px", padding: "6px 10px", outline: "none",
+    });
+    for (const f of data.flows) pick.add(new Option(f.name, f.id, false, f.id === begin));
+    if (!data.flows.some((f) => f.id === begin)) pick.add(new Option("Flows", "", true, true), 0);
+    pick.addEventListener("click", (e) => e.stopPropagation());
+    pick.addEventListener("keydown", (e) => e.stopPropagation());
+    pick.addEventListener("change", () => {
+      if (!pick.value) return;
+      begin = slide = pick.value;
+      history = [];
+      resetVariables();
+      show();
+    });
+    document.body.append(pick);
+  }
   show();
 }
