@@ -1,6 +1,6 @@
 // The tool rail: a slim island of tools in groups (move and hand; frame, shapes, pen and text; notes,
 // comments and the browser; the command palette). The shape tool's menu opens from its corner mark.
-import { Check, Circle, Code, Command, FileImage, FileInput, Frame, Globe, Hand, Diamond as IconShape, MessageCircle, MousePointer2, PenTool, Square, StickyNote, Triangle, Type, type LucideIcon } from "lucide-react";
+import { Check, Circle, Code, Command, Component, FileImage, FileInput, Frame, Globe, Hand, Diamond as IconShape, MessageCircle, MousePointer2, PenTool, Square, StickyNote, Triangle, Type, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { DropdownMenu as M } from "radix-ui";
 import { store, useEditor, type Tool } from "../store.js";
@@ -28,7 +28,7 @@ const SHAPES: Item[] = [
   { icon: FileInput, label: "Import from Figma" },
 ];
 
-/** The rail's groups, top to bottom: moving round, drawing, notes and review, then the palette. */
+/** The rail's groups, top to bottom: moving round, drawing, notes and review, then variables and palette. */
 const GROUPS: (Item & { menu?: Item[] })[][] = [
   [
     { tool: "move", icon: MousePointer2, label: "Move", keys: "V" },
@@ -45,12 +45,16 @@ const GROUPS: (Item & { menu?: Item[] })[][] = [
     { tool: "comment", icon: MessageCircle, label: "Comment", keys: "C" },
     { tool: "browser", icon: Globe, label: "Browser" },
   ],
-  [{ icon: Command, label: "Command palette", keys: keys("Mod+P"), open: () => store.set({ paletteOpen: true }) }],
+  [
+    { icon: Component, label: "Variables", open: () => store.set((s) => ({ variablesOpen: !s.variablesOpen })) },
+    { icon: Command, label: "Command palette", keys: keys("Mod+P"), open: () => store.set({ paletteOpen: true }) },
+  ],
 ];
 
 /** The tool rail: one slim island at the left edge, under the file island. */
 export function ToolRail() {
   const active = useEditor((s) => s.tool);
+  const variablesOpen = useEditor((s) => s.variablesOpen);
   // The shape button shows the shape last chosen.
   const [shape, setShape] = useState<Tool>("rect");
   const shapeTool = SHAPES.some((x) => x.tool === active) ? active : shape;
@@ -61,17 +65,18 @@ export function ToolRail() {
           {g > 0 && <span className="my-0.5 h-px w-5 bg-hairline" />}
           {group.map((tool) => {
             const t = tool.menu ? { ...tool, ...SHAPES.find((x) => x.tool === shapeTool)! } : tool;
+            const isActive = (!!t.tool && t.tool === active) || (t.label === "Variables" && variablesOpen);
             return (
               <div key={tool.label} className="relative">
                 <Tip label={t.label} keys={t.keys} side="right">
                   <button
                     type="button"
                     aria-label={t.label}
-                    aria-pressed={!!t.tool && t.tool === active}
+                    aria-pressed={isActive}
                     onClick={() => (t.open ? t.open() : t.tool && store.set({ tool: t.tool }))}
                     className={cx(
                       "flex h-8 w-8 items-center justify-center rounded-[6px] outline-none focus-visible:ring-1 focus-visible:ring-select",
-                      t.tool && t.tool === active ? "bg-island3 text-foreground" : "text-ink2 hover:bg-hover hover:text-foreground",
+                      isActive ? "bg-island3 text-foreground" : "text-ink2 hover:bg-hover hover:text-foreground",
                     )}
                   >
                     <t.icon size={16} strokeWidth={1.5} />

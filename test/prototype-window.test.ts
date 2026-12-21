@@ -12,6 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { ROOT_ID } from "../src/doc/schema.js";
 import { insert, setVariables, update } from "../src/doc/store.js";
+import { pdfText } from "./pdf-text.js";
 
 // Playwright isn't a dependency (CI has no browser): the little of its API used here.
 type Box = { x: number; y: number; width: number; height: number };
@@ -27,8 +28,13 @@ interface Locator {
   first(): Locator;
   last(): Locator;
   inputValue(): Promise<string>;
+  selectOption(value: string): Promise<unknown>;
+  evaluateAll<R>(fn: (els: Element[]) => R): Promise<R>;
+  getByRole(role: string, options: { name: string; exact?: boolean }): Locator;
+  getByText(text: string, options?: { exact?: boolean }): Locator;
   fill(value: string): Promise<void>;
   press(key: string): Promise<void>;
+  isVisible(): Promise<boolean>;
 }
 interface Page {
   goto(url: string): Promise<unknown>;
@@ -38,7 +44,7 @@ interface Page {
   waitForTimeout(ms: number): Promise<void>;
   on(event: "pageerror", listener: (e: Error) => void): void;
   locator(selector: string, options?: { hasText?: string | RegExp }): Locator;
-  getByRole(role: string, options: { name: string }): Locator;
+  getByRole(role: string, options?: { name: string; exact?: boolean }): Locator;
   getByText(text: string, options?: { exact?: boolean }): Locator;
   keyboard: { press(key: string): Promise<void> };
   mouse: { move(x: number, y: number, options?: { steps?: number }): Promise<void>; down(): Promise<void>; up(): Promise<void>; click(x: number, y: number): Promise<void>; wheel(dx: number, dy: number): Promise<void> };
@@ -92,9 +98,9 @@ function app(): Uint8Array {
     add(parent, { type: "rectangle", name, x, y, width: w, height: h, cornerRadius: 8, fill: "#444444", interactions });
 
   const splash = frame("Splash", 0, 390, 844);
-  const home = frame("Home", 500, 390, 844);
+  const home = frame("Home", 500, 390, 844, { flow: "Onboarding" });
   const detail = frame("Detail", 1000, 390, 844, { fill: "#1f6feb" });
-  const feed = frame("Feed", 1500, 390, 2000, { viewportHeight: 844 });
+  const feed = frame("Feed", 1500, 390, 2000, { viewportHeight: 844, flow: "Browse" });
   const menu = frame("Menu", 2000, 200, 240, { fill: "#222222" });
   const sheet = frame("Sheet", 2300, 390, 300, { fill: "#f0b429" });
   const modal = frame("Modal", 2800, 300, 200, { fill: "#eeeeee" });
@@ -107,10 +113,18 @@ function app(): Uint8Array {
   setVariables(doc, { liked: { type: "boolean", value: false }, level: { type: "number", value: 0.2 } });
   add(plain, { type: "rectangle", name: "Heart", x: 250, y: 20, width: 100, height: 100, fill: "#e5534b", enabled: "$liked" });
   add(plain, { type: "rectangle", name: "Dim box", x: 250, y: 260, width: 100, height: 100, fill: "#000000", opacity: "$level" });
+  add(plain, { type: "text", name: "Caption", x: 20, y: 600, content: "Plain", fontSize: 16, fill: "#111111" });
   add(plain, { type: "rectangle", name: "Pulse", x: 20, y: 200, width: 200, height: 200, fill: { type: "shader", url: "./pulse.glsl" } });
   // A browser on the page (Present browser shows it), and one inside a screen (used live in Present).
   add(ROOT_ID, { type: "browser", name: "Site", x: 4200, y: 0, width: 800, height: 600, url: "https://example.com" });
   const likeOn = add(ROOT_ID, { type: "rectangle", name: "Like on", reusable: true, x: 4000, y: 0, width: 120, height: 44, fill: "#e5534b" });
+  // Swaps that move: one dissolves, one smart-animates its dot from left to right as it widens.
+  const fadeOn = add(ROOT_ID, { type: "rectangle", name: "Fade on", reusable: true, x: 4000, y: 100, width: 120, height: 44, fill: "#2da44e" });
+  // (A group: a top-level frame would be a slide.)
+  const morphOn = add(ROOT_ID, { type: "group", name: "Morph on", reusable: true, x: 4000, y: 200 });
+  add(morphOn, { type: "rectangle", name: "Pill", x: 0, y: 0, width: 160, height: 44, fill: "#dddddd" });
+  // The dot ends red and round: Smart animate changes its colour and corners as it moves.
+  add(morphOn, { type: "rectangle", name: "Dot", x: 120, y: 4, width: 36, height: 36, fill: "#e5534b", cornerRadius: 18 });
 
   doc.transact(() => {
     add(detail, { type: "browser", name: "Web", x: 20, y: 300, width: 350, height: 300, url: "https://example.org" });
@@ -122,6 +136,10 @@ function app(): Uint8Array {
     button(home, "Tip button", 16, 16, [{ trigger: "hover", action: "overlay", destination: tip, position: "below" }], 40, 40);
     button(home, "Like", 16, 300, [{ trigger: "hover", action: "swap", destination: likeOn }]);
     button(home, "Toggle", 16, 400, [{ trigger: "click", action: "swap", destination: likeOn }]);
+    button(home, "Fade", 200, 300, [{ trigger: "click", action: "swap", destination: fadeOn, transition: "dissolve", duration: 600 }]);
+    const morph = add(home, { type: "frame", name: "Morph", x: 200, y: 400, width: 80, height: 44, fill: "#dddddd", layout: "none", interactions: [{ trigger: "click", action: "swap", destination: morphOn, transition: "smart-animate", duration: 1500 }] });
+    add(morph, { type: "rectangle", name: "Pill", x: 0, y: 0, width: 80, height: 44, fill: "#dddddd" });
+    add(morph, { type: "rectangle", name: "Dot", x: 4, y: 4, width: 36, height: 36, fill: "#1f6feb" });
     button(home, "Feed button", 260, 600, [{ trigger: "click", action: "navigate", destination: feed }], 114);
     // A carousel: a row of five cards and a linked one (950 wide) in a 358-wide frame that scrolls sideways.
     const carousel = add(home, { type: "frame", name: "Carousel", x: 16, y: 470, width: 358, height: 100, layout: "horizontal", gap: 10, clip: true, scroll: "horizontal" });
@@ -325,8 +343,10 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect(m.y).toBeCloseTo(b.y + b.height, 0);
     // Not dimmed: the backdrop is clear.
     expect(await page.locator("[data-backdrop]").getAttribute("class")).not.toMatch(/bg-black/);
+    // A press on an empty part of the screen (clear of the bar at the bottom).
     const device = (await page.locator("[data-frame]").boundingBox())!;
-    await page.mouse.click(device.x + 40, device.y + device.height - 40);
+    const k = device.height / 844;
+    await page.mouse.click(device.x + 30 * k, device.y + 250 * k);
     await until({ overlays: [] });
     // A press outside the screen closes it too.
     await button.click();
@@ -390,6 +410,65 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(() => toggle.locator("img").count()).toBe(1);
     await toggle.click();
     await expect.poll(() => toggle.locator("img").count()).toBe(0);
+  });
+
+  it("dissolves a swap in and back out with its transition", async () => {
+    await present("Home");
+    const fade = await spot("Fade");
+    const moving = fade.locator("[data-swap-moving='dissolve']");
+    const pictures = () => moving.locator("img").evaluateAll((els) => els.map((e) => [(e as HTMLElement).dataset.swapPicture, Number(getComputedStyle(e).opacity)] as const));
+    await fade.click();
+    // Both show while it moves: the node, and the one coming in over it, part way there.
+    expect(await moving.count()).toBe(1);
+    await page.waitForTimeout(150);
+    const [from, to] = await pictures();
+    expect(from![0]).toBe("from");
+    expect(to![0]).toBe("to");
+    expect(to![1]).toBeGreaterThan(0);
+    expect(to![1]).toBeLessThan(1);
+    // Then only the swapped-in node.
+    await expect.poll(() => moving.count()).toBe(0);
+    expect(await fade.locator("img").count()).toBe(1);
+    // Pressed again, it dissolves back the other way.
+    await fade.click();
+    expect(await moving.count()).toBe(1);
+    await expect.poll(() => moving.count()).toBe(0);
+    expect(await fade.locator("img").count()).toBe(0);
+  });
+
+  it("smart-animates a swap: the layers both nodes share move to their new places", async () => {
+    await present("Home");
+    const morph = await spot("Morph");
+    const [dotA, dotB] = await Promise.all([id("Dot"), page.evaluate(async () => {
+      const { currentScene } = (window as unknown as W).lemon.scene;
+      return currentScene()!.tree.children.find((n) => n.props.name === "Morph on")!.children[1]!.id;
+    })]);
+    const start = (await morph.boundingBox())!;
+    await morph.click();
+    const dot = morph.locator(`[data-smart-part="${dotA}>${dotB}"]`);
+    expect(await dot.count()).toBe(1);
+    // Part way, the dot is between where it was (4) and where it goes (120), in the screen's units.
+    await page.waitForTimeout(500);
+    const k = start.width / 80;
+    const at = ((await dot.boundingBox())!.x - start.x) / k;
+    expect(at).toBeGreaterThan(10);
+    expect(at).toBeLessThan(115);
+    // A plain shape: no pictures, its colour part way from blue to red, its corners part way round.
+    expect(await dot.getAttribute("data-smart-look")).toBe("");
+    const look = await dot.evaluate((e) => ({ bg: getComputedStyle(e).backgroundColor, r: parseFloat(getComputedStyle(e).borderTopLeftRadius), imgs: e.querySelectorAll("img").length }));
+    expect(look.imgs).toBe(0);
+    const [r, , b] = look.bg.match(/[\d.]+/g)!.map(Number);
+    expect(r).toBeGreaterThan(0x1f + 10);
+    expect(r).toBeLessThan(0xe5 - 10);
+    expect(b).toBeLessThan(0xeb - 10);
+    expect(look.r / k).toBeGreaterThan(1);
+    expect(look.r / k).toBeLessThan(17);
+    // It ends as the node swapped in, and back again on a second press.
+    await expect.poll(() => morph.locator("[data-smart]").count(), { timeout: 4000 }).toBe(0);
+    expect(await morph.locator("img").count()).toBe(1);
+    await morph.click();
+    expect(await morph.locator(`[data-smart-part="${dotB}>${dotA}"]`).count()).toBe(1);
+    await expect.poll(() => morph.locator("img").count(), { timeout: 4000 }).toBe(0);
   });
 
   // ---- Scrolling ----
@@ -723,7 +802,7 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect(saved.ext).toBe("html");
     const file = join(dirname(DOC), "prototype-window.html");
     writeFileSync(file, saved.text);
-    const ids = Object.fromEntries(await Promise.all(["Home", "Detail", "Feed", "Sheet", "Like", "Open", "Sheet button", "Feed button", "Carousel", "Plain", "Go if liked"].map(async (n) => [n, await id(n)] as const)));
+    const ids = Object.fromEntries(await Promise.all(["Home", "Detail", "Feed", "Sheet", "Like", "Like on", "Fade", "Fade on", "Morph", "Morph on", "Smart button", "Open", "Sheet button", "Feed button", "Carousel", "Plain", "Go if liked", "Heart", "Dim box", "Pulse", "Web", "Like toggle", "Brighter"].map(async (n) => [n, await id(n)] as const)));
 
     // A page of its own: no Lemon, no server.
     const shared = await browser.newPage({ viewport: { width: 1000, height: 800 } });
@@ -734,6 +813,16 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     const hot = (name: string) => shared.locator(`[data-frame="${ids.Home}"] [data-hotspot="${ids[name]}"]`);
     // It starts where the selection is, fitted to the window.
     await expect.poll(frame).toBe(ids.Home);
+    // The flows, in a menu: one starts there.
+    expect(await shared.locator("[data-flows] option").evaluateAll((els) => els.map((e) => e.textContent))).toEqual(["Onboarding", "Browse"]);
+    // Smart animate between screens: the hero (a plain shape) changes its size and look on the way.
+    await hot("Smart button").click();
+    await expect.poll(() => shared.locator("[data-smart] [data-smart-look]").count()).toBeGreaterThan(0);
+    await expect.poll(() => shared.locator("[data-smart]").count(), { timeout: 4000 }).toBe(0);
+    expect(await frame()).toBe(ids.Detail);
+    await shared.keyboard.press("Backspace");
+    await expect.poll(frame).toBe(ids.Home);
+    await expect.poll(() => shared.locator("[data-smart]").count(), { timeout: 4000 }).toBe(0);
     const box = (await shared.locator("[data-frame]").boundingBox())!;
     expect(Math.round(box.height)).toBe(800);
     // A press on nothing flashes what can be pressed.
@@ -744,11 +833,25 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(() => shared.locator(`[data-overlay="${ids.Sheet}"]`).count()).toBe(1);
     await shared.locator("[data-backdrop]").click({ position: { x: 10, y: 10 } });
     await expect.poll(() => shared.locator("[data-overlay]").count()).toBe(0);
-    // A hover swap.
+    // A hover swap: the node, drawn on its own, gives way to what it swaps with (not drawn over it).
+    const swapShown = () => hot("Like").locator("img").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.swapPicture));
+    expect(await swapShown()).toEqual([ids.Like]);
     await hot("Like").hover();
-    await expect.poll(() => hot("Like").locator("img").count()).toBe(1);
+    await expect.poll(swapShown).toEqual([ids["Like on"]]);
     await shared.mouse.move(2, 2);
-    await expect.poll(() => hot("Like").locator("img").count()).toBe(0);
+    await expect.poll(swapShown).toEqual([ids.Like]);
+    // Swaps that move: a dissolve, and a smart animate whose dot moves on its own.
+    await hot("Fade").click();
+    expect(await hot("Fade").locator("[data-swap-moving='dissolve'] img").count()).toBe(2);
+    await expect.poll(() => hot("Fade").locator("[data-swap-moving]").count()).toBe(0);
+    expect(await hot("Fade").locator("img").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.swapPicture))).toEqual([ids["Fade on"]]);
+    await hot("Morph").click();
+    // The node, its pill and its dot: matched, they move as parts.
+    expect(await hot("Morph").locator("[data-swap-moving='smart-animate'] > div").count()).toBe(3);
+    // The pill and the dot are plain shapes: they change their look instead of fading pictures.
+    expect(await hot("Morph").locator("[data-swap-moving='smart-animate'] > [data-smart-look]").count()).toBe(2);
+    await expect.poll(() => hot("Morph").locator("[data-swap-moving]").count(), { timeout: 4000 }).toBe(0);
+    expect(await hot("Morph").locator("img").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.swapPicture))).toEqual([ids["Morph on"]]);
     // A carousel that scrolls sideways.
     const carousel = shared.locator(`[data-scroll-area="${ids.Carousel}"]`);
     expect(await carousel.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
@@ -756,7 +859,17 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await hot("Open").click();
     await expect.poll(() => shared.locator("[data-frame]").count()).toBe(1);
     await expect.poll(frame).toBe(ids.Detail);
+    // A browser loads its page, at its own size.
+    const web = shared.locator(`[data-frame="${ids.Detail}"] [data-page="${ids.Web}"] iframe`);
+    expect(await web.getAttribute("src")).toBe("https://example.org");
+    const webBox = (await shared.locator(`[data-page="${ids.Web}"]`).boundingBox())!;
+    expect(Math.round(webBox.width / webBox.height * 100)).toBe(Math.round(350 / 300 * 100));
     await shared.keyboard.press("Backspace");
+    await expect.poll(frame).toBe(ids.Home);
+    // Another flow; R goes back to where it starts.
+    await shared.locator("[data-flows]").selectOption(ids.Feed!);
+    await expect.poll(frame).toBe(ids.Feed);
+    await shared.locator("[data-flows]").selectOption(ids.Home!);
     await expect.poll(frame).toBe(ids.Home);
     // A frame that scrolls under its fixed header.
     await shared.locator(`[data-frame="${ids.Home}"] [data-hotspot="${ids["Feed button"]}"]`).click();
@@ -770,6 +883,30 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await shared.locator(`[data-hotspot="${ids["Go if liked"]}"]`).click();
     await shared.waitForTimeout(200);
     expect(await frame()).toBe(ids.Plain);
+    // A shader that moves with time runs.
+    const frames = () => shared.locator(`[data-shader="${ids.Pulse}"]`).evaluate((e) => Number((e as HTMLElement).dataset.frames ?? 0));
+    const first = await frames();
+    await expect.poll(frames).toBeGreaterThan(first + 2);
+    expect(await shared.locator(`[data-shader="${ids.Pulse}"]`).isVisible()).toBe(true);
+    // Links that set variables: the heart shows once liked, the box gets darker, and the link waiting
+    // on "liked" now goes.
+    const heart = shared.locator(`[data-follows="${ids.Heart}"]`);
+    const dim = shared.locator(`[data-follows="${ids["Dim box"]}"]`);
+    expect(await heart.isVisible()).toBe(false);
+    expect(Number(await dim.evaluate((e) => getComputedStyle(e).opacity))).toBeCloseTo(0.2);
+    await shared.locator(`[data-hotspot="${ids["Like toggle"]}"]`).click();
+    await expect.poll(() => heart.isVisible()).toBe(true);
+    await shared.locator(`[data-hotspot="${ids.Brighter}"]`).click();
+    await expect.poll(() => dim.evaluate((e) => Number(getComputedStyle(e).opacity))).toBeCloseTo(0.6);
+    // R starts again, variables and all.
+    await shared.keyboard.press("r");
+    await expect.poll(frame).toBe(ids.Home);
+    await shared.keyboard.press("End");
+    await expect.poll(frame).toBe(ids.Plain);
+    expect(await shared.locator(`[data-follows="${ids.Heart}"]`).isVisible()).toBe(false);
+    await shared.locator(`[data-hotspot="${ids["Like toggle"]}"]`).click();
+    await shared.locator(`[data-hotspot="${ids["Go if liked"]}"]`).click();
+    await expect.poll(frame).toBe(ids.Detail);
     expect(errors).toEqual([]);
     await shared.close();
   });
@@ -805,6 +942,9 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     expect([...text.matchAll(/\/MediaBox \[[^\]]*\]/g)].map((m) => m[0])).toEqual(expected);
     expect(text.match(/\/Filter \/DCTDecode/g)).toHaveLength(expected.length);
     expect(text.split("stream\n\xff\xd8").length - 1).toBe(expected.length);
+    // Its text lies unseen over the pictures, so it can be selected and searched: the browser's address
+    // (wrapped as drawn) and a caption.
+    expect(pdfText(pdf).flat()).toEqual(expect.arrayContaining(["examp", "le.org", "Plain"]));
   });
 
   it("edits links and scrolling in the Properties panel", async () => {
@@ -839,6 +979,12 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await expect.poll(async () => (await props("Logo")).interactions).toEqual([{ trigger: "click", action: "set", variable: "level", add: 1, when: { variable: "liked", equals: false } }]);
     await page.getByRole("button", { name: "Remove interaction" }).click();
     await expect.poll(async () => (await props("Logo")).interactions).toBeUndefined();
+    // A swap moves in place: it dissolves or smart-animates, nothing slides.
+    await select("Fade");
+    await page.locator("[data-interaction='0'] button", { hasText: "Dissolve" }).click();
+    expect(await page.getByRole("menuitem").evaluateAll((els) => els.map((e) => e.textContent))).toEqual(["Instant", "Dissolve", "Smart animate"]);
+    await page.getByRole("menuitem", { name: "Smart animate" }).click();
+    await expect.poll(async () => (await props("Fade")).interactions).toMatchObject([{ action: "swap", transition: "smart-animate", duration: 600 }]);
     // A top-level frame scrolls; its children can be fixed.
     await select("Plain");
     await page.getByText("Scroll", { exact: true }).click();
@@ -846,5 +992,298 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
     await select("Header");
     await page.getByText("Fixed while scrolling").click();
     await expect.poll(async () => (await props("Header")).fixed).toBeUndefined();
+  });
+
+  it("edits variables and their theme columns in the Variables panel", async () => {
+    const read = () =>
+      page.evaluate(async () => {
+        const { doc } = (window as unknown as W).lemon.scene;
+        return { variables: (doc.getMap("variables").toJSON() as Record<string, unknown>), themes: doc.getMap("meta").get("themes") };
+      });
+    await page.getByRole("button", { name: "Variables" }).click();
+    const panel = page.locator("[data-variables-panel]");
+    expect(await panel.count()).toBe(1);
+    // The document's two variables are rows.
+    expect(await panel.locator("[data-variable]").count()).toBe(2);
+    // Add a colour: it's named "color" and its name is ready to type over.
+    await panel.getByText("Add variable").click();
+    await page.getByRole("menuitem", { name: "Color" }).click();
+    await expect.poll(async () => (await read()).variables).toMatchObject({ color: { type: "color", value: "#000000" } });
+    await page.getByRole("textbox", { name: "Variable name" }).fill("brand");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => Object.keys((await read()).variables)).toEqual(["liked", "level", "brand"]);
+    // Its value, typed.
+    const value = panel.getByRole("textbox", { name: "brand", exact: true });
+    await value.fill("3366ff");
+    await value.press("Enter");
+    await expect.poll(async () => (await read()).variables.brand).toEqual({ type: "color", value: "#3366ff" });
+    // "+" beside the columns: Light and Dark, the old value in both; then Dark on its own.
+    await panel.getByRole("button", { name: "Add theme value" }).click();
+    await expect.poll(async () => (await read()).themes).toEqual({ Theme: ["Light", "Dark"] });
+    expect(await panel.locator("[data-column]").evaluateAll((els) => els.map((e) => e.getAttribute("data-column")))).toEqual(["Light", "Dark"]);
+    const dark = panel.getByRole("textbox", { name: "brand (Dark)" });
+    expect(await dark.inputValue()).toBe("#3366ff");
+    await dark.fill("#ffffff");
+    await dark.press("Enter");
+    await expect.poll(async () => (await read()).variables.brand).toEqual({
+      type: "color",
+      value: [
+        { value: "#3366ff", theme: { Theme: "Light" } },
+        { value: "#ffffff", theme: { Theme: "Dark" } },
+      ],
+    });
+    // A reference to a variable of another type is refused; a boolean is a checkbox.
+    const lightLevel = panel.getByRole("textbox", { name: "level (Light)" });
+    await lightLevel.fill("$brand");
+    await lightLevel.press("Enter");
+    await expect.poll(() => page.getByText('"brand" is a color, not a number.').count()).toBe(1);
+    expect(await lightLevel.inputValue()).toBe("0.2");
+    await panel.getByRole("checkbox", { name: "liked (Dark)" }).click();
+    await expect.poll(async () => (await read()).variables.liked).toMatchObject({ value: [{ value: false }, { value: true, theme: { Theme: "Dark" } }] });
+    // The layout: names and values on one line each, the panel inside the window.
+    const box = (await panel.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(1400);
+    for (const cell of ["brand", "liked", "level"]) expect((await panel.locator(`[data-variable="${cell}"]`).boundingBox())!.height).toBe(36);
+    mkdirSync(join(here, ".cache"), { recursive: true });
+    writeFileSync(join(here, ".cache", "variables-panel.png"), await page.screenshot({ clip: { x: box.x, y: box.y, width: box.width, height: box.height } }));
+    // Rename the Dark column; remove it: the values agree again and become one.
+    await panel.getByRole("button", { name: "Dark options" }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    await expect.poll(async () => (await read()).variables.brand).toEqual({ type: "color", value: "#3366ff" });
+    // Row menu: duplicate, then delete.
+    await panel.locator('[data-variable="brand"]').hover();
+    await panel.getByRole("button", { name: "brand options" }).click();
+    await page.getByRole("menuitem", { name: "Duplicate" }).click();
+    await expect.poll(async () => Object.keys((await read()).variables)).toContain("brand-copy");
+    await panel.locator('[data-variable="brand-copy"]').hover();
+    await panel.getByRole("button", { name: "brand-copy options" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await expect.poll(async () => Object.keys((await read()).variables)).toEqual(["liked", "level", "brand"]);
+    // Escape closes it; so does the rail button.
+    await page.mouse.click(1000, 800);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => panel.count()).toBe(0);
+  });
+
+  it("applies variables to properties and sets a frame's theme in the Properties panel", async () => {
+    const props = async (name: string) => {
+      const node = await id(name);
+      return page.evaluate(async (node: string) => {
+        const { currentScene } = (window as unknown as W).lemon.scene;
+        type N = { id: string; props: Record<string, unknown>; children: N[] };
+        const find = (n: N): N | undefined => (n.id === node ? n : n.children.map(find).find(Boolean));
+        return find(currentScene()!.tree as unknown as N)!.props;
+      }, node);
+    };
+    // A colour that is blue in Light and white in Dark.
+    await page.evaluate(() => {
+      const { doc } = (window as unknown as W).lemon.scene;
+      doc.transact(() => {
+        doc.getMap("variables").set("brand", { type: "color", value: [{ value: "#3366ff", theme: { Theme: "Light" } }, { value: "#ffffff", theme: { Theme: "Dark" } }] });
+        doc.getMap("meta").set("themes", { Theme: ["Light", "Dark"] });
+      });
+    });
+    const section = (title: string) => page.locator(`[data-props] [data-section="${title}"]`);
+    const apply = async (field: Locator, variable: string) => {
+      await field.hover();
+      await field.locator('button[aria-label="Apply variable"]').click();
+      await page.getByRole("menuitem", { name: variable }).click();
+    };
+    await select("Hero");
+    // The fill follows "brand": the row shows its name and its colour.
+    await apply(section("Fill").locator(".group").first(), "brand");
+    await expect.poll(async () => (await props("Hero")).fill).toBe("$brand");
+    expect(await section("Fill").locator('[data-variable-chip="brand"]').count()).toBe(1);
+    const swatch = () => section("Fill").getByRole("button", { name: "Edit colour" }).evaluate((e) => getComputedStyle(e).backgroundColor);
+    expect(await swatch()).toBe("rgb(51, 102, 255)");
+    // Opacity follows "level"; detached, it keeps the value it had.
+    const opacity = page.locator('[data-props] label[title="Opacity"]');
+    await apply(opacity, "level");
+    await expect.poll(async () => (await props("Hero")).opacity).toBe("$level");
+    const chip = page.locator('[data-props] [data-variable-chip="level"]');
+    await chip.hover();
+    await chip.locator('button[aria-label="Detach variable"]').click();
+    await expect.poll(async () => (await props("Hero")).opacity).toBe(0.2);
+    // Visible while "liked" (false: hidden), from beside the eye.
+    await apply(section("Appearance").locator(".group\\/vis"), "liked");
+    await expect.poll(async () => (await props("Hero")).enabled).toBe("$liked");
+    // Only variables of the field's type are offered.
+    await opacity.hover();
+    await opacity.locator('button[aria-label="Apply variable"]').click();
+    expect(await page.getByRole("menuitem", { name: "brand" }).count()).toBe(0);
+    await page.keyboard.press("Escape");
+    // Home in Dark: the fill inside it is white.
+    await select("Home");
+    await section("Theme").getByRole("button", { name: "Add theme" }).click();
+    await page.getByRole("menuitem", { name: "Theme" }).click();
+    await expect.poll(async () => (await props("Home")).theme).toEqual({ Theme: "Dark" });
+    await select("Hero");
+    await expect.poll(swatch).toBe("rgb(255, 255, 255)");
+    // Back to Light, then no theme of its own.
+    await select("Home");
+    await section("Theme").locator("[data-theme-axis='Theme'] button", { hasText: "Dark" }).click();
+    await page.getByRole("menuitem", { name: "Light" }).click();
+    await expect.poll(async () => (await props("Home")).theme).toEqual({ Theme: "Light" });
+    await section("Theme").getByRole("button", { name: "Remove Theme theme" }).click();
+    await expect.poll(async () => (await props("Home")).theme).toBeUndefined();
+    const box = (await page.locator("[data-props]").boundingBox())!;
+    await select("Hero");
+    await page.waitForTimeout(100);
+    writeFileSync(join(here, ".cache", "apply-variable.png"), await page.screenshot({ clip: { x: box.x, y: box.y, width: box.width, height: Math.min(box.height, 760) } }));
+  });
+
+  it("applies variables to a node's size, a text's font and the text itself", async () => {
+    const props = async (name: string) => {
+      const node = await id(name);
+      return page.evaluate(async (node: string) => {
+        const { currentScene } = (window as unknown as W).lemon.scene;
+        type N = { id: string; props: Record<string, unknown>; children: N[] };
+        const find = (n: N): N | undefined => (n.id === node ? n : n.children.map(find).find(Boolean));
+        return find(currentScene()!.tree as unknown as N)!.props;
+      }, node);
+    };
+    const width = async (name: string) => {
+      const node = await id(name);
+      return page.evaluate(async (node: string) => (window as unknown as W).lemon.scene.currentScene()!.boxes.get(node)!.w, node);
+    };
+    await page.evaluate(() => {
+      const { doc } = (window as unknown as W).lemon.scene;
+      doc.transact(() => {
+        const vars = doc.getMap("variables");
+        vars.set("size", { type: "number", value: 200 });
+        vars.set("label", { type: "string", value: "Hello there" });
+        vars.set("serif", { type: "string", value: "Georgia" });
+        vars.set("heavy", { type: "number", value: 700 });
+        // Reads as text in a text's content ("$4u"), so it isn't offered for it.
+        vars.set("4u", { type: "string", value: "four" });
+      });
+    });
+    const section = (title: string) => page.locator(`[data-props] [data-section="${title}"]`);
+    const pick = (name: string) => page.getByRole("menuitem", { name }).click();
+    // Width follows "size": the box is 200 wide.
+    await select("Hero");
+    const w = section("Layout").locator("label").first();
+    await w.hover();
+    await w.locator('button[aria-label="Apply variable"]').click();
+    await pick("size");
+    await expect.poll(async () => (await props("Hero")).width).toBe("$size");
+    await expect.poll(() => width("Hero")).toBe(200);
+    expect(await section("Layout").locator('[data-variable-chip="size"]').count()).toBe(1);
+    // With a node that doesn't follow it also selected, the field doesn't claim it does.
+    const [hero, smart] = [await id("Hero"), await id("Smart button")];
+    await page.evaluate(async (sel: string[]) => (window as unknown as W).lemon.store.store.set({ selection: sel }), [smart, hero]);
+    await expect.poll(() => section("Layout").locator('[data-variable-chip="size"]').count()).toBe(0);
+    // The text follows "label", and is as wide as "Hello there" (wider than "Plain").
+    await select("Caption");
+    const before = await width("Caption");
+    await section("Typography").getByRole("button", { name: "Apply variable to the text" }).click();
+    expect(await page.getByRole("menuitem", { name: "4u" }).count()).toBe(0);
+    await pick("label");
+    await expect.poll(async () => (await props("Caption")).content).toBe("$label");
+    await expect.poll(() => width("Caption")).toBeGreaterThan(before * 1.5);
+    expect(await section("Typography").locator('[data-variable-chip="label"]').count()).toBe(1);
+    // The font follows "serif".
+    await section("Typography").locator("[data-font-row]").hover();
+    await section("Typography").getByRole("button", { name: "Apply variable to the font" }).click();
+    await pick("serif");
+    await expect.poll(async () => (await props("Caption")).fontFamily).toBe("$serif");
+    // The weight follows "heavy".
+    await section("Typography").locator("[data-weight-row]").hover();
+    await section("Typography").getByRole("button", { name: "Apply variable to the weight" }).click();
+    await pick("heavy");
+    await expect.poll(async () => (await props("Caption")).fontWeight).toBe("$heavy");
+    await expect.poll(() => section("Typography").locator('[data-variable-chip="heavy"]').count()).toBe(1);
+    // Detached, the text keeps what it said.
+    const chip = section("Typography").locator('[data-variable-chip="label"]');
+    await chip.hover();
+    await chip.locator('button[aria-label="Detach variable"]').click();
+    await expect.poll(async () => (await props("Caption")).content).toBe("Hello there");
+    const box = (await page.locator("[data-props]").boundingBox())!;
+    writeFileSync(join(here, ".cache", "text-variables.png"), await page.screenshot({ clip: { x: box.x, y: box.y, width: box.width, height: Math.min(box.height, 760) } }));
+  });
+
+  it("presents a flow from the top bar or the bar in Present, and R goes back to where it starts", async () => {
+    // The top bar's menu beside Present lists the flows.
+    await page.getByRole("button", { name: "Present a flow" }).click();
+    expect(await page.getByRole("menuitem").evaluateAll((els) => els.map((e) => e.textContent))).toEqual(["From the selectionCtrl↵", "Onboarding", "Browse"]);
+    await page.getByRole("menuitem", { name: "Browse" }).click();
+    await until({ slide: "Feed" });
+    // The bar in Present switches flows.
+    await page.mouse.move(700, 450);
+    await page.getByRole("button", { name: "Flow", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Onboarding" }).click();
+    await until({ slide: "Home", history: [] });
+    await (await spot("Open")).click();
+    await until({ slide: "Detail" });
+    await page.keyboard.press("r");
+    await until({ slide: "Home", history: [] });
+    await page.keyboard.press("Escape");
+    // A frame starts a flow from the Prototype section, by a name.
+    await expect.poll(() => shown()).toBeNull();
+    await select("Detail");
+    await page.locator("[data-flow]").getByText("Starts a flow").click();
+    const flow = async () => {
+      const node = await id("Detail");
+      return page.evaluate(async (node: string) => (window as unknown as W).lemon.scene.currentScene()!.tree.children.find((f) => f.id === node)!.props.flow, node);
+    };
+    await expect.poll(flow).toBe("Flow 3");
+    const name = page.getByRole("textbox", { name: "Flow name" });
+    await name.fill("Checkout");
+    await name.press("Enter");
+    await expect.poll(flow).toBe("Checkout");
+    await page.locator("[data-flow]").getByText("Starts a flow").click();
+    await expect.poll(flow).toBeUndefined();
+  });
+
+  it("shows the prototype in a device, screens moving inside it, in Present and in a shared file", async () => {
+    await present("Home");
+    const frameWidth = async () => (await page.locator("[data-frame]").last().boundingBox())!.width;
+    const plain = await frameWidth();
+    await page.mouse.move(700, 450);
+    await page.getByRole("button", { name: "Device", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Phone" }).click();
+    await expect.poll(() => page.locator("[data-device='phone'] [data-glass] [data-frame]").count()).toBe(1);
+    expect(await page.evaluate(() => (window as unknown as W).lemon.scene.doc.getMap("meta").get("device"))).toBe("phone");
+    // The phone takes room: the screen is smaller, and its glass is rounded.
+    expect(await frameWidth()).toBeLessThan(plain);
+    expect(await page.locator("[data-glass]").evaluate((e) => getComputedStyle(e).borderRadius)).toBe("42px");
+    // A slide moves the screen across the glass (its own width), not across the window.
+    await (await spot("Open")).click();
+    await page.waitForTimeout(120);
+    const moving = await page.locator("[data-glass] [data-frame]").last().evaluate((e) => {
+      const m = new DOMMatrix(getComputedStyle(e).transform);
+      return { x: m.m41, w: e.getBoundingClientRect().width };
+    });
+    expect(moving.x).toBeGreaterThan(0);
+    expect(moving.x).toBeLessThan(moving.w);
+    await until({ slide: "Detail" });
+    await page.keyboard.press("Escape");
+    await expect.poll(() => shown()).toBeNull();
+    // A shared file shows it in the phone too.
+    await page.evaluate(() => {
+      const w = window as unknown as W & { saved?: { ext: string; text: string } };
+      w.lemon.scene.bridge.saveExport = async (bytes, _name, ext) => ((w.saved = { ext, text: new TextDecoder().decode(bytes) }), true);
+    });
+    await select("Open");
+    await page.getByRole("button", { name: "Slides" }).click();
+    await page.locator("[data-export-pdf]").click();
+    await page.getByRole("menuitem", { name: "Clickable prototype (HTML)" }).click();
+    const read = () => page.evaluate(() => (window as unknown as { saved?: { ext: string; text: string } }).saved);
+    await expect.poll(read, { timeout: 30000 }).toBeTruthy();
+    const file = join(dirname(DOC), "prototype-device.html");
+    writeFileSync(file, (await read())!.text);
+    const shared = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const errors: string[] = [];
+    shared.on("pageerror", (e) => errors.push(String(e)));
+    await shared.goto(`file://${file.replace(/\\/g, "/").replace(/^\/?/, "/")}`);
+    await expect.poll(() => shared.locator("[data-glass] [data-frame]").count()).toBe(1);
+    expect(await shared.locator("[data-device='phone']").count()).toBe(1);
+    const glass = (await shared.locator("[data-glass]").boundingBox())!;
+    // Room for the phone around it: 12px of body and a margin, within the window.
+    expect(glass.y).toBeGreaterThanOrEqual(12);
+    expect(glass.y + glass.height).toBeLessThanOrEqual(800 - 12);
+    writeFileSync(join(here, ".cache", "device-shared.png"), await shared.screenshot({ clip: { x: 0, y: 0, width: 1000, height: 800 } }));
+    await shared.close();
+    expect(errors).toEqual([]);
   });
 });

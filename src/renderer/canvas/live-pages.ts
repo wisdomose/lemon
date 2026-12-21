@@ -107,4 +107,6 @@ export function pageKey(id: string, e: KeyboardEvent, type: "keyDown" | "keyUp")
   if (!keyCode) return;
   bridge.browser.input(id, { type, keyCode, modifiers });
   if (type === "keyDown" && e.key.length === 1 && !e.ctrlKey && !e.metaKey) bridge.browser.input(id, { type: "char", keyCode: e.key, modifiers });
+  // Enter's character is what sends a form or breaks a line in the page, as a typed Enter does.
+  if (type === "keyDown" && e.key === "Enter" && !e.ctrlKey && !e.metaKey) bridge.browser.input(id, { type: "char", keyCode: "\r", modifiers });
 }

@@ -409,7 +409,8 @@ export function browserBridge(): Bridge {
       async get() {
         if (!docUrl) return { tabs: [], active: "home" };
         const q = new URLSearchParams(location.search);
-        const name = q.get("name") ?? "Untitled";
+        const fallback = decodeURIComponent(docUrl.split("/").pop() ?? "Untitled").replace(/\.[^.]+$/, "");
+        const name = q.get("name") ?? fallback;
         return { tabs: [{ id: 1, name, path: q.get("path"), edited: q.has("edited") }], active: 1 };
       },
       onChange() {},

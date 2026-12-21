@@ -5,7 +5,7 @@
 //   Centre (a file): Design / Prototype / Code.
 //   Right: who is here, the zoom, present, Share and Export on a file; the account and Settings on
 //   Home; then the window buttons (macOS keeps its traffic lights, in the file island).
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { DropdownMenu as M } from "radix-ui";
 import { ChevronDown, ChevronUp, CodeXml, Copy, Globe, House, Minus, PenTool, Play, Plus, Settings, Sparkles, Square, X } from "lucide-react";
 import { PRODUCT } from "../../product.js";
@@ -32,7 +32,7 @@ function useTabs(bridge: Bridge): Tabs {
 const BAR = "absolute top-[10px] flex h-10 items-center [-webkit-app-region:no-drag]";
 
 /** `onPresent` is the editor's (Home has no slides to present). */
-export function TopBar({ bridge, initial, onPresent }: { bridge: Bridge; initial: string; onPresent?: () => void }) {
+export function TopBar({ bridge, initial, onPresent, presentMenu }: { bridge: Bridge; initial: string; onPresent?: () => void; presentMenu?: ReactNode }) {
   const tabs = useTabs(bridge);
   const home = tabs.active === "home";
   const shown = tabs.tabs.find((t) => t.id === tabs.active);
@@ -43,7 +43,7 @@ export function TopBar({ bridge, initial, onPresent }: { bridge: Bridge; initial
       <FileIsland bridge={bridge} tabs={tabs} home={home} shown={shown} />
       {!home && <ModeSwitch />}
       <Island data-topbar-right className={cx(BAR, "right-[10px] gap-2 pr-1.5 pl-2")}>
-        {home ? <Account bridge={bridge} initial={initial} /> : <FileActions initial={initial} onPresent={onPresent} bridge={bridge} />}
+        {home ? <Account bridge={bridge} initial={initial} /> : <FileActions initial={initial} onPresent={onPresent} presentMenu={presentMenu} bridge={bridge} />}
         {!MAC && (
           <>
             <Divider />
@@ -202,7 +202,7 @@ function ModeSwitch() {
 }
 
 /** A file's right island: who is here, the zoom, present, the browser, Share and Export. */
-function FileActions({ initial, onPresent, bridge }: { initial: string; onPresent?: () => void; bridge: Bridge }) {
+function FileActions({ initial, onPresent, presentMenu, bridge }: { initial: string; onPresent?: () => void; presentMenu?: ReactNode; bridge: Bridge }) {
   const working = useEditor((s) => s.agentStatus !== null || s.liveSessions.length > 0);
   const sidebarOpen = useEditor((s) => !!s.sidebar?.open);
   const zoom = useEditor((s) => s.zoom);
@@ -231,6 +231,7 @@ function FileActions({ initial, onPresent, bridge }: { initial: string; onPresen
       <Tip label="Present" keys={keys("Mod+Enter")}>
         <IconButton icon={Play} aria-label="Present" className="text-foreground" onClick={onPresent} />
       </Tip>
+      {presentMenu}
       <Tip label="Open a webpage and reproduce it on the canvas">
         <IconButton icon={Globe} aria-label="Browser" active={sidebarOpen} onClick={() => void bridge.browser.sidebar(sidebarOpen ? "hide" : "show")} />
       </Tip>
