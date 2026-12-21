@@ -46,7 +46,7 @@ function pdftotext(pdf: Uint8Array, ...args: string[]): string | null {
   const file = join(mkdtempSync(join(tmpdir(), "lemon-pdf-")), "t.pdf");
   writeFileSync(file, pdf);
   try {
-    return execFileSync("pdftotext", [...args, file, "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return execFileSync("pdftotext", ["-enc", "UTF-8", ...args, file, "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   } catch {
     return null;
   }
