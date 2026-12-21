@@ -26,6 +26,7 @@ import { exportSelectionPdf } from "./pdf.js";
 import { sharedCommand } from "./settings.js";
 import { CommentLayer, CommentsPanel } from "./chrome/Comments.js";
 import { ShortcutsDialog } from "./chrome/ShortcutsDialog.js";
+import { VariablesPanel } from "./chrome/VariablesPanel.js";
 import { CommandPalette } from "./chrome/CommandPalette.js";
 import { BrowserSidebar, startSidebar } from "./chrome/BrowserSidebar.js";
 import { Presentation } from "./chrome/Presentation.js";
@@ -162,6 +163,8 @@ export function App({ initial }: { initial: string }) {
             </div>
           )}
           {commenting ? <CommentsPanel /> : <PropertiesPanel />}
+          {/* Beside the rail, over the canvas (Pen's Variables panel). */}
+          <VariablesPanel left={(panelOpen ? 394 : 8) + 44} />
           <CardKindMenu />
           <BrowserUrlField />
           <BrowserLiveBar />
