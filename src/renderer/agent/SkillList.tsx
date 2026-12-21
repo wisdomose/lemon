@@ -38,7 +38,7 @@ export function SkillList({
     <div
       // Clicks in the list mustn't take the caret out of the prompt.
       onMouseDown={(e) => e.preventDefault()}
-      className="absolute right-px bottom-[calc(100%+1px)] left-px rounded-b-[16px] bg-island px-[15px] pt-2 pb-0 text-[12px]"
+      className="absolute right-0 bottom-[calc(100%+8px)] left-0 rounded-[10px] bg-island px-[5px] py-[5px] text-[12.5px] shadow-island"
     >
       <div ref={setRows} role="listbox" aria-label="Skills" className="scroll-quiet max-h-[300px] overflow-y-auto">
         {skills.map((s, i) => (
@@ -50,7 +50,7 @@ export function SkillList({
             onClick={() => onPick(s)}
             className={cx("group flex h-[30px] cursor-default items-center gap-2 rounded-[6px] px-2.5", i === active && "bg-input")}
           >
-            <Box size={14} strokeWidth={1.5} className="shrink-0 text-[#c084fc]" />
+            <Box size={14} strokeWidth={1.5} className="shrink-0 text-ink2" />
             <span className="shrink-0 font-semibold text-foreground">{s.name}</span>
             <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{s.description}</span>
             {s.added && (
@@ -87,7 +87,7 @@ export function FileList({ files, active, onActive, onPick }: { files: Workspace
   }, [rows, active]);
   if (!files.length) return null;
   return (
-    <div onMouseDown={(e) => e.preventDefault()} className="absolute right-px bottom-[calc(100%+1px)] left-px rounded-b-[16px] bg-island px-[15px] pt-2 pb-[9px] text-[12px]">
+    <div onMouseDown={(e) => e.preventDefault()} className="absolute right-0 bottom-[calc(100%+8px)] left-0 rounded-[10px] bg-island px-[5px] py-[5px] text-[12.5px] shadow-island">
       <div ref={setRows} role="listbox" aria-label="Files" className="scroll-quiet max-h-[300px] overflow-y-auto">
         {files.map((f, i) => {
           const at = f.path.lastIndexOf("/");

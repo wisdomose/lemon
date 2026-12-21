@@ -295,7 +295,7 @@ function UrlField({ value, onSet, placeholder = "https://…" }: { value: string
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   return (
-    <label className={cx(FIELD, "w-full focus-within:ring-1 focus-within:ring-[#3b82f6] hover:ring-1 hover:ring-input")}>
+    <label className={cx(FIELD, "w-full focus-within:ring-1 focus-within:ring-select hover:ring-1 hover:ring-hairline")}>
       <input
         value={text}
         placeholder={placeholder}

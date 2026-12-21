@@ -14,6 +14,14 @@ import { MENU_PANEL as PANEL, MENU_ROW_SUBTLE as ROW, MenuContent, MenuItem, Men
 import { FOOTER_BUTTON, cx } from "../ui/kit.js";
 import { effortChoices, refreshClaudeModels, refreshCodexModels, refreshProviders } from "./model-catalog.js";
 
+/** A model's name as the command bar shows it: "opus-5.5" for Claude Opus 5.5, "codex" for Codex (default). */
+export const shortModel = (label: string) =>
+  label
+    .replace(/^Claude\s+/i, "")
+    .replace(/\s*\(.*\)$/, "")
+    .toLowerCase()
+    .replace(/\s+/g, "-");
+
 export function ModelPicker() {
   const model = useEditor((s) => s.model);
   const models = useEditor((s) => s.codexModels);
@@ -27,9 +35,9 @@ export function ModelPicker() {
         <button
           type="button"
           aria-label={`Model: ${label}`}
-          className={cx(FOOTER_BUTTON, "ml-[3px] flex h-6 min-w-0 items-center gap-1 rounded-[7px] px-1 hover:text-[#9b9ca0]")}
+          className={cx(FOOTER_BUTTON, "flex h-[22px] items-center gap-1 rounded-[4px] border border-hairline px-1.5 font-mono text-[11px] text-ink2 hover:text-foreground data-[state=open]:bg-island3 min-w-0 gap-[3px]")}
         >
-          <span className="max-w-[180px] truncate">{label}</span> <ChevronDown size={12} strokeWidth={1.5} />
+          <span className="max-w-[140px] truncate">{shortModel(label)}</span> <ChevronDown size={11} strokeWidth={1.5} className="shrink-0 text-ink3" />
         </button>
       </M.Trigger>
       <ModelMenu model={model} />

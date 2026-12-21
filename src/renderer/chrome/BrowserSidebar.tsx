@@ -58,7 +58,7 @@ const SHOT_GAP = 40;
 
 /** How far from the window's right the right-hand panels sit: left of the sidebar while it is open, as in Pen. */
 export function useRightInset(): number {
-  return useEditor((st) => (st.sidebar?.open ? 8 + SIDEBAR_WIDTH + 8 : 8));
+  return useEditor((st) => (st.sidebar?.open ? 10 + SIDEBAR_WIDTH + 10 : 10));
 }
 
 /** Starts following the host's sidebar state. */
@@ -92,7 +92,7 @@ export function BrowserSidebar() {
   const page = s.url !== null;
   const pick = page ? s.pick : null;
   // Expanded, it covers the canvas from the left column (or the window's edge) to the right.
-  const place = s.expanded ? { left: panelOpen ? 394 : 8 } : { width: SIDEBAR_WIDTH };
+  const place = s.expanded ? { left: panelOpen ? 324 : 58 } : { width: SIDEBAR_WIDTH };
   const grip = (e: React.MouseEvent) => {
     const top = pageBox.current?.getBoundingClientRect().top;
     const panel = pageBox.current?.closest("[data-browser-sidebar]")?.getBoundingClientRect();
@@ -109,15 +109,15 @@ export function BrowserSidebar() {
     addEventListener("mouseup", up);
   };
   return (
-    <Island data-browser-sidebar className="absolute top-[58px] right-2 bottom-2 flex flex-col overflow-hidden" style={place}>
+    <Island data-browser-sidebar className="absolute top-[60px] right-[10px] bottom-[10px] flex flex-col overflow-hidden" style={place}>
       <Toolbar s={s} page={page} />
       {pick && <Crumbs pick={pick} />}
-      <div className="h-px shrink-0 bg-[#202020]" />
+      <div className="h-px shrink-0 bg-hairline2" />
       <div ref={pageBox} className={cx("flex min-h-0 flex-col", pageHeight === null && "flex-1")} style={pageHeight === null ? undefined : { height: pageHeight }}>
         {page ? <PageView s={s} /> : <Start recent={s.recent} />}
       </div>
-      <div className="h-px shrink-0 bg-[#202020]" />
-      <div onMouseDown={grip} className="flex h-[14px] shrink-0 cursor-row-resize items-center justify-center text-[#626270]">
+      <div className="h-px shrink-0 bg-hairline2" />
+      <div onMouseDown={grip} className="flex h-[14px] shrink-0 cursor-row-resize items-center justify-center text-ink3">
         <GripHorizontal size={12} strokeWidth={2} />
       </div>
       {pick && <StyleBar pick={pick} />}
@@ -302,12 +302,12 @@ function Toolbar({ s, page }: { s: SidebarState; page: boolean }) {
         type="button"
         disabled={!page}
         onClick={() => void importToCanvas(s.pick ? "pick" : "full")}
-        className={cx("ml-[14px] h-7 w-[62px] shrink-0 rounded-[8px] text-[13px] font-medium", page ? "bg-[#FAFAFA] text-[#18181B] hover:bg-white" : "bg-foreground/10 text-muted-foreground")}
+        className={cx("ml-[14px] h-7 w-[62px] shrink-0 rounded-[8px] text-[13px] font-medium", page ? "bg-primary text-primary-foreground hover:bg-primary-hover" : "bg-island3 text-ink3")}
       >
         Import
       </button>
       <Screenshot page={page} picked={!!s.pick} />
-      <div className="mx-[10px] h-4 w-px shrink-0 bg-[#4F4F51]" />
+      <div className="mx-[10px] h-4 w-px shrink-0 bg-hairline" />
       <ToolButton icon={s.expanded ? Minimize2 : Maximize2} label={s.expanded ? "Collapse" : "Expand"} active={s.expanded} onClick={() => void bridge.browser.sidebar("expand", !s.expanded)} />
       <MoreMenu s={s} page={page} />
       <ToolButton icon={PanelRight} label="Close Browser" onClick={() => toggleSidebar(false)} className="ml-[5px]" />
@@ -360,7 +360,7 @@ function Address({ s, page, Device }: { s: SidebarState; page: boolean; Device: 
   return (
     <div
       className={cx(
-        "ml-[8px] flex h-7 items-center rounded-full bg-[#464749] pr-[4px] pl-[8px] focus-within:ring-1 focus-within:ring-[#76C3EB]",
+        "ml-[8px] flex h-7 items-center rounded-[6px] bg-island2 pr-[4px] pl-[8px] focus-within:ring-1 focus-within:ring-select",
         s.expanded ? "min-w-0 flex-1" : "w-[113px] shrink-0",
       )}
     >
@@ -399,7 +399,7 @@ function Address({ s, page, Device }: { s: SidebarState; page: boolean; Device: 
         aria-label="Device"
         title="Device"
         onClick={() => void bridge.browser.sidebar("device")}
-        className="flex h-[20px] w-[28px] shrink-0 items-center justify-center rounded-full bg-[#535456] text-foreground"
+        className="flex h-[20px] w-[28px] shrink-0 items-center justify-center rounded-[4px] bg-island3 text-foreground"
       >
         <Device size={14} strokeWidth={1.5} className={s.device === "tablet" ? "rotate-90" : undefined} />
       </button>
@@ -514,7 +514,7 @@ function PageView({ s }: { s: SidebarState }) {
   // CSS pixels of the page → the sidebar.
   const css = k * s.zoom;
   return (
-    <div ref={box} className="relative min-h-0 flex-1 overflow-hidden bg-[#101418]">
+    <div ref={box} className="relative min-h-0 flex-1 overflow-hidden bg-canvas">
       <canvas
         ref={canvas}
         tabIndex={0}
@@ -560,7 +560,7 @@ function Start({ recent }: { recent: string[] }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4 py-6">
       <div className="flex flex-col items-center text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-[12px] bg-[#D9D9D9] text-[#27272A]">
+        <div className="flex h-14 w-14 items-center justify-center rounded-[12px] bg-island3 text-ink2">
           <Globe size={22} strokeWidth={1.5} />
         </div>
         <div className="mt-[22px] text-[16px] leading-[20px] font-semibold text-foreground">Import from the web</div>

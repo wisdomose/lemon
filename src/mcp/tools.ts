@@ -8,7 +8,9 @@ export const INSTRUCTIONS = `This MCP server is for interacting with ${PRODUCT.n
 
 While ${PRODUCT.name} has a .pen file open it keeps its own copy and saves over the file: change open files only through these tools, never by writing the file. Follow each tool's input schema exactly.
 
-Make sure you are aware of the .pen schema and the instructions for the execute tool.`;
+Make sure you are aware of the .pen schema and the instructions for the execute tool.
+
+People leave feedback as comments pinned on the canvas: read them with get_comments, and answer with reply_comment.`;
 
 const filePath = z.string().describe("An optional file path to access a .pen file.");
 
@@ -90,6 +92,37 @@ Use it when you talk about a specific part of the design (a problem you found, a
       nodeIds: z.array(z.string()).min(1).max(20).describe("Ids of the elements to show: frames or anything inside them."),
       note: z.string().max(200).optional().describe("A short note shown beside them, e.g. \"This button's contrast is too low\"."),
       filePath,
+    },
+  },
+  get_comments: {
+    description: `Read the comments people left on the design. Each comment is a pin on the canvas with a thread of messages, open or resolved. A pin on an element gives its node id, so you can find the element and change it with the execute tool.
+
+Usage:
+1. get_comments(): the open threads in the file shown
+2. Work on each one, then reply_comment({ threadId, text, resolve: true }) to say what you changed and close it. Leave a thread open when you are asking a question instead.`,
+    annotations: { title: `Read ${PRODUCT.name} comments`, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: {
+      status: z.enum(["open", "resolved", "all"]).optional().describe("Which threads to read (default open)."),
+      filePath: filePath.optional(),
+    },
+  },
+  reply_comment: {
+    description: `Reply to a comment thread, under your own name. Say briefly what you changed, or ask what you need to know. Pass resolve: true to also close the thread once its feedback is done.`,
+    annotations: { title: `Reply to a ${PRODUCT.name} comment`, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: {
+      threadId: z.string().describe("The thread's id, from get_comments."),
+      text: z.string().min(1).max(2000).describe("Your reply."),
+      resolve: z.boolean().optional().describe("Also resolve the thread (default false)."),
+      filePath: filePath.optional(),
+    },
+  },
+  resolve_comment: {
+    description: `Resolve comment threads whose feedback is done, or reopen them. Prefer reply_comment with resolve: true, so the person sees what you did.`,
+    annotations: { title: `Resolve ${PRODUCT.name} comments`, readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: {
+      threadIds: z.array(z.string()).min(1).max(50).describe("Ids of the threads, from get_comments."),
+      reopen: z.boolean().optional().describe("Reopen them instead of resolving (default false)."),
+      filePath: filePath.optional(),
     },
   },
   read_skill: {

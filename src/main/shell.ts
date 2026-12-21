@@ -14,10 +14,12 @@ export interface TabInfo {
   edited: boolean;
 }
 
-/** What every page is told: the file tabs, and which tab is shown ("home" or a file tab's id). */
+/** What every page is told: the file tabs, which tab is shown ("home" or a file tab's id), and the window's state. */
 export interface Tabs {
   tabs: TabInfo[];
   active: number | "home";
+  /** The window fills the screen (maximised or full screen). */
+  maximized?: boolean;
 }
 
 /** A file tab's page and what the strip shows for it. */
@@ -42,7 +44,22 @@ export class Shell {
 
   constructor(opts: { homeUrl: string; preload: string; onClosed: () => void }) {
     // app.getAppPath resolves the bundled asset inside packaged apps too.
-    this.win = new BaseWindow({ icon: join(app.getAppPath(), "assets", "icon.png"), width: 1600, height: 1000, title: PRODUCT.name, backgroundColor: "#141414" });
+    // No title bar: the top bar's empty strip drags the window. macOS keeps its traffic lights, in the file
+    // island (12px from its left, centred on the 40px bar); elsewhere the top bar draws the window buttons.
+    const mac = process.platform === "darwin";
+    this.win = new BaseWindow({
+      icon: join(app.getAppPath(), "assets", "icon.png"),
+      width: 1600,
+      height: 1000,
+      title: PRODUCT.name,
+      backgroundColor: "#0c0d0f",
+      ...(mac ? { titleBarStyle: "hidden" as const, trafficLightPosition: { x: 22, y: 24 } } : { frame: false }),
+    });
+    // The top bar's maximise button shows restore while maximised.
+    this.win.on("maximize", () => this.tell());
+    this.win.on("unmaximize", () => this.tell());
+    this.win.on("enter-full-screen", () => this.tell());
+    this.win.on("leave-full-screen", () => this.tell());
     this.home = page(opts.preload);
     this.win.contentView.addChildView(this.home);
     void this.home.webContents.loadURL(opts.homeUrl);
@@ -123,13 +140,13 @@ export class Shell {
 
   /** Every page learns the tabs again (a name or a saved state changed). */
   tell(): void {
-    const state: Tabs = { tabs: this.files.map((f) => f.tab()), active: this.active ? this.active.tab().id : "home" };
+    const state = this.tabs();
     if (this.active) this.win.setTitle(this.active.tab().name);
     for (const wc of this.pages()) if (reachable(wc)) wc.send("tabs:state", state);
   }
 
   tabs(): Tabs {
-    return { tabs: this.files.map((f) => f.tab()), active: this.active ? this.active.tab().id : "home" };
+    return { tabs: this.files.map((f) => f.tab()), active: this.active ? this.active.tab().id : "home", maximized: this.win.isMaximized() || this.win.isFullScreen() };
   }
 
   /** Every page fills the window. */
@@ -144,7 +161,7 @@ const RELOAD_AGAIN_AFTER_MS = 60_000;
 /** A tab's page: the app's preload, sandboxed. */
 export function page(preload: string): WebContentsView {
   const view = new WebContentsView({ webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false } });
-  view.setBackgroundColor("#141414");
+  view.setBackgroundColor("#0c0d0f");
   // A page whose renderer crashed or was killed loads again: an editor asks for its whole document as
   // it loads (doc:state), so the board comes back as the main process has it. One that dies again
   // within a minute is left as it is, so a page that always crashes doesn't reload forever.

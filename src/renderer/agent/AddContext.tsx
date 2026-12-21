@@ -32,9 +32,9 @@ export function AddContext({ focusPrompt, pickSkill, pickStyle }: { focusPrompt:
               type="button"
               tabIndex={-1}
               aria-label="Add to context"
-              className={cx(FOOTER_BUTTON, "-ml-1 flex h-6 w-6 items-center justify-center rounded-full hover:bg-white/10 data-[state=open]:bg-white/10")}
+              className={cx(FOOTER_BUTTON, "flex h-7 w-7 items-center justify-center rounded-[6px] text-ink2 hover:bg-hover hover:text-foreground data-[state=open]:bg-island3 data-[state=open]:text-foreground")}
             >
-              <Plus size={14} strokeWidth={1.5} />
+              <Plus size={15} strokeWidth={1.5} />
             </button>
           </M.Trigger>
         </Tip>
@@ -69,7 +69,7 @@ export function AttachmentTray() {
   if (!attachments.length) return null;
   return (
     // One row shows (and a sliver of the next); the × of the top row overhangs into the padding.
-    <div className="scroll-quiet -mt-[6px] mb-[10px] flex max-h-[63px] shrink-0 flex-wrap items-start gap-1.5 overflow-y-auto pt-[5px] pr-1">
+    <div className="scroll-quiet flex max-h-[63px] shrink-0 flex-wrap items-start gap-1.5 overflow-y-auto pt-[5px] pr-1">
       {attachments.map((a) =>
         a.kind === "image" ? (
           <div key={a.id} className="relative h-12 w-12 shrink-0">
@@ -78,7 +78,7 @@ export function AttachmentTray() {
               type="button"
               aria-label={`Remove ${a.name}`}
               onClick={() => detach(a.id)}
-              className="absolute -top-[5px] -right-[5px] hidden h-[14px] w-[14px] items-center justify-center rounded-full bg-[#52525b] text-white group-hover/box:flex"
+              className="absolute -top-[5px] -right-[5px] hidden h-[14px] w-[14px] items-center justify-center rounded-full bg-ink2 text-island group-hover/box:flex"
             >
               <X size={9} strokeWidth={2.5} />
             </button>
@@ -86,10 +86,10 @@ export function AttachmentTray() {
         ) : (
           <div
             key={a.id}
-            className="flex h-[26px] max-w-[180px] shrink-0 items-center gap-1 rounded-[6px] border border-input pr-1.5 pl-2 text-[11px] text-muted-foreground"
+            className="flex h-[24px] max-w-[180px] shrink-0 items-center gap-1 rounded-[4px] border border-hairline pr-1.5 pl-2 font-mono text-[10.5px] text-ink2"
           >
             <FileText size={12} strokeWidth={1.5} className="shrink-0" />
-            <span className="truncate text-foreground/80">{a.name}</span>
+            <span className="truncate">{a.name}</span>
             <button
               type="button"
               aria-label={`Remove ${a.name}`}

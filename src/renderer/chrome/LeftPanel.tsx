@@ -1,8 +1,10 @@
-// The left panel: tabs (Agent, Layers, Slides, Components, Libraries) and their content.
+// The left panel, beside the tool rail: tabs (Layers, Components, Libraries, Slides), their content, and
+// the file's variables at the foot. The agent lives in the command bar at the bottom of the canvas.
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   AlignStartHorizontal,
   AlignStartVertical,
+  Braces,
   ChevronDown,
   ChevronRight,
   Circle,
@@ -12,9 +14,6 @@ import {
   EyeOff,
   File,
   Hash,
-  Layers,
-  Library,
-  MessageCircle,
   Play,
   Plus,
   Presentation,
@@ -27,13 +26,12 @@ import {
 } from "lucide-react";
 import type { TreeNode } from "../../doc/schema.js";
 import { screenshot } from "../../render/screenshot.js";
-import { AgentPanel } from "../agent/AgentPanel.js";
 import { assets, assetsVersion, currentScene, doc, edit, engine } from "../scene.js";
 import * as docStore from "../../doc/store.js";
 import { isCanvasRoot } from "../../doc/schema.js";
 import { store, useEditor, type Tab } from "../store.js";
 import { schedule } from "../canvas/canvas.js";
-import { ICON, Island, cx } from "../ui/kit.js";
+import { Island, Tip, cx } from "../ui/kit.js";
 import { COMPONENT_DRAG, COPY_COLOUR, mainComponents, makeComponents, reveal } from "../components.js";
 import { ContextContent, ContextItem, ContextRoot, ContextSeparator, ContextTrigger, MenuContent, MenuItem, MenuSeparator } from "../ui/menu.js";
 import { deletePage, duplicatePage, movePage, newPage, renamePage, showPage } from "../pages.js";
@@ -43,36 +41,55 @@ import { sharePrototype } from "../share.js";
 import { CanvasMenu } from "./CanvasMenu.js";
 import { slides, startPresenting } from "../present.js";
 
-const TABS: { tab: Tab; icon: LucideIcon; label: string }[] = [
-  { tab: "agent", icon: MessageCircle, label: "Agent" },
-  { tab: "layers", icon: Layers, label: "Layers" },
-  { tab: "slides", icon: Presentation, label: "Slides" },
-  { tab: "components", icon: Component, label: "Components" },
-  { tab: "libraries", icon: Library, label: "Libraries" },
+const TABS: { tab: Tab; label: string }[] = [
+  { tab: "layers", label: "Layers" },
+  { tab: "components", label: "Components" },
+  { tab: "libraries", label: "Libraries" },
 ];
+
+/** A mono small-caps heading ("LAYERS", "THIS FILE · 6"). */
+export function Cap({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <div className={cx("font-mono text-[10px] tracking-[0.12em] text-ink3 uppercase", className)}>{children}</div>;
+}
 
 export function LeftPanel() {
   const tab = useEditor((s) => s.tab);
   return (
-    <Island className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-1 px-3 pt-3 pb-3">
+    <Island data-left-panel className="absolute top-[60px] bottom-[10px] left-[58px] flex w-[256px] flex-col overflow-hidden">
+      <div role="tablist" className="flex shrink-0 items-center gap-0.5 px-2 pt-2 pb-1">
         {TABS.map((t) => (
           <button
             key={t.tab}
             type="button"
+            role="tab"
+            aria-selected={t.tab === tab}
             onClick={() => store.set({ tab: t.tab })}
             className={cx(
-              "flex h-[29px] items-center gap-1.5 rounded-[8px] text-[13px] font-semibold text-foreground",
-              t.tab === tab ? "bg-tab-active px-2.5" : "w-[33px] justify-center hover:bg-foreground/5",
+              "flex h-[26px] items-center rounded-[6px] px-[9px] text-[12.5px] outline-none focus-visible:ring-1 focus-visible:ring-select",
+              t.tab === tab ? "bg-island3 font-semibold text-foreground" : "text-ink2 hover:bg-hover hover:text-foreground",
             )}
-            aria-label={t.label}
           >
-            <t.icon {...ICON} />
-            {t.tab === tab && t.label}
+            {t.label}
           </button>
         ))}
+        <span className="flex-1" />
+        {/* Slides fits as an icon at the row's end. */}
+        <Tip label="Slides">
+          <button
+            type="button"
+            role="tab"
+            aria-label="Slides"
+            aria-selected={tab === "slides"}
+            onClick={() => store.set({ tab: "slides" })}
+            className={cx(
+              "flex h-[26px] w-[26px] items-center justify-center rounded-[6px] outline-none focus-visible:ring-1 focus-visible:ring-select",
+              tab === "slides" ? "bg-island3 text-foreground" : "text-ink2 hover:bg-hover hover:text-foreground",
+            )}
+          >
+            <Presentation size={14} strokeWidth={1.5} />
+          </button>
+        </Tip>
       </div>
-      {tab === "agent" && <AgentPanel />}
       {tab === "layers" && (
         <>
           <PagesSection />
@@ -82,7 +99,24 @@ export function LeftPanel() {
       {tab === "slides" && <SlidesPanel />}
       {tab === "components" && <ComponentsPanel />}
       {tab === "libraries" && <LibrariesPanel />}
+      <VariablesFoot />
     </Island>
+  );
+}
+
+/** The foot: how many variables the file has, and how many themes (the values of its theme axes). */
+function VariablesFoot() {
+  const version = useEditor((s) => s.docVersion);
+  const { count, themes } = useMemo(() => {
+    const axes = Object.values(docStore.getThemes(doc));
+    return { count: docStore.variablesOf(doc).size, themes: axes.reduce((n, values) => n + values.length, 0) };
+  }, [version]);
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-t border-hairline2 px-3 py-2.5 font-mono text-[11px] text-ink2">
+      <Braces size={13} strokeWidth={1.5} className="text-ink3" />
+      {count} variable{count === 1 ? "" : "s"}
+      {themes > 0 && ` · ${themes} theme${themes === 1 ? "" : "s"}`}
+    </div>
   );
 }
 
@@ -103,14 +137,14 @@ function PagesSection() {
     movePage(dragging, others.indexOf(onto) + (after ? 1 : 0));
   };
   return (
-    <div className="mb-1 shrink-0 border-b border-input px-1.5 pb-2" data-pages>
-      <div className="flex h-7 items-center justify-between pr-0.5 pl-2.5 text-[12px] font-semibold text-foreground">
+    <div className="mb-1 shrink-0 border-b border-hairline2 px-1.5 pb-2" data-pages>
+      <div className="flex h-7 items-center justify-between pr-0.5 pl-2.5 font-mono text-[10px] tracking-[0.12em] text-ink3 uppercase">
         <span>Pages</span>
         <button
           type="button"
           aria-label="Add page"
           onClick={newPage}
-          className="flex h-6 w-6 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+          className="flex h-6 w-6 items-center justify-center rounded-[5px] text-ink2 hover:bg-hover hover:text-foreground"
         >
           <Plus size={14} strokeWidth={1.5} />
         </button>
@@ -147,11 +181,11 @@ function PagesSection() {
                   onClick={() => showPage(id)}
                   onDoubleClick={() => setNaming(id)}
                   className={cx(
-                    "relative flex h-7 cursor-default items-center rounded-[5px] pr-[10px] pl-[7px] text-[12px]",
-                    shown ? "bg-layer-active font-semibold text-layer-active-text" : "text-foreground hover:bg-foreground/[0.06]",
+                    "relative flex h-[26px] cursor-default items-center rounded-[5px] pr-[10px] pl-[7px] text-[12px]",
+                    shown ? "bg-select-soft font-medium text-foreground" : "text-ink2 hover:bg-hover hover:text-foreground",
                   )}
                 >
-                  <File size={14} strokeWidth={1.5} className="mr-[10px] shrink-0 text-muted-foreground" />
+                  <File size={14} strokeWidth={1.5} className="mr-[10px] shrink-0 text-ink3" />
                   {naming === id ? (
                     <NameField
                       initial={name}
@@ -186,12 +220,12 @@ function PagesSection() {
 // with a crossed-out eye; an eye on the hovered row; the selected row blue and the rows inside it a
 // darker blue, joined into one block.
 const expandAll = new URLSearchParams(location.search).get("expand") === "all";
-const ROW_H = 28;
+const ROW_H = 26;
 const OVERSCAN = 12;
-const INDENT = 13;
+const INDENT = 14;
 const MAIN_ROW = "#a78bfa";
 const COPY_ROW = "#a5b4fc";
-const DROP = "#3d99ff";
+const DROP = "var(--g-select)";
 const NO_DRAG_IMAGE = Object.assign(new Image(), { src: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" });
 
 function allIds(n: TreeNode): string[] {
@@ -397,7 +431,7 @@ function LayersPanel() {
         <div
           ref={list}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-          className="-mt-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-1.5 pb-2"
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-1.5 pb-2"
           // Only a layer row has a menu.
           onContextMenu={(e) => !(e.target as Element).closest("[data-layer]") && e.preventDefault()}
         >
@@ -452,11 +486,10 @@ function LayersPanel() {
                   onMouseEnter={() => (store.set({ hover: node.id }), schedule())}
                   onMouseLeave={() => (store.set({ hover: null }), schedule())}
                   className={cx(
-                    "group relative flex h-7 cursor-default items-center pr-[10px] text-[12px]",
-                    container ? "font-semibold" : "font-normal",
-                    selected ? "bg-layer-active text-layer-active-text" : block ? "bg-layer-inside text-foreground" : "text-foreground",
-                    !block && (hover === node.id ? "bg-foreground/[0.06]" : "hover:bg-foreground/[0.06]"),
-                    target?.id === node.id && target.zone === "into" && "ring-1 ring-inset ring-[#3d99ff]",
+                    "group relative flex h-[26px] cursor-default items-center pr-2 text-[12.5px]",
+                    selected ? "bg-layer-active font-semibold text-layer-active-text" : block ? "bg-layer-inside text-foreground" : container ? "text-foreground" : "text-ink2",
+                    !block && (hover === node.id ? "bg-hover" : "hover:bg-hover"),
+                    target?.id === node.id && target.zone === "into" && "ring-1 ring-inset ring-select",
                   )}
                   style={{
                     paddingLeft: 2 + depth * INDENT,
@@ -467,17 +500,17 @@ function LayersPanel() {
                   }}
                 >
                   <span
-                    className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground"
+                    className="flex h-4 w-4 shrink-0 items-center justify-center text-ink3"
                     onClick={(e) => {
                       e.stopPropagation();
                       if (hasKids) toggle(node.id);
                     }}
                     onDoubleClick={(e) => e.stopPropagation()}
                   >
-                    {hasKids && (open.has(node.id) ? <ChevronDown size={12} strokeWidth={1.5} /> : <ChevronRight size={12} strokeWidth={1.5} />)}
+                    {hasKids && (open.has(node.id) ? <ChevronDown size={11} strokeWidth={1.75} /> : <ChevronRight size={11} strokeWidth={1.75} />)}
                   </span>
                   <span className={cx("flex min-w-0 flex-1 items-center", hidden && "opacity-40")}>
-                    <Icon size={14} strokeWidth={1.5} className="mr-[10px] ml-[5px] shrink-0 text-muted-foreground" style={tone ? { color: tone } : undefined} />
+                    <Icon size={13} strokeWidth={1.5} className={cx("mr-[7px] ml-[3px] shrink-0", selected ? "text-select" : "text-ink3")} style={tone && !selected ? { color: tone } : undefined} />
                     {naming === node.id ? (
                       <NameField
                         initial={labelOf(node)}
@@ -487,7 +520,7 @@ function LayersPanel() {
                         }}
                       />
                     ) : (
-                      <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap" style={tone ? { color: tone } : undefined}>
+                      <span className="min-w-0 flex-1 truncate" style={tone && !selected ? { color: tone } : undefined}>
                         {labelOf(node)}
                       </span>
                     )}
@@ -496,13 +529,13 @@ function LayersPanel() {
                     type="button"
                     aria-label={hidden ? "Show layer" : "Hide layer"}
                     className={cx(
-                      "ml-2 h-4 w-4 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground",
+                      "ml-2 h-4 w-4 shrink-0 items-center justify-center text-ink3 hover:text-foreground",
                       hidden || hover === node.id ? "flex" : "hidden group-hover:flex",
                     )}
                     onClick={(e) => (e.stopPropagation(), setHidden(node, !hidden), schedule())}
                     onDoubleClick={(e) => e.stopPropagation()}
                   >
-                    {hidden ? <EyeOff size={14} strokeWidth={1.5} /> : <Eye size={14} strokeWidth={1.5} />}
+                    {hidden ? <EyeOff size={12} strokeWidth={1.5} /> : <Eye size={12} strokeWidth={1.5} />}
                   </button>
                   {target?.id === node.id && target.zone !== "into" && (
                     <span className={cx("pointer-events-none absolute right-0 -left-1.5 h-px", target.zone === "before" ? "top-0" : "bottom-0")} style={{ background: DROP }} />
@@ -539,7 +572,7 @@ function NameField({ initial, onDone }: { initial: string; onDone: (name: string
         else if (e.key === "Escape") finish(null);
       }}
       onBlur={(e) => finish(e.currentTarget.value)}
-      className="-ml-[5px] h-[26px] w-[154px] max-w-full min-w-0 rounded-[5px] border border-[#3d99ff] bg-[#18191b] px-1 text-[12px] text-foreground outline-none"
+      className="-ml-[5px] h-[22px] w-[154px] max-w-full min-w-0 rounded-[4px] border border-select bg-island2 px-1 text-[12.5px] text-foreground outline-none"
     />
   );
 }
@@ -710,12 +743,12 @@ function SlidesPanel() {
               onDragEnd={() => setDrag(null)}
               className={cx(
                 "relative flex h-[160px] cursor-default items-center justify-center rounded-[10px] bg-thumb outline-offset-[-2px]",
-                f.id === picked && "outline-2 outline-[#3d99ff] outline-solid",
+                f.id === picked && "outline-2 outline-select outline-solid",
                 drag?.id === f.id && "opacity-50",
               )}
             >
-              {drag && drag.over === i && drag.id !== f.id && <div className="absolute -top-[5px] right-0 left-0 h-0.5 rounded bg-[#3d99ff]" />}
-              {drag && drag.over === i + 1 && i === slideList.length - 1 && <div className="absolute right-0 -bottom-[5px] left-0 h-0.5 rounded bg-[#3d99ff]" />}
+              {drag && drag.over === i && drag.id !== f.id && <div className="absolute -top-[5px] right-0 left-0 h-0.5 rounded bg-select" />}
+              {drag && drag.over === i + 1 && i === slideList.length - 1 && <div className="absolute right-0 -bottom-[5px] left-0 h-0.5 rounded bg-select" />}
               <span className="absolute top-2 left-2 flex h-5 w-5 items-center justify-center rounded-full bg-input text-[11px]">{i + 1}</span>
               {url && <img src={url} alt="" draggable={false} className="max-h-[148px] max-w-[200px] object-contain" />}
             </div>

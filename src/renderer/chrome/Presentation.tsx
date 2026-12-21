@@ -655,7 +655,7 @@ function Spots({ spots }: { spots: Hotspot[] }) {
             className={cx(
               "absolute rounded-[2px] transition-[background-color,box-shadow] duration-300",
               clicks.length > 0 && "cursor-pointer",
-              stage.flash && clicks.length > 0 ? "bg-[#3d99ff]/25 shadow-[inset_0_0_0_2px_#3d99ff]" : "bg-transparent",
+              stage.flash && clicks.length > 0 ? "bg-select/25 shadow-[inset_0_0_0_2px_var(--g-select)]" : "bg-transparent",
             )}
             style={{ left: spot.box.x * scale, top: spot.box.y * scale, width: spot.box.w * scale, height: spot.box.h * scale }}
           >
