@@ -33,7 +33,20 @@ jobs:
         run: |
           npm install --global playwright@1.63.0
           npx --yes playwright@1.63.0 install --with-deps chromium
+      # Poppler's pdftotext reads exported PDFs back as a real reader would (test/pdf-text.test.ts);
+      # xvfb gives the app a screen (test/present-browser-electron.test.ts).
+      - name: Install pdftotext and xvfb
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y poppler-utils xvfb
       - run: pnpm test
         env:
           # Required here: a missing browser fails the tests instead of skipping them.
           LEMON_WINDOW_TESTS: "1"
+      # The built app itself, on a site served by the test: Present browser with real pages.
+      - name: Present browser in the app
+        if: runner.os == 'Linux'
+        run: |
+          pnpm build
+          xvfb-run -a pnpm vitest run test/present-browser-electron.test.ts
+        env:
+          LEMON_ELECTRON_TESTS: "1"

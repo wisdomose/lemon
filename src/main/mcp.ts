@@ -13,6 +13,7 @@ import type { Engine } from "../engine.js";
 import type { Sandbox, Globals } from "../sandbox/sandbox.js";
 import { AgentChange, PersonEdits } from "../doc/live.js";
 import { nodesOf, toTree } from "../doc/store.js";
+import { commentsLine, getComments, replyComment, resolveComments, type CommentAnswer } from "../agent/comment-tools.js";
 import { inProcess, type ScriptRuns } from "../agent/runs.js";
 import { AgentPlaceholders, placeholderIds } from "../agent/placeholders.js";
 import { FailedScripts } from "../agent/patches.js";
@@ -127,6 +128,7 @@ export async function appState(host: McpHost): Promise<string> {
       `- Top-level nodes: ${top.length ? top.map((n) => label(n.id)).join(", ") : "The canvas is empty"}`,
       `- Reusable components: ${components.length ? components.map(label).join(", ") : "No reusable components found"}`,
     );
+    lines.push(commentsLine(editor.doc));
   }
   lines.push("", "## Integrated Browser", "");
   const side = editor?.pages.state();
@@ -309,6 +311,31 @@ export function serveAgent(host: McpHost, link: AgentLink, agentId: string): () 
     host.reveal?.(editor);
     editor.highlight(found, note?.trim() || undefined, agent);
     return { content: [{ type: "text" as const, text: `Showing ${found.length} element${found.length === 1 ? "" : "s"} to the person.${missing.length ? ` Not found: ${missing.join(", ")}.` : ""}` }] };
+  });
+
+  const answer = (r: CommentAnswer) => ({ content: [{ type: "text" as const, text: r.text }], ...(r.ok ? {} : { isError: true }) });
+  mcp.registerTool("get_comments", TOOLS.get_comments, async ({ status, filePath }) => {
+    try {
+      return answer(getComments((await editorFor(filePath)).doc, { status }));
+    } catch (e) {
+      return failure(e);
+    }
+  });
+  mcp.registerTool("reply_comment", TOOLS.reply_comment, async ({ filePath, ...input }) => {
+    try {
+      const editor = await editorFor(filePath);
+      return answer(replyComment(editor.doc, input, agent, new AgentChange(agent, ++sessionOf(editor).steps)));
+    } catch (e) {
+      return failure(e);
+    }
+  });
+  mcp.registerTool("resolve_comment", TOOLS.resolve_comment, async ({ filePath, ...input }) => {
+    try {
+      const editor = await editorFor(filePath);
+      return answer(resolveComments(editor.doc, input, new AgentChange(agent, ++sessionOf(editor).steps)));
+    } catch (e) {
+      return failure(e);
+    }
   });
 
   mcp.registerTool(

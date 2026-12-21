@@ -95,6 +95,9 @@ const bridge: Bridge = {
   who: () => ipcRenderer.invoke("app:who"),
   reloadComments: () => ipcRenderer.invoke("comments:reload"),
   appCommand: (command) => ipcRenderer.invoke("app:command", command),
+  recents: () => ipcRenderer.invoke("app:recents"),
+  openPath: (path) => ipcRenderer.invoke("app:open-path", path),
+  platform: process.platform,
   saveExport: (bytes, name, ext) => ipcRenderer.invoke("export:save", bytes, name, ext),
   printPdf: (pages) => ipcRenderer.invoke("export:pdf", pages),
   scripts: {

@@ -15,10 +15,12 @@ const ICONS: Record<string, IconNode> = { frame: Frame, text: Type, rect: Square
 
 /** A skill's chip is filled purple, a style's is narrower (Pen, 3 Nov 2026); the others are outlined. */
 export const CHIP_LOOK: Record<string, string> = {
-  skill: "max-w-[200px] bg-[#3c1e58] text-[#d2b3f0]",
-  style: "max-w-[140px] border border-input text-muted-foreground",
+  skill: "max-w-[200px] bg-island3 text-foreground",
+  style: "max-w-[140px] border border-hairline text-ink2",
+  file: "max-w-[200px] border border-hairline text-ink2",
 };
-export const CHIP_PLAIN = "max-w-[200px] border border-input text-muted-foreground";
+/** A canvas reference: the selection's soft colour, as the design's "@Order". */
+export const CHIP_PLAIN = "max-w-[200px] bg-select-soft text-select";
 
 /**
  * How a chip looks (measured from the reference: 21px tall, 1px border, 10px muted text). It is anchored
@@ -29,7 +31,7 @@ class ChipView implements NodeView {
   dom: HTMLElement;
   constructor(node: PMNode) {
     const el = document.createElement("span");
-    el.className = `mx-px inline-flex h-[21px] items-center gap-[3px] rounded-[4px] px-[5px] mb-[-2px] align-top text-[10px] leading-none select-none ${
+    el.className = `mx-px inline-flex h-[20px] items-center gap-[3px] rounded-[4px] px-[6px] mb-[-1px] align-top font-mono text-[11px] leading-none select-none ${
       CHIP_LOOK[node.attrs.kind as string] ?? CHIP_PLAIN
     }`;
     el.contentEditable = "false";
@@ -187,6 +189,7 @@ export const PromptEditor = forwardRef<
     view.current = v;
     return () => v.destroy();
   }, []);
+  useEffect(() => view.current?.dom.setAttribute("data-placeholder", placeholder), [placeholder]);
 
   // Rules 2–4 (prompt-doc.ts): the selection chip follows the canvas selection.
   const selectionKey = selection ? `${selection.id}|${selection.name}` : "";

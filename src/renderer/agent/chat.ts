@@ -1,7 +1,7 @@
 // Turns agent events from the host into chat items, and sends prompts. Several agents (a team) send
 // events tagged with their place in the team; their items carry it and the chat groups them.
 import type { TaggedEvent } from "../../agent/team.js";
-import { AGENTS, modelLabel } from "../../agent/models.js";
+import { AGENTS, modelLabel, modelProvider } from "../../agent/models.js";
 import { hideCursor, highlight, moveCursor, schedule, zoomToFit } from "../canvas/canvas.js";
 import { bridge, currentScene, doc, laidOut } from "../scene.js";
 import { childIds, currentPage } from "../../doc/store.js";
@@ -149,7 +149,7 @@ export function handleAgentEvent(e: TaggedEvent, runId: string = currentId): voi
         update(id, (s) => ({ agentStatus: "planning", session: s.session ?? e.prompt }));
       }
       markLive();
-      push(id, { kind: "agent-head", name: e.name, model: modelLabel(e.model, [...store.get().claudeModels, ...store.get().codexModels], store.get().providers), ...tag });
+      push(id, { kind: "agent-head", name: e.name, model: modelLabel(e.model, [...store.get().claudeModels, ...store.get().codexModels], store.get().providers), backend: modelProvider(e.model), ...tag });
       break;
     case "thought":
       push(id, { kind: "thought", seconds: e.seconds, ...tag });

@@ -12,7 +12,7 @@ import { app, BrowserWindow, nativeImage, shell, type WebContents } from "electr
 import * as Y from "yjs";
 import * as docStore from "../doc/store.js";
 import { LOAD_ORIGIN } from "../doc/live.js";
-import { PICKED, SIDEBAR, type Importable, type PageShot, type PageDriver } from "../agent/browser-tool.js";
+import { loadable, PICKED, SIDEBAR, type Importable, type PageShot, type PageDriver } from "../agent/browser-tool.js";
 import { imageUrls, relinkImages, snapshotInPage, toPen, type Snap } from "../agent/import-page.js";
 import { pictureUrl } from "../doc/assets.js";
 import { describeElement } from "../agent/describe-element.js";
@@ -39,8 +39,6 @@ const FRAME_RATE = 30;
 /** The origin of address changes the pages make in the document (they are not loaded again). */
 export const FROM_PAGE = Symbol("browser page");
 
-/** "example.com" → "https://example.com"; addresses with a scheme stay as they are. */
-export const loadable = (url: string) => (/^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`);
 
 interface Live {
   win: BrowserWindow;
@@ -50,7 +48,7 @@ interface Live {
   zoom: number;
 }
 
-export { PICKED, SIDEBAR };
+export { loadable, PICKED, SIDEBAR };
 
 /** What the sidebar's page is laid out for (Pen's device button): laptop fits the sidebar at half size. */
 export type Device = "laptop" | "phone" | "tablet";

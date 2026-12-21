@@ -159,6 +159,18 @@ export interface SvgOptions {
   embedFonts?: boolean;
 }
 
+/**
+ * A stretch of text on one baseline, each character (or cluster) where CanvasKit put it: what a PDF
+ * lays over its picture of a page so the text can be selected and searched. `m` takes the paragraph's
+ * units to the area's (its top-left at 0, 0); `x` and `end` are along the baseline `y`, in those units.
+ */
+export interface PlacedText {
+  units: { text: string; x: number; end: number }[];
+  y: number;
+  size: number;
+  m: Mat;
+}
+
 let svgs = 0;
 
 class SvgCanvas {
@@ -170,6 +182,8 @@ class SvgCanvas {
   private ids = 0;
   /** The faces the text uses, by family|weight|italic. */
   readonly faces = new Map<string, FontFace>();
+  /** The text drawn, placed (see PlacedText). */
+  readonly texts: PlacedText[] = [];
 
   constructor(private ck: CanvasKit, private text: TextEngine, private area: SvgOptions["area"]) {}
 
@@ -377,8 +391,16 @@ class SvgCanvas {
       i += cp > 0xffff ? 2 : 1;
     }
     at.set(byte, info.text.length);
+    const placed = [m[0], m[1], m[2], m[3], m[4] - this.area.x, m[5] - this.area.y] as Mat;
+    let units: PlacedText["units"] = [];
+    let uy = 0;
+    const place = () => {
+      if (units.some((u) => u.text.trim())) this.texts.push({ units, y: uy, size: info.size, m: placed });
+      units = [];
+    };
     // Characters and their places: one tspan a run of single-character glyphs, one a cluster.
     for (const line of para.getShapedLines()) {
+      place();
       for (const run of line.runs) {
         const n = run.glyphs.length;
         let chars = "";
@@ -394,6 +416,9 @@ class SvgCanvas {
           if (!piece || /^[\n\r]+$/.test(piece)) continue;
           const gx = run.positions[i * 2]!;
           const gy = run.positions[i * 2 + 1]!;
+          if (units.length && Math.abs(gy - uy) > 0.01) place();
+          uy = gy;
+          units.push({ text: piece, x: gx, end: run.positions[i * 2 + 2] ?? gx });
           if (chars && Math.abs(gy - y0) > 0.01) flush();
           y0 = gy;
           const points = [...piece];
@@ -409,6 +434,7 @@ class SvgCanvas {
         flush();
       }
     }
+    place();
     if (spans.length) this.emit(`<text${matrix(m)} ${style} xml:space="preserve">${spans.join("")}</text>`);
   }
 
@@ -479,4 +505,11 @@ export async function recordSvg(
     fonts = rules.join("");
   }
   return canvas.finish(o, fonts);
+}
+
+/** The text `draw` draws in `area`, placed (see PlacedText), with no SVG made of it. */
+export function recordText(ck: CanvasKit, text: TextEngine, area: SvgOptions["area"], draw: (kit: CanvasKit, canvas: Canvas) => void): PlacedText[] {
+  const canvas = new SvgCanvas(ck, text, area);
+  draw(recordingKit(ck), canvas as unknown as Canvas);
+  return canvas.texts;
 }

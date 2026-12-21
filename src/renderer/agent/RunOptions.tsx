@@ -9,12 +9,12 @@ import techMobile from "./styles/dark-tech-mobile.webp";
 import editorialWeb from "./styles/editorial-magazine-web.webp";
 import brutalWeb from "./styles/neo-brutalism-web.webp";
 import calmWeb from "./styles/scandi-calm-web.webp";
-import { LayoutGrid, Zap } from "lucide-react";
+import { LayoutGrid } from "lucide-react";
 import { FOOTER_BUTTON, Tip, cx } from "../ui/kit.js";
 import { MAX_AGENTS } from "../../agent/models.js";
 import { store, useEditor } from "../store.js";
 
-const LABEL = "mb-[5px] pl-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase";
+const LABEL = "mb-[5px] pl-1 font-mono text-[10px] tracking-[0.12em] text-ink3 uppercase";
 
 function Chip({ children, selected, disabled, onClick }: { children: ReactNode; selected?: boolean; disabled?: boolean; onClick?: () => void }) {
   return (
@@ -24,12 +24,12 @@ function Chip({ children, selected, disabled, onClick }: { children: ReactNode; 
       onClick={onClick}
       title={disabled ? "Not available yet" : undefined}
       className={cx(
-        "flex h-[26px] min-w-[44px] items-center justify-center gap-1 rounded-[6px] px-2 text-[11px] font-semibold",
+        "flex h-[26px] min-w-[44px] items-center justify-center gap-1 rounded-[6px] px-2 font-mono text-[11px]",
         selected
-          ? "bg-amber-500/15 text-amber-500"
+          ? "bg-select-soft text-select"
           : disabled
-            ? "border border-dashed border-input text-muted-foreground/60"
-            : "border border-input text-muted-foreground hover:text-foreground",
+            ? "border border-dashed border-hairline text-ink3"
+            : "border border-hairline text-ink2 hover:text-foreground",
       )}
     >
       {children}
@@ -45,7 +45,7 @@ function Card({ title, text, selected, onClick }: { title: string; text: string;
       onClick={onClick}
       className={cx(
         "flex h-[46px] flex-1 flex-col items-center justify-center rounded-[6px] border px-2 text-center",
-        selected ? "border-transparent bg-input" : "border-input",
+        selected ? "border-select/50 bg-select-soft" : "border-hairline hover:bg-hover",
       )}
     >
       <span className="text-[11px] leading-[14px] font-semibold text-foreground">{title}</span>
@@ -87,9 +87,9 @@ function OptionPopover({
           side="top"
           align="start"
           sideOffset={sideOffset}
-          alignOffset={fromTrigger ? -4 : -20}
+          alignOffset={fromTrigger ? -4 : -14}
           avoidCollisions={false}
-          className={cx("z-50 rounded-[10px] border border-border bg-popover shadow-island outline-none", className)}
+          className={cx("z-50 rounded-[10px] bg-popover shadow-island outline-none", className)}
         >
           {children}
         </P.Content>
@@ -111,9 +111,10 @@ export function ParallelAgents({ anchor }: { anchor: RefObject<HTMLDivElement | 
         <button
           type="button"
           aria-label="Parallel agents"
-          className={cx(FOOTER_BUTTON, "ml-auto flex h-6 items-center gap-[3px] rounded-[6px] px-1 font-semibold text-amber-500 hover:bg-amber-500/15")}
+          className={cx(FOOTER_BUTTON, "flex h-[22px] items-center gap-1 rounded-[4px] border border-hairline px-1.5 font-mono text-[11px] text-ink2 hover:text-foreground data-[state=open]:bg-island3")}
         >
-          <Zap size={12} strokeWidth={1.75} /> {team.count}x
+          ×{team.count}
+          {team.count > 1 && <span className="text-ink3">{team.mode === "split" ? "split" : "side"}</span>}
         </button>
       )}
     >
@@ -121,8 +122,7 @@ export function ParallelAgents({ anchor }: { anchor: RefObject<HTMLDivElement | 
       <div className="flex gap-1">
         {Array.from({ length: MAX_AGENTS }, (_, i) => i + 1).map((n) => (
           <Chip key={n} selected={team.count === n} onClick={() => set({ count: n })}>
-            {n === 1 && <Zap size={11} strokeWidth={1.75} />}
-            {n}x
+            ×{n}
           </Chip>
         ))}
       </div>
@@ -147,8 +147,8 @@ function CookOption({ children, selected, disabled, onClick }: { children: React
       onClick={onClick}
       className={cx(
         "flex h-8 items-center justify-center rounded-[8px] text-[12px]",
-        selected ? "bg-input font-semibold text-foreground" : "border border-input text-muted-foreground",
-        disabled && "cursor-not-allowed border-input/50 text-muted-foreground/50",
+        selected ? "bg-select-soft font-semibold text-select" : "border border-hairline text-ink2 hover:bg-hover",
+        disabled && "cursor-not-allowed text-ink3 hover:bg-transparent",
       )}
     >
       {children}
@@ -156,7 +156,7 @@ function CookOption({ children, selected, disabled, onClick }: { children: React
   );
 }
 
-const COOK_LABEL = "text-[10px] leading-[14px] font-semibold tracking-wide text-muted-foreground uppercase";
+const COOK_LABEL = "font-mono text-[10px] leading-[14px] tracking-[0.12em] text-ink3 uppercase";
 
 /**
  * What a mode does, on a card above it while hovered (Pen, 3 Nov 2026: a picture, a title, a line).
@@ -230,9 +230,9 @@ export function Variants({ anchor }: { anchor: RefObject<HTMLDivElement | null> 
         <button
           type="button"
           aria-label="Let it cook"
-          className={cx(FOOTER_BUTTON, "ml-[6px] flex h-6 items-center gap-[3px] rounded-[6px] px-1 hover:bg-white/10", on && "text-[#8485f2]")}
+          className={cx(FOOTER_BUTTON, "flex h-[22px] items-center gap-1 rounded-[4px] border border-hairline px-1.5 font-mono text-[11px] text-ink2 hover:text-foreground data-[state=open]:bg-island3", on && "border-select/40 bg-select-soft !text-select")}
         >
-          <LayoutGrid size={12} strokeWidth={1.5} /> {cook.count}x
+          <LayoutGrid size={11} strokeWidth={1.5} /> {cook.count}
         </button>
       )}
     >

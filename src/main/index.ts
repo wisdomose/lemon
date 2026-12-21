@@ -17,7 +17,7 @@ import { GoogleFonts } from "../text/google-fonts.js";
 import { Sandbox } from "../sandbox/sandbox.js";
 import type { FontFace } from "../text/fonts.js";
 import { Editor, logTo, pendingSaves, type Shared, type StartPrompt } from "./editor.js";
-import { EXT, clearRecents, dashboardFiles, deleteDraft, forgetRecent, renameDesign } from "./files.js";
+import { EXT, clearRecents, dashboardFiles, deleteDraft, forgetRecent, recents, renameDesign } from "./files.js";
 import { reachable, Shell } from "./shell.js";
 import { PICKED, SIDEBAR, type PageInput, type SidebarAction } from "./browser-pages.js";
 import { buildMenu, type AppCommand, type MenuState } from "./menu.js";
@@ -455,7 +455,19 @@ async function main() {
     else if (command === "save") void editor?.save();
     else if (command === "save-as") void editor?.saveAs();
     else if (command === "close-tab" && editor) closeTab(editor);
+    else if (command === "clear-recents") (clearRecents(), refreshMenu(), fileListChanged());
+    else if (command === "previous-tab" || command === "next-tab") window?.step(command === "next-tab" ? 1 : -1);
+    else if (command === "move-tab-left" || command === "move-tab-right") window?.shift(command === "move-tab-right" ? 1 : -1);
+    else if (command === "minimize") window?.win.minimize();
+    else if (command === "maximize") window?.win.isMaximized() ? window.win.unmaximize() : window?.win.maximize();
+    else if (command === "full-screen") window?.win.setFullScreen(!window.win.isFullScreen());
+    else if (command === "close-window") window?.win.close();
+    else if (command === "quit") app.quit();
+    else if (command === "about") app.showAboutPanel();
   });
+  // The Lemon ⌄ menu's Open recent, and opening one of them.
+  ipcMain.handle("app:recents", () => recents().map((r) => r.path));
+  ipcMain.handle("app:open-path", (_e, path: string) => void openPaths([path], focused()));
   // A tab's script nodes.
   ipcMain.handle("script:choose", (e) => editorOf(e)?.chooseScript());
   ipcMain.handle("script:reveal", (e, uri: string) => {

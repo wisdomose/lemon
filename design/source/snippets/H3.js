@@ -1,0 +1,12 @@
+const sum = (n, d = 0) => { const { children, geometry, ...r } = n; return "  ".repeat(d) + JSON.stringify(r) + "\n" + (Array.isArray(children) ? children : []).map((c) => sum(c, d + 1)).join(""); };
+const comp = byName("Graphite · Components");
+Print(sum(Get(byName("G/Top right", comp), { depth: 2 })));
+Print(sum(Get(byName("G/Top left", comp), { depth: 1 })));
+const hd = Get(byName("Home — dark"), { depth: 1 });
+Print(hd.children.filter(Boolean).map((c) => c.id + " " + c.type + " " + c.name + " x" + c.x + " y" + c.y + " w" + c.width).join("\n"));
+const ppd = Get(byName("Popovers & menus — dark"), { depth: 1 });
+Print(ppd.children.map((c) => c.id + " " + c.type + " " + c.name + " x" + c.x + " y" + c.y + " w" + c.width + " h" + c.height).join("\n"));
+const refs = [];
+const walk = (n, root) => { if (n.type === "ref" && /Top right|Top left/.test(n.name)) refs.push(root + ": " + n.id + " " + n.name + " x" + n.x + " w" + n.width); for (const c of n.children ?? []) walk(c, root); };
+for (const r of ["Editor — dark", "Editor — light", "Agent — idle, composing", "Agent — finished", "Agent — thread open", "Agent — team of 3", "Settings — agents", "Graphite · Components"]) walk(Get(byName(r), { depth: 99 }), r);
+Print(refs.join("\n"));

@@ -38,11 +38,12 @@ import {
 import { linksFrom } from "../prototype.js";
 import { drawGhosts, isHuge, pageBox, viewIs } from "../huge.js";
 
-// Overlay look, measured from the reference captures.
-const SELECT = "#3d99ff";
+// Overlay look. Selection, guides and frame labels follow the theme (Graphite's select, guide and
+// frame-label colours), so they change with light and dark.
+const sel = () => theme().select;
 /** A selected script's outline and size pill (measured from Pen). */
 const SCRIPT_GREEN = "#00C787";
-/** Frame names use the theme's muted text colour. */
+/** Frame names use the theme's frame-label colour. */
 const label = () => theme().label;
 const LABEL_SIZE = 12;
 /** A frame label's top above the frame (measured from Pen at its corner). */
@@ -54,8 +55,7 @@ const BADGE = 16;
 const RADIUS_HANDLE = 8;
 const RADIUS_INSET = 12;
 /** Snapping guides (capture 35) and the selection box's tint (capture 37). */
-const GUIDE = "#f24822";
-const MARQUEE_RGB = [61 / 255, 153 / 255, 255 / 255] as const;
+
 /** A frame an agent is building: outline, tint and "Generating" label (measured from captures 22a and 23). */
 const LIVE = "#607dff";
 const LIVE_RGB = [96 / 255, 125 / 255, 255 / 255] as const;
@@ -446,11 +446,11 @@ function accent(s: Scene, ids: string[]): { color: string; dashed: boolean } {
   // Scripts are outlined in their own green (as in Pen).
   if (ids.length && ids.every((id) => nodeIn(s, id)?.type === "script")) return { color: SCRIPT_GREEN, dashed: false };
   const kinds = new Set(ids.map((id) => kindOf(nodeIn(s, id))));
-  if (kinds.size !== 1) return { color: SELECT, dashed: false };
+  if (kinds.size !== 1) return { color: sel(), dashed: false };
   const [k] = kinds;
   if (k === "main") return { color: MAIN_COLOUR, dashed: false };
   if (k === "instance" || k === "part") return { color: COPY_COLOUR, dashed: k === "instance" };
-  return { color: SELECT, dashed: false };
+  return { color: sel(), dashed: false };
 }
 
 function layoutUiPara(p: ReturnType<typeof uiText>, w: number): void {
@@ -535,11 +535,21 @@ function remember<P extends ReturnType<typeof uiText>>(key: string, cut: string,
  * The canvas colour and the frame labels' colour, from the theme: read once, and again only when the
  * theme may have changed (the page's classes or styles, or the system's light or dark).
  */
-let themeColours: { bg: string; label: string } | undefined;
-function theme(): { bg: string; label: string } {
-  themeColours ??= {
-    bg: getComputedStyle(document.body).getPropertyValue("--canvas-bg").trim() || "#18181b",
-    label: getComputedStyle(document.documentElement).getPropertyValue("--muted-foreground").trim() || "#a1a1aa",
+type ThemeColours = { bg: string; label: string; select: string; selectRgb: readonly [number, number, number]; onSelect: string; guide: string };
+let themeColours: ThemeColours | undefined;
+function theme(): ThemeColours {
+  if (themeColours) return themeColours;
+  const root = getComputedStyle(document.documentElement);
+  const get = (name: string, fallback: string) => root.getPropertyValue(name).trim() || fallback;
+  const select = get("--g-select", "#8b9dff");
+  const n = parseInt(select.slice(1, 7), 16);
+  themeColours = {
+    bg: getComputedStyle(document.body).getPropertyValue("--canvas-bg").trim() || "#0c0d0f",
+    label: get("--g-frame-label", "#8a8f98"),
+    select,
+    selectRgb: [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255],
+    onSelect: get("--g-on-select", "#0b0f2a"),
+    guide: get("--g-guide", "#ff6b57"),
   };
   return themeColours;
 }
@@ -2080,7 +2090,7 @@ function drawLabel(canvas: Canvas, f: TreeNode, b: Box | undefined, lit: boolean
     return;
   }
   const kind = kindOf(f);
-  const colour = kind === "main" ? MAIN_COLOUR : kind === "instance" ? COPY_COLOUR : lit ? SELECT : label();
+  const colour = kind === "main" ? MAIN_COLOUR : kind === "instance" ? COPY_COLOUR : lit ? sel() : label();
   if (kind === "main" || kind === "instance") drawKindIcon(canvas, kind === "main" ? "component" : "diamond", colour, x, y - LABEL_LIFT + LABEL_SIZE / 2);
   if (labelText(f)) canvas.drawParagraph(labelParagraph(f, b, colour), x + leadOf(f), y - LABEL_LIFT);
 }
@@ -2124,7 +2134,7 @@ function drawSparkle(canvas: Canvas, cx: number, cy: number) {
   releasePaint(ck, paint);
 }
 
-function outline(canvas: Canvas, b: Box | undefined, look: { color: string; dashed: boolean } = { color: SELECT, dashed: false }) {
+function outline(canvas: Canvas, b: Box | undefined, look: { color: string; dashed: boolean } = { color: sel(), dashed: false }) {
   if (!b) return;
   const { ck } = engine;
   const [x, y] = toScreen(b.x, b.y);
@@ -2228,10 +2238,10 @@ function drawLinks(canvas: Canvas, s: Scene, ids: string[]) {
   stroke.setAntiAlias(true);
   stroke.setStyle(ck.PaintStyle.Stroke);
   stroke.setStrokeWidth(1.5);
-  stroke.setColor(ck.parseColorString(SELECT));
+  stroke.setColor(ck.parseColorString(sel()));
   const fill = new ck.Paint();
   fill.setAntiAlias(true);
-  fill.setColor(ck.parseColorString(SELECT));
+  fill.setColor(ck.parseColorString(sel()));
   const screenBox = (b: Box) => {
     const [x, y] = toScreen(b.x, b.y);
     return { x, y, w: b.w * view.zoom, h: b.h * view.zoom };
@@ -2308,10 +2318,10 @@ function drawLinks(canvas: Canvas, s: Scene, ids: string[]) {
 }
 
 /** The size pill ("764 × 270"), centred below a box (page coordinates). */
-function drawPill(canvas: Canvas, b: Box, color = SELECT) {
+function drawPill(canvas: Canvas, b: Box, color = sel()) {
   const { ck } = engine;
   const [x, y] = toScreen(b.x, b.y);
-  const label = uiText(`${Math.round(b.w)} × ${Math.round(b.h)}`, 12, "#ffffff");
+  const label = uiText(`${Math.round(b.w)} × ${Math.round(b.h)}`, 12, color === sel() ? theme().onSelect : "#ffffff");
   layoutUiPara(label, 10000);
   const pw = Math.ceil(label.getMaxIntrinsicWidth()) + 12;
   const px = Math.round(x + (b.w * view.zoom) / 2 - pw / 2);
@@ -2339,16 +2349,16 @@ function drawOverlay(canvas: Canvas, s: Scene) {
     return ck.XYWHRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(b.w * view.zoom), Math.round(b.h * view.zoom));
   };
   if (overlay.marquee) {
-    paint.setColor(ck.Color4f(...MARQUEE_RGB, 0.12));
+    paint.setColor(ck.Color4f(...theme().selectRgb, 0.12));
     canvas.drawRect(rect(overlay.marquee), paint);
     paint.setStyle(ck.PaintStyle.Stroke);
-    paint.setColor(ck.parseColorString(SELECT));
+    paint.setColor(ck.parseColorString(sel()));
     canvas.drawRect(rect(overlay.marquee), paint);
     paint.setStyle(ck.PaintStyle.Fill);
   }
   paint.setStyle(ck.PaintStyle.Stroke);
   paint.setStrokeWidth(1);
-  paint.setColor(ck.parseColorString(SELECT));
+  paint.setColor(ck.parseColorString(sel()));
   for (const g of overlay.ghosts) canvas.drawRect(rect(g), paint);
   if (overlay.draft) canvas.drawRect(rect(overlay.draft), paint);
   if (overlay.drop) {
@@ -2359,7 +2369,7 @@ function drawOverlay(canvas: Canvas, s: Scene) {
   }
   // Snapping guides: red lines with a small cross at each end (capture 35).
   paint.setStrokeWidth(1);
-  paint.setColor(ck.parseColorString(GUIDE));
+  paint.setColor(ck.parseColorString(theme().guide));
   for (const g of overlay.guides) {
     const [x1, y1] = toScreen(g.x1, g.y1);
     const [x2, y2] = toScreen(g.x2, g.y2);
@@ -2395,7 +2405,7 @@ function drawOverlay(canvas: Canvas, s: Scene) {
     const pts = overlay.pen.points;
     paint.setStyle(ck.PaintStyle.Stroke);
     paint.setStrokeWidth(1);
-    paint.setColor(ck.parseColorString(SELECT));
+    paint.setColor(ck.parseColorString(sel()));
     const at = (q: { x: number; y: number }) => toScreen(q.x, q.y);
     for (let i = 1; i < pts.length; i++) {
       const [a, b] = [pts[i - 1]!, pts[i]!];
@@ -2426,7 +2436,7 @@ function drawOverlay(canvas: Canvas, s: Scene) {
         paint.setColor(ck.parseColorString("#ffffff"));
         canvas.drawPath(diamond, paint);
         paint.setStyle(ck.PaintStyle.Stroke);
-        paint.setColor(ck.parseColorString(SELECT));
+        paint.setColor(ck.parseColorString(sel()));
         canvas.drawPath(diamond, paint);
         diamond.delete();
       }
@@ -2437,7 +2447,7 @@ function drawOverlay(canvas: Canvas, s: Scene) {
       paint.setColor(ck.parseColorString("#ffffff"));
       canvas.drawCircle(x, y, 3.5, paint);
       paint.setStyle(ck.PaintStyle.Stroke);
-      paint.setColor(ck.parseColorString(SELECT));
+      paint.setColor(ck.parseColorString(sel()));
       canvas.drawCircle(x, y, 3.5, paint);
     }
   }

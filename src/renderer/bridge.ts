@@ -143,8 +143,14 @@ export interface Bridge {
   who(): Promise<string>;
   /** Reads this file's comments again. */
   reloadComments(): Promise<void>;
-  /** A file command, as the menu runs it (the command palette). */
+  /** A file or window command, as the menu bar runs it (the command palette, the Lemon ⌄ menu, the window buttons). */
   appCommand(command: AppCommand): Promise<void>;
+  /** The recent files, newest first (the Lemon ⌄ menu's Open recent). */
+  recents(): Promise<string[]>;
+  /** Opens a design file in a tab. */
+  openPath(path: string): Promise<void>;
+  /** The operating system: macOS keeps its own window buttons (in the file island); elsewhere the top bar draws them. */
+  platform: string;
   /** Tells the menu bar what to show checked (the chat text size). */
   menuState(state: MenuState): void;
   /** The canvas's selection, for outside agents asking what the person has selected (MCP get_app_state). */
@@ -379,6 +385,12 @@ export function browserBridge(): Bridge {
     },
     async reloadComments() {},
     async appCommand() {},
+    async recents() {
+      return [];
+    },
+    async openPath() {},
+    // `?platform=darwin` previews the macOS top bar.
+    platform: new URLSearchParams(location.search).get("platform") ?? "linux",
     async saveExport() {
       return false;
     },
@@ -393,8 +405,13 @@ export function browserBridge(): Bridge {
       async reveal() {},
     },
     tabs: {
+      // The editor's page (opened with ?doc=…) is a file tab; ?name=… names it.
       async get() {
-        return { tabs: [], active: "home" };
+        if (!docUrl) return { tabs: [], active: "home" };
+        const q = new URLSearchParams(location.search);
+        const fallback = decodeURIComponent(docUrl.split("/").pop() ?? "Untitled").replace(/\.[^.]+$/, "");
+        const name = q.get("name") ?? fallback;
+        return { tabs: [{ id: 1, name, path: q.get("path"), edited: q.has("edited") }], active: 1 };
       },
       onChange() {},
       async show() {},

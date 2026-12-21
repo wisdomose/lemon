@@ -1,9 +1,11 @@
 // Export PDF (the Slides panel, File › Export Selection to › PDF, the command palette): frames drawn
-// one per page, sharp enough to print (twice their size), saved where the person chooses.
+// one per page, sharp enough to print (twice their size), with their text unseen over the picture so
+// it can be selected and searched; saved where the person chooses.
 import { toast } from "sonner";
-import { varsAt } from "../render/draw.js";
+import { drawNode, varsAt } from "../render/draw.js";
 import { pdfOf, type PdfPage } from "../render/pdf.js";
 import { findNode, picture } from "../render/screenshot.js";
+import { recordText, type PlacedText } from "../render/vector.js";
 import { wholePictures } from "./export.js";
 import { presentShaders, readShaders } from "./present-shaders.js";
 import { slides } from "./present.js";
@@ -40,9 +42,17 @@ export async function pdfOfNodes(ids: readonly string[], title: string): Promise
     // With the themes its frames set, as on the canvas.
     // Shaders as they start (a page can't move).
     const shaders = presentShaders(SHARPNESS);
-    const pic = picture(engine.ck, [node], box, { boxes: s.boxes, vars: varsAt(s.tree, id, s.vars), text: engine.text, assets }, SHARPNESS, { shaders });
+    const vars = varsAt(s.tree, id, s.vars);
+    const pic = picture(engine.ck, [node], box, { boxes: s.boxes, vars, text: engine.text, assets }, SHARPNESS, { shaders });
     shaders.flush();
-    pages.push({ width: box.w, height: box.h, jpeg: await jpegOf(pic.png, pic.width, pic.height), pixelWidth: pic.width, pixelHeight: pic.height });
+    // The text where the picture has it; a page whose text can't be placed is still a page.
+    let text: PlacedText[] = [];
+    try {
+      text = recordText(engine.ck, engine.text, box, (ck, canvas) => drawNode({ ck, text: engine.text, vars, boxes: s.boxes, assets }, canvas, node));
+    } catch {
+      text = [];
+    }
+    pages.push({ width: box.w, height: box.h, jpeg: await jpegOf(pic.png, pic.width, pic.height), pixelWidth: pic.width, pixelHeight: pic.height, text });
   }
   return pages.length ? pdfOf(pages, title) : null;
 }

@@ -1,6 +1,6 @@
 // Designer agents share canvas execution, rollback, and events across Claude and Codex.
-// Each provider uses its own local login and receives only the canvas tools: execute, and browser when
-// the document's browser nodes can be driven.
+// Each provider uses its own local login and receives only the canvas tools: execute, highlight, the
+// comment tools, and browser when the document's browser nodes can be driven.
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,7 @@ import { connectServers } from "./mcp-client.js";
 import type { ResolvedProvider } from "./providers.js";
 import { claudeError, claudeOption } from "./programs.js";
 import { TOOLS } from "../mcp/tools.js";
+import { commentCardTitle, getComments, getCommentsSchema, replyComment, replyCommentSchema, resolveComments, resolveCommentSchema, type CommentAnswer } from "./comment-tools.js";
 
 const TOOL_NAME = `mcp__${PRODUCT.slug}__execute`;
 const BROWSER_TOOL_NAME = `mcp__${PRODUCT.slug}__browser`;
@@ -37,6 +38,11 @@ const HIGHLIGHT_TOOL_NAME = `mcp__${PRODUCT.slug}__highlight`;
 /** The agents' highlight tool: the same as outside agents' (mcp/tools.ts), for this document. */
 const HIGHLIGHT_DESCRIPTION = TOOLS.highlight.description;
 const highlightSchema = z.object({ nodeIds: TOOLS.highlight.inputSchema.nodeIds, note: TOOLS.highlight.inputSchema.note });
+/** The comment tools: the same as outside agents' (mcp/tools.ts), for this document. */
+const COMMENT_TOOLS = ["get_comments", "reply_comment", "resolve_comment"] as const;
+type CommentTool = (typeof COMMENT_TOOLS)[number];
+/** The canvas tools' names as Claude's SDK gives them (an added server's tools get cards of their own). */
+const CANVAS_TOOL_NAMES = new Set([TOOL_NAME, BROWSER_TOOL_NAME, HIGHLIGHT_TOOL_NAME, ...COMMENT_TOOLS.map((n) => `mcp__${PRODUCT.slug}__${n}`)]);
 /** Where the numbers of the cards for an added server's tools start (apart from the canvas steps). */
 const SERVER_STEP_BASE = 100_000;
 /** A browser call's card in the chat (as in Pen). */
@@ -470,6 +476,36 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
     const missing = nodeIds.filter((id) => !nodes.has(id));
     return { content: [{ type: "text" as const, text: `Showing ${ids.length} element${ids.length === 1 ? "" : "s"} to the person.${missing.length ? ` Not found: ${missing.join(", ")}.` : ""}` }] };
   };
+  /** A comment tool's call, with a card in the chat; a reply goes in under the agent's name. */
+  const commentCall = async (tool: CommentTool, input: unknown) => {
+    thought();
+    const title = commentCardTitle(tool, (input ?? {}) as Record<string, unknown>);
+    const index = SERVER_STEP_BASE + ++serverSteps;
+    const t0 = performance.now();
+    emit({ type: "step-start", index, title });
+    const origin = new AgentChange(o.name ?? "agent", index);
+    let r: CommentAnswer;
+    try {
+      r =
+        tool === "get_comments"
+          ? getComments(o.doc, getCommentsSchema.parse(input))
+          : tool === "reply_comment"
+            ? replyComment(o.doc, replyCommentSchema.parse(input), o.name ?? PRODUCT.name, origin)
+            : resolveComments(o.doc, resolveCommentSchema.parse(input), origin);
+    } catch (e) {
+      r = { ok: false, text: e instanceof Error ? e.message : String(e) };
+    }
+    serverStepEnd(index, title, r.ok, r.text, t0, JSON.stringify(input ?? {}, null, 2));
+    lastActivity = performance.now();
+    return { content: [{ type: "text" as const, text: r.text }], ...(r.ok ? {} : { isError: true }) };
+  };
+  /** The comment tools as Codex and API-key providers take them. */
+  const commentTools = Object.fromEntries(
+    COMMENT_TOOLS.map((name) => {
+      const schema = name === "get_comments" ? getCommentsSchema : name === "reply_comment" ? replyCommentSchema : resolveCommentSchema;
+      return [name, { description: TOOLS[name].description, inputSchema: z.toJSONSchema(schema), call: (input: unknown) => commentCall(name, input) } satisfies CodexTool];
+    }),
+  );
   const abort = new AbortController();
   o.signal?.addEventListener("abort", () => abort.abort(), { once: true });
   const cwd = join(tmpdir(), `${PRODUCT.slug}-agent`);
@@ -557,6 +593,7 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
             ? { browser: { description: BROWSER_DESCRIPTION, inputSchema: z.toJSONSchema(browserSchema), call: (input) => browserCall(browserSchema.parse(input)) } satisfies CodexTool }
             : {}),
           highlight: { description: HIGHLIGHT_DESCRIPTION, inputSchema: z.toJSONSchema(highlightSchema), call: (input) => highlightCall(highlightSchema.parse(input)) },
+          ...commentTools,
         },
         onText: (text, streamId) => { emit({ type: "text", text, streamId }); lastActivity = performance.now(); },
         onServerTool: (e) => ("tool" in e ? serverToolStart(e.id, e.tool, e.input) : serverToolEnd(e.id, e.ok, e.content)),
@@ -590,6 +627,7 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
             ? { browser: { description: BROWSER_DESCRIPTION, inputSchema: z.toJSONSchema(browserSchema), call: (input) => browserCall(browserSchema.parse(input)) } satisfies CodexTool }
             : {}),
           highlight: { description: HIGHLIGHT_DESCRIPTION, inputSchema: z.toJSONSchema(highlightSchema), call: (input) => highlightCall(highlightSchema.parse(input)) },
+          ...commentTools,
         },
         serverTools: servers.tools,
         onServerTool: (e) => ("tool" in e ? serverToolStart(e.id, e.tool, e.input) : serverToolEnd(e.id, e.ok, e.content)),
@@ -609,7 +647,12 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
       const executeTool = tool("execute", toolDescription, toolSchema.shape, executeCall);
       const browserTool = o.browser ? [tool("browser", BROWSER_DESCRIPTION, browserSchema.shape, browserCall)] : [];
       const highlightTool = tool("highlight", HIGHLIGHT_DESCRIPTION, highlightSchema.shape, highlightCall, { annotations: { readOnlyHint: true } });
-      const server = createSdkMcpServer({ name: PRODUCT.slug, version: "0.0.1", tools: [executeTool, ...browserTool, highlightTool] });
+      const commentSdkTools = [
+        tool("get_comments", TOOLS.get_comments.description, getCommentsSchema.shape, (input) => commentCall("get_comments", input), { annotations: { readOnlyHint: true } }),
+        tool("reply_comment", TOOLS.reply_comment.description, replyCommentSchema.shape, (input) => commentCall("reply_comment", input)),
+        tool("resolve_comment", TOOLS.resolve_comment.description, resolveCommentSchema.shape, (input) => commentCall("resolve_comment", input)),
+      ];
+      const server = createSdkMcpServer({ name: PRODUCT.slug, version: "0.0.1", tools: [executeTool, ...browserTool, highlightTool, ...commentSdkTools] });
       // With variations to come, the conversation stays open and each next message is sent when the
       // design before it is done (undefined ends it). A turn can end before the conversation asks for
       // its next message, so what's sent waits in a queue. Attachments need a message of blocks, which
@@ -639,7 +682,7 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
           // The person's servers from Settings → MCP, beside the canvas tools; every tool of theirs is allowed.
           mcpServers: { ...forClaude(personServers), [PRODUCT.slug]: server },
           strictMcpConfig: true, // ignore MCP servers configured on this machine
-          allowedTools: [TOOL_NAME, HIGHLIGHT_TOOL_NAME, ...(o.browser ? [BROWSER_TOOL_NAME] : []), ...serverNames(personServers).map((n) => `mcp__${n}`)],
+          allowedTools: [TOOL_NAME, HIGHLIGHT_TOOL_NAME, ...COMMENT_TOOLS.map((n) => `mcp__${PRODUCT.slug}__${n}`), ...(o.browser ? [BROWSER_TOOL_NAME] : []), ...serverNames(personServers).map((n) => `mcp__${n}`)],
           permissionMode: "dontAsk", // anything not allowed above is refused, never asked
           settingSources: [], // ignore the person's Claude settings and memory files
           persistSession: false,
@@ -656,7 +699,7 @@ export async function runAgent(o: AgentOptions): Promise<AgentStats> {
               thought();
               emit({ type: "text", text: block.text });
               lastActivity = performance.now();
-            } else if (block.type === "tool_use" && block.name.startsWith("mcp__") && block.name !== TOOL_NAME && block.name !== BROWSER_TOOL_NAME && block.name !== HIGHLIGHT_TOOL_NAME) {
+            } else if (block.type === "tool_use" && block.name.startsWith("mcp__") && !CANVAS_TOOL_NAMES.has(block.name)) {
               // mcp__<server>__<tool>: the card is titled with the tool's own name, as in Pen.
               serverToolStart(block.id, block.name.replace(/^mcp__.+?__/, ""), block.input);
             }

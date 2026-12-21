@@ -1,7 +1,7 @@
 // Comments, as Pen's: with the Comment tool (C) a click on the canvas places a pin and opens a box to
 // write in; a pin (or its card in the panel) opens its thread (replies, Apply, resolve), and a press
 // anywhere else closes it; the Comments panel takes the place of the properties panel and lists the
-// open and resolved threads. Apply hands a comment to the agent. Pins show unless hidden (Shift+C, or
+// open and resolved threads. Apply hands a comment to the agent, which replies and resolves it when done. Pins show unless hidden (Shift+C, or
 // the panel's eye). Sizes and colours are measured from Pen (dark theme).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowUp, Check, Ellipsis, Eye, EyeOff, MessageCircle, Plus, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
@@ -79,16 +79,18 @@ function Pinned({ to, dx = 0, dy = 0, className, wheelPans, children }: { to: { 
   );
 }
 
-/** Hands a comment (or several) to the agent, with the node it is on. */
+/** Hands a comment (or several) to the agent, with the node it is on and its thread's id, to reply and resolve. */
 function apply(list: CommentThread[]) {
   const byId = currentScene()?.index.byId;
   const lines = list.map((t) => {
     const node = t.node ? byId?.get(t.node) : undefined;
     const name = node ? (node.props.name ?? t.node) : t.node && docStore.exists(doc, t.node) ? (docStore.propsOf(doc, t.node).name ?? t.node) : null;
-    const text = t.messages.map((m) => m.text).join("\n");
-    return name ? `On "${name}" (${t.node}): ${text}` : text;
+    const text = t.messages.map((m) => (t.messages.length > 1 ? `${m.author}: ${m.text}` : m.text)).join("\n");
+    return `Thread ${t.id}${name ? `, on "${name}" (${t.node})` : ""}: ${text}`;
   });
-  sendPrompt(list.length > 1 ? `Apply this feedback:\n${lines.map((l) => `- ${l}`).join("\n")}` : `Apply this feedback: ${lines[0]}`);
+  const after =
+    "When it's done, reply to the thread with reply_comment, saying in a line what you changed, and resolve it in the same call. If it isn't clear what the person wants, ask in your reply and leave the thread open.";
+  sendPrompt(list.length > 1 ? `Apply this feedback from comments:\n${lines.map((l) => `- ${l}`).join("\n")}\n\n${after.replace("the thread", "each thread")}` : `Apply this feedback from a comment. ${lines[0]}\n\n${after}`);
 }
 
 function resolve(id: string) {
@@ -100,7 +102,7 @@ function resolve(id: string) {
 /** A small avatar in a thread or a card: grey with the author's initial in white, as Pen's. */
 function Avatar({ name, size = 20 }: { name: string; size?: number }) {
   return (
-    <span className="flex shrink-0 items-center justify-center rounded-full bg-[#8e8f91] text-white" style={{ width: size, height: size, fontSize: Math.round(size / 2) }}>
+    <span className="flex shrink-0 items-center justify-center rounded-full bg-island3 font-semibold text-foreground" style={{ width: size, height: size, fontSize: Math.round(size / 2) }}>
       {initialOf(name)}
     </span>
   );
@@ -109,7 +111,7 @@ function Avatar({ name, size = 20 }: { name: string; size?: number }) {
 /** A pin on the canvas: Pen's white 26px disc with a dark ring and the author's initial, centred on its place. */
 function PinMark({ name }: { name: string }) {
   return (
-    <span className="flex h-[26px] w-[26px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[#323235] bg-white text-[12px] text-[#515153]">
+    <span className="flex h-[26px] w-[26px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-hairline bg-island text-[12px] font-semibold text-foreground shadow-island">
       {initialOf(name)}
     </span>
   );
@@ -329,7 +331,7 @@ export function CommentsPanel() {
   const icon = "flex h-7 w-7 items-center justify-center rounded-[6px] text-foreground hover:bg-foreground/5";
   const right = useRightInset();
   return (
-    <Island data-comments data-comment-ui className="absolute top-[59px] bottom-[9px] flex flex-col overflow-hidden" style={{ width: COMMENTS_PANEL_WIDTH, right }}>
+    <Island data-comments data-comment-ui className="absolute top-[60px] bottom-[10px] flex flex-col overflow-hidden" style={{ width: COMMENTS_PANEL_WIDTH, right }}>
       <div className="flex h-[44px] shrink-0 items-center gap-1 pr-2 pl-3">
         <span className="flex-1 text-[13px] font-semibold text-popover-foreground">Comments</span>
         <button type="button" aria-label={shown ? "Hide comments" : "Show comments"} onClick={() => store.set({ showComments: !shown })} className={icon}>

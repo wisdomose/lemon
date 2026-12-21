@@ -18,7 +18,7 @@ import type { ProviderStatus } from "../../agent/codex.js";
 import { bridge } from "../bridge.js";
 import { useEditor } from "../store.js";
 import { refreshProviders } from "../agent/model-catalog.js";
-import { cx } from "../ui/kit.js";
+import { BUTTON_GHOST, BUTTON_PRIMARY, TEXT_INPUT, cx } from "../ui/kit.js";
 
 type View = { kind: "list" } | { kind: "provider"; id: string } | { kind: "add" };
 
@@ -101,17 +101,17 @@ function ProvidersList({
       <p className="mb-4 text-[13px] text-foreground">
         {PRODUCT.name} runs agents on this computer with your own AI subscription or API keys. Keys are encrypted on this computer and only sent to the provider they belong to.
       </p>
-      <div className="flex min-h-[41px] items-center border-b border-row-line py-[9px]">
+      <div className="flex min-h-[41px] items-center border-b border-hairline py-[9px]">
         <div className="min-w-0 flex-1">
           <div className="text-[13px] text-foreground">Claude</div>
           <div className="mt-0.5 text-[12px] text-muted-foreground">{claudeModels.map((m) => m.label.replace("Claude ", "")).join(", ")}</div>
         </div>
-        <span className={cx("flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[12px]", claude?.loggedIn ? "border-input text-foreground" : "border-amber-500/60 text-amber-400")}>
-          {claude?.loggedIn && <span className="h-1.5 w-1.5 rounded-full bg-[#3b82f6]" />}
+        <span className={cx("flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[12px]", claude?.loggedIn ? "border-hairline text-foreground" : "border-amber-500/60 text-amber-400")}>
+          {claude?.loggedIn && <span className="h-1.5 w-1.5 rounded-full bg-ok" />}
           {claude === undefined ? "Checking status…" : claude.loggedIn ? "Signed in" : "Not connected"}
         </span>
       </div>
-      <div className="flex min-h-[41px] items-center border-b border-row-line py-[9px]">
+      <div className="flex min-h-[41px] items-center border-b border-hairline py-[9px]">
         <div className="min-w-0 flex-1">
           <div className="text-[13px] text-foreground">Codex</div>
           <div className="mt-0.5 text-[12px] text-muted-foreground">{codexNote}</div>
@@ -121,13 +121,13 @@ function ProvidersList({
             type="button"
             disabled={signingIn}
             onClick={signIn}
-            className="flex h-6 items-center rounded-full border border-input px-2.5 text-[12px] text-foreground hover:bg-foreground/5 disabled:opacity-60"
+            className="flex h-6 items-center rounded-full border border-hairline px-2.5 text-[12px] text-foreground hover:bg-hover disabled:opacity-60"
           >
             {signingIn ? "Waiting for the browser…" : "Sign in"}
           </button>
         ) : (
-          <span className={cx("flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[12px]", codex?.loggedIn ? "border-input text-foreground" : "border-amber-500/60 text-amber-400")}>
-            {codex?.loggedIn && <span className="h-1.5 w-1.5 rounded-full bg-[#3b82f6]" />}
+          <span className={cx("flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[12px]", codex?.loggedIn ? "border-hairline text-foreground" : "border-amber-500/60 text-amber-400")}>
+            {codex?.loggedIn && <span className="h-1.5 w-1.5 rounded-full bg-ok" />}
             {codex === undefined ? "Checking status…" : codex.loggedIn ? "Signed in" : "Couldn't start"}
           </span>
         )}
@@ -140,7 +140,7 @@ function ProvidersList({
         <button
           type="button"
           onClick={onAdd}
-          className="flex w-full items-center gap-3.5 rounded-[12px] border border-row-line px-4 py-3 text-left transition-colors hover:bg-foreground/[0.04]"
+          className="flex w-full items-center gap-3.5 rounded-[8px] border border-hairline px-4 py-3 text-left transition-colors hover:bg-hover"
         >
           <ProviderIcon add />
           <div className="min-w-0 flex-1 text-[14px] font-semibold text-foreground">Add custom provider</div>
@@ -159,7 +159,7 @@ function ProviderRow({ record, onOpen }: { record: ProviderRecord; onOpen: () =>
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full items-center gap-3.5 rounded-[12px] border border-row-line bg-foreground/[0.015] px-4 py-3 text-left transition-colors hover:bg-foreground/[0.04]"
+      className="flex w-full items-center gap-3.5 rounded-[8px] border border-hairline bg-island2 px-4 py-3 text-left transition-colors hover:bg-hover"
     >
       <ProviderIcon id={record.id} custom={!record.builtIn} />
       <div className="min-w-0 flex-1">
@@ -176,8 +176,8 @@ function ProviderRow({ record, onOpen }: { record: ProviderRecord; onOpen: () =>
 }
 
 export const StatusPill = ({ set }: { set: boolean }) => (
-  <span className={cx("flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px]", set ? "border-[#3b82f6]/50 text-[#3b82f6]" : "border-row-line text-muted-foreground")}>
-    <span className={cx("h-1.5 w-1.5 rounded-full", set ? "bg-[#3b82f6]" : "bg-muted-foreground/60")} />
+  <span className={cx("flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px]", set ? "border-ok/50 text-ok" : "border-hairline text-muted-foreground")}>
+    <span className={cx("h-1.5 w-1.5 rounded-full", set ? "bg-ok" : "bg-muted-foreground/60")} />
     {set ? "API key set" : "Not connected"}
   </span>
 );
@@ -209,7 +209,7 @@ const StackGlyph = ({ size }: { size: number }) => (
 
 function ProviderIcon({ id, custom, add, size = 40 }: { id?: string; custom?: boolean; add?: boolean; size?: number }) {
   return (
-    <div style={{ width: size, height: size }} className="flex shrink-0 items-center justify-center rounded-[10px] bg-[#1f1f20] text-white select-none">
+    <div style={{ width: size, height: size }} className="flex shrink-0 items-center justify-center rounded-[10px] bg-island3 text-foreground select-none">
       {add ? (
         <Plus size={Math.round(size * 0.45)} strokeWidth={1.75} />
       ) : custom ? (
@@ -270,7 +270,7 @@ function BuiltInProviderPage({ record }: { record: ProviderRecord }) {
         </div>
       </Field>
       {record.keyMasked && <p className="mt-2.5 text-[13px] text-muted-foreground">A key is already saved — enter a new one to replace it:</p>}
-      {error && <p role="alert" className="mt-2.5 text-[12px] text-destructive">{error}</p>}
+      {error && <p role="alert" className="mt-2.5 text-[12px] text-danger">{error}</p>}
     </>
   );
 }
@@ -402,7 +402,7 @@ function ProviderForm({ record, onSubmitted, onRemoved }: { record?: ProviderRec
         </Field>
         <Field label="API type">
           <div className="relative">
-            <select value={apiType} onChange={(e) => setApiType(e.target.value as ApiType)} className={`h-10 w-full appearance-none rounded-[8px] border border-input bg-transparent pr-9 pl-3 text-[13px] text-foreground outline-none ${FOCUS}`}>
+            <select value={apiType} onChange={(e) => setApiType(e.target.value as ApiType)} className={`h-10 w-full appearance-none rounded-[8px] border border-hairline bg-transparent pr-9 pl-3 text-[13px] text-foreground outline-none ${FOCUS}`}>
               {API_TYPES.map((t) => (
                 <option key={t.value} value={t.value} className="bg-popover text-foreground">
                   {t.label}
@@ -458,7 +458,7 @@ function ProviderForm({ record, onSubmitted, onRemoved }: { record?: ProviderRec
                   checked={row.images}
                   onChange={(e) => setRow(i, { images: e.target.checked })}
                   title="The model reads pictures"
-                  className="h-4 w-4 accent-[#3b82f6]"
+                  className="h-4 w-4 accent-[var(--g-select)]"
                 />
               </div>
             </Field>
@@ -466,7 +466,7 @@ function ProviderForm({ record, onSubmitted, onRemoved }: { record?: ProviderRec
               type="button"
               aria-label="Remove model"
               onClick={() => setRows((all) => all.filter((_, j) => j !== i))}
-              className="flex h-10 w-9 items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+              className="flex h-10 w-9 items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-danger/10 hover:text-danger"
             >
               <Trash2 size={14} strokeWidth={1.5} />
             </button>
@@ -483,7 +483,7 @@ function ProviderForm({ record, onSubmitted, onRemoved }: { record?: ProviderRec
       <button
         type="button"
         onClick={() => setAdvanced((v) => !v)}
-        className="mt-6 flex w-full items-center justify-between rounded-[8px] border border-row-line px-4 py-2.5 text-[13px] text-foreground transition-colors hover:bg-foreground/[0.03]"
+        className="mt-6 flex w-full items-center justify-between rounded-[8px] border border-hairline px-4 py-2.5 text-[13px] text-foreground transition-colors hover:bg-hover"
       >
         Advanced <ChevronRight size={14} strokeWidth={1.5} className={cx("text-muted-foreground transition-transform", advanced && "rotate-90")} />
       </button>
@@ -500,7 +500,7 @@ function ProviderForm({ record, onSubmitted, onRemoved }: { record?: ProviderRec
             />
           </Field>
           <p className="mt-1.5 text-[12px] text-muted-foreground">Sent with every request. OpenAI Completions providers only.</p>
-          {parsedHeaders === null && <p className="mt-1.5 text-[12px] text-destructive">That isn't a JSON object of strings.</p>}
+          {parsedHeaders === null && <p className="mt-1.5 text-[12px] text-danger">That isn't a JSON object of strings.</p>}
         </div>
       )}
 
@@ -519,25 +519,25 @@ function ProviderForm({ record, onSubmitted, onRemoved }: { record?: ProviderRec
             Add provider
           </button>
         )}
-        {error && <span className="text-[12px] text-destructive">{error}</span>}
+        {error && <span className="text-[12px] text-danger">{error}</span>}
       </div>
     </>
   );
 }
 
 // ---- Pieces ----------------------------------------------------------------------------------------
-// Inputs share the reference's focus treatment: a crisp blue ring (border + 1px halo) while focused.
-const FOCUS = "focus:border-[#3b82f6] focus:ring-1 focus:ring-[#3b82f6]";
-export const INPUT = `h-10 w-full rounded-[8px] border border-input bg-transparent px-3 text-[13px] text-foreground outline-none placeholder:text-muted-foreground ${FOCUS}`;
-export const PRIMARY = "flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-foreground px-4 text-[13px] font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-default disabled:opacity-40";
-export const GHOST = "flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[8px] border border-input px-3.5 text-[13px] text-foreground transition-colors hover:bg-foreground/5 disabled:cursor-default disabled:opacity-40";
-const GHOST_SM = "flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-input px-3 text-[12.5px] text-foreground transition-colors hover:bg-foreground/5";
-const DANGER = "flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] px-3 text-[13px] text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-default disabled:opacity-40";
+// Graphite's fields and buttons (ui/kit.tsx), a little taller here, where there is room.
+export const INPUT = `${TEXT_INPUT} !h-9`;
+export const PRIMARY = BUTTON_PRIMARY;
+export const GHOST = BUTTON_GHOST;
+const GHOST_SM = BUTTON_GHOST;
+const FOCUS = "focus:border-select";
+const DANGER = "flex h-8 shrink-0 items-center gap-1.5 rounded-[6px] px-3 text-[12.5px] font-semibold text-danger transition-colors hover:bg-danger/10 disabled:cursor-default disabled:opacity-40";
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
-      <div className="mb-1.5 text-[13px] text-foreground">{label}</div>
+      <div className="mb-1.5 text-[12.5px] text-ink2">{label}</div>
       {children}
     </label>
   );

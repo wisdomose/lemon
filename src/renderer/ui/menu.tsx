@@ -1,25 +1,28 @@
-// Dropdown and context menus in the reference's style: popover fill, right-aligned muted shortcuts,
-// small-caps section labels, destructive items in red.
+// Dropdown and context menus, Graphite style: an island with a hairline, neutral grey highlight (never
+// the select colour), shortcuts in mono on the right, small-caps mono section labels, danger in red.
 import { createContext, useContext, type ReactNode } from "react";
 import { ContextMenu as C, DropdownMenu as M } from "radix-ui";
 import { Check, ChevronRight } from "lucide-react";
 import { cx } from "./kit.js";
 
-// Measured from the reference: 28px rows, 12px text, blue highlight inset 4px, 9px between groups.
+// 28px rows, 12.5px text, 5px padding inside a 9px-round island, 1px gap between rows.
 // The panel and row styles are shared with menus built from Radix parts directly (the model picker).
-export const MENU_PANEL = "z-50 min-w-[180px] rounded-[8px] bg-popover p-1 text-[12px] whitespace-nowrap text-foreground shadow-island";
-const ROW_BASE = "relative flex h-[28px] cursor-default select-none items-center gap-2 rounded-[6px] px-2 outline-none data-[disabled]:opacity-40";
-export const MENU_ROW = `${ROW_BASE} data-[highlighted]:bg-[#3b82f6] data-[highlighted]:text-white data-[state=open]:bg-[#3b82f6] data-[state=open]:text-white`;
-/** The model picker's rows (Pen): a soft grey lift on hover instead of the blue highlight. */
-export const MENU_ROW_SUBTLE = `${ROW_BASE} data-[highlighted]:bg-nav-active data-[state=open]:bg-nav-active`;
+export const MENU_PANEL = "z-50 flex min-w-[180px] flex-col gap-px rounded-[9px] bg-popover p-[5px] text-[12.5px] whitespace-nowrap text-foreground shadow-island";
+const ROW_BASE = "relative flex h-[28px] cursor-default select-none items-center gap-2 rounded-[5px] px-2 outline-none data-[disabled]:text-ink3 [&_svg]:text-ink2 data-[disabled]:[&_svg]:text-ink3";
+export const MENU_ROW = `${ROW_BASE} data-[highlighted]:bg-island3 data-[state=open]:bg-island3`;
+/** Kept for the pickers: the same neutral highlight. */
+export const MENU_ROW_SUBTLE = MENU_ROW;
 
 /** Which highlight the menu items inside take: "subtle" for the model picker, else the blue one. */
 export const MenuTone = createContext<"accent" | "subtle">("accent");
 
-/** A shortcut as the reference shows it: compact, muted, Shift as ⇧ ("Ctrl⇧R", "CtrlAltK"). */
+/**
+ * A shortcut, muted and in mono. Written with spaces ("Ctrl Shift R") it is compacted ("Ctrl⇧R"); one
+ * already formatted for this computer (commands.ts keys(): "⇧⌘S", "Ctrl+Shift+S") is shown as it is.
+ */
 function Keys({ keys }: { keys: string }) {
-  const text = keys.replace(/Shift\s?/g, "⇧").replace(/\s+/g, "");
-  return <span className="ml-4 text-[11px] tracking-[0.04em] text-muted-foreground group-data-[highlighted]:text-white/80">{text}</span>;
+  const text = keys.includes("+") && keys.length > 1 ? keys : keys.replace(/Shift\s?/g, "⇧").replace(/\s+/g, "");
+  return <span className="ml-4 font-mono text-[10.5px] text-ink3">{text}</span>;
 }
 
 export function MenuContent({ children, className, ...rest }: M.DropdownMenuContentProps) {
@@ -67,15 +70,15 @@ export function MenuItem({
   const subtle = useContext(MenuTone) === "subtle";
   return (
     <M.Item
-      className={cx(selected ? `${ROW_BASE} bg-menu-selected` : subtle ? MENU_ROW_SUBTLE : MENU_ROW, "group", current && "bg-input", danger && "text-destructive", grey && !selected && !subtle && "data-[highlighted]:!bg-input data-[highlighted]:!text-foreground")}
+      className={cx(selected ? `${ROW_BASE} bg-menu-selected` : subtle ? MENU_ROW_SUBTLE : MENU_ROW, "group", current && "bg-island3", danger && "text-destructive [&_svg]:!text-destructive", grey && "")}
       onSelect={onSelect}
       disabled={disabled}
     >
       {icon}
       <span className="flex-1">{label}</span>
-      {checked && <Check size={14} strokeWidth={1.5} />}
-      {current && !plain && <ChevronRight size={12} strokeWidth={1.5} className="text-muted-foreground" />}
-      {hint && <span className="flex items-center gap-1 text-muted-foreground">{hint}</span>}
+      {checked && <Check size={14} strokeWidth={1.5} className="!text-foreground" />}
+      {current && !plain && <ChevronRight size={12} strokeWidth={1.5} className="!text-ink3" />}
+      {hint && <span className="flex items-center gap-1 text-ink3">{hint}</span>}
       {keys && <Keys keys={keys} />}
     </M.Item>
   );
@@ -84,20 +87,20 @@ export function MenuItem({
 /** A group label: small caps in pickers (model list), sentence case in lists (history). */
 export function MenuLabel({ children, caps = true }: { children: ReactNode; caps?: boolean }) {
   return (
-    <M.Label className={cx("px-2 text-[11px] font-semibold text-[#71717a]", caps ? "pt-1.5 pb-1 tracking-wide uppercase" : "pt-1 pb-0")}>
+    <M.Label className={cx("px-2 text-ink3", caps ? "pt-1.5 pb-[3px] font-mono text-[10px] tracking-[0.12em] uppercase" : "pt-1 pb-0 text-[11px] font-semibold")}>
       {children}
     </M.Label>
   );
 }
 
-export const MenuSeparator = () => <M.Separator className="-mx-1 my-1 h-px bg-input" />;
+export const MenuSeparator = () => <M.Separator className="my-[3px] h-px bg-hairline2" />;
 
 export function SubMenu({ label, children }: { label: string; children: ReactNode }) {
   return (
     <M.Sub>
       <M.SubTrigger className={MENU_ROW}>
         <span className="flex-1">{label}</span>
-        <ChevronRight size={14} strokeWidth={1.5} />
+        <ChevronRight size={12} strokeWidth={1.5} className="!text-ink3" />
       </M.SubTrigger>
       <M.Portal>
         <M.SubContent sideOffset={4} className={MENU_PANEL}>
@@ -129,14 +132,14 @@ export function ContextItem({ label, keys, danger, onSelect }: { label: string; 
   );
 }
 
-export const ContextSeparator = () => <C.Separator className="-mx-1 my-1 h-px bg-input" />;
+export const ContextSeparator = () => <C.Separator className="my-[3px] h-px bg-hairline2" />;
 
 export function ContextSub({ label, children }: { label: string; children: ReactNode }) {
   return (
     <C.Sub>
       <C.SubTrigger className={MENU_ROW}>
         <span className="flex-1">{label}</span>
-        <ChevronRight size={14} strokeWidth={1.5} />
+        <ChevronRight size={12} strokeWidth={1.5} className="!text-ink3" />
       </C.SubTrigger>
       <C.Portal>
         <C.SubContent sideOffset={8} className={MENU_PANEL}>

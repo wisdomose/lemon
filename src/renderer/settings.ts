@@ -91,11 +91,7 @@ export function useSettings(): Settings {
   );
 }
 
-/**
- * Puts the chosen theme on the document root (the tokens in theme.css switch on `.dark`). A page marked
- * `data-always-dark` (the Dashboard) stays dark.
- */
+/** Puts the chosen theme on the document root (the tokens in theme.css switch on `.dark`); Home follows it too. */
 export function applyTheme(): void {
-  const root = document.documentElement;
-  root.classList.toggle("dark", current.theme === "dark" || "alwaysDark" in root.dataset);
+  document.documentElement.classList.toggle("dark", current.theme === "dark");
 }
