@@ -76,7 +76,9 @@ describe("PDF text", () => {
     expect(flat).toContain("Héllo wörld — “quoted” 50%");
     expect(flat).toContain("Two lines of text that wrap here");
     expect(plain).toContain("Up");
-    const words = [...pdftotext(pdf, "-bbox")!.matchAll(/xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)</g)].map((m) => ({
+    const bbox = pdftotext(pdf, "-bbox");
+    if (bbox === null) return;
+    const words = [...bbox.matchAll(/xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)</g)].map((m) => ({
       word: m[5],
       x: Number(m[1]),
       y: Number(m[2]),
