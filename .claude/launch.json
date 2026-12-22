@@ -6,6 +6,12 @@
       "runtimeExecutable": "npx",
       "runtimeArgs": ["tsx", "scripts/serve-window.ts", "5173"],
       "port": 5173
+    },
+    {
+      "name": "window-alt",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["tsx", "scripts/serve-window.ts", "5183"],
+      "port": 5183
     }
   ]
 }
