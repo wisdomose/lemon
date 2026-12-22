@@ -6,9 +6,8 @@
 <title>Lemon preview</title>
 <style>
 /* Lemon's own tokens (src/renderer/theme.css): dark is the app's default, light on .light. */
-@font-face { font-family: "Selawik"; font-weight: 350; src: url("/fonts/selawksl.ttf") format("truetype"); }
-@font-face { font-family: "Selawik"; font-weight: 400; src: url("/fonts/selawk.ttf") format("truetype"); }
-@font-face { font-family: "Selawik"; font-weight: 600; src: url("/fonts/selawksb.ttf") format("truetype"); }
+@font-face { font-family: "Geist"; font-weight: 100 900; src: url("/fonts/Geist-Variable.woff2") format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-weight: 100 900; src: url("/fonts/GeistMono-Variable.woff2") format("woff2"); }
 :root {
   --canvas: #18181b; --island: #27272a; --ring: #ffffff14; --fg: #f4f4f5; --text: #c8c8c8; --muted: #a1a1aa;
   --line: #313134; --field: #37373a; --hover: #ffffff0f; --seg: #4e4e51; --blue: #3d99ff; --amber: #f59e0b;
@@ -23,7 +22,7 @@
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
-body { background: var(--canvas); color: var(--text); font: 400 13px/18px "Segoe UI", "Selawik", -apple-system, system-ui, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; }
+body { background: var(--canvas); color: var(--text); font: 400 13px/18px "Geist", -apple-system, system-ui, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 a { color: inherit; }
 
