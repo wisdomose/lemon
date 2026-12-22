@@ -647,7 +647,8 @@ function draw() {
     }
     if (st.hover && !st.selection.includes(st.hover) && !overlay.moving) outline(canvas, s.boxes.get(st.hover), accent(s, [st.hover]));
     drawSelection(canvas, s, st.selection);
-    drawLinks(canvas, s, st.selection);
+    // Links, their arrows and the handle to make one belong to Prototype: Design and Code don't show them.
+    if (st.mode === "prototype") drawLinks(canvas, s, st.selection);
     drawOverlay(canvas, s);
     for (const c of cursors.values()) drawCursor(canvas, c);
     drawHighlight(canvas, s);
@@ -2222,9 +2223,10 @@ function drawSelection(canvas: Canvas, s: Scene, ids: string[]) {
 const LINK_GAP = 14;
 const LINK_DOT = 6;
 
-/** The link handle (screen coordinates): just outside the right edge of the one selected node. Dragged onto a frame, it links the node there. */
+/** The link handle (screen coordinates), in Prototype mode: just outside the right edge of the one selected node. Dragged onto a frame, it links the node there. */
 export function linkHandle(s: Scene, ids: string[]): [number, number] | null {
-  if (ids.length !== 1 || overlay.editing || overlay.moving || overlay.resizing || store.get().tool !== "move") return null;
+  const st = store.get();
+  if (st.mode !== "prototype" || ids.length !== 1 || overlay.editing || overlay.moving || overlay.resizing || st.tool !== "move") return null;
   const b = s.boxes.get(ids[0]!);
   if (!b) return null;
   const [x, y] = toScreen(b.x, b.y);
