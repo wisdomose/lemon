@@ -124,7 +124,7 @@ function FileName({ bridge, tab, tabs }: { bridge: Bridge; tab: TabInfo; tabs: T
 }
 
 /**
- * An open file in the switcher: the unsaved dot, its name over its folder, and × on hover to close it
+ * An open file in the switcher: the unsaved dot, its name over its folder, and × to close it
  * (Delete or Backspace closes the highlighted one). The menu stays open after a close, to close more.
  */
 function OpenFile({ tab, current, bridge }: { tab: TabInfo; current: boolean; bridge: Bridge }) {
@@ -147,13 +147,14 @@ function OpenFile({ tab, current, bridge }: { tab: TabInfo; current: boolean; br
       <button
         type="button"
         aria-label={`Close ${tab.name}`}
+        title="Close"
         tabIndex={-1}
         onPointerDown={(e) => e.stopPropagation()}
         onPointerUp={(e) => e.stopPropagation()}
         onClick={(e) => (e.stopPropagation(), e.preventDefault(), close())}
-        className="ml-2 hidden shrink-0 text-ink3 group-hover:flex group-data-[highlighted]:flex hover:text-foreground"
+        className="ml-2 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[5px] text-ink2 hover:bg-foreground/[0.12] hover:text-foreground"
       >
-        <X size={12} strokeWidth={1.75} />
+        <X size={14} strokeWidth={1.75} />
       </button>
     </M.Item>
   );
