@@ -1,7 +1,7 @@
 // The top bar: three islands over the canvas, and no title bar or menu strip. The empty strip between
 // them drags the window.
-//   Left, the file island: the mark (→ Home), Lemon ⌄ (the whole app menu), then on a file the folder,
-//   the file's name (→ the open tabs) and whether it is saved; on Home, the tabs and "+".
+//   Left, the file island: the mark (→ Home), Lemon ⌄ (the whole app menu), then on a file its name
+//   (→ the open tabs), with a dot while it has unsaved changes; on Home, the tabs and "+".
 //   Centre (a file): Design / Prototype / Code.
 //   Right: who is here, the zoom, present, Share and Export on a file; the account and Settings on
 //   Home; then the window buttons (macOS keeps its traffic lights, in the file island).
@@ -93,19 +93,11 @@ function whereLabel(path: string | null): string {
   return dir.replace(/^(\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/]|$)/, "~");
 }
 
-/** The file shown: its folder, its name (a button for the open tabs, ⇅) and its saved state. */
+/** The file shown: its name (a button for the open tabs, ⇅), with the unsaved dot before it. */
 function FileName({ bridge, tab, tabs }: { bridge: Bridge; tab: TabInfo; tabs: Tabs }) {
   const [open, setOpen] = useState(false);
-  const folder = tab.path?.split(/[\\/]/).slice(-2, -1)[0];
-  const state = !tab.path ? "draft" : tab.edited ? "edited" : "saved";
   return (
-    <div className="flex min-w-0 items-center gap-2 text-[13px]">
-      {folder && (
-        <>
-          <span className="max-w-[140px] truncate text-ink2">{folder}</span>
-          <span className="text-ink3">/</span>
-        </>
-      )}
+    <div className="flex min-w-0 items-center text-[13px]">
       <M.Root open={open} onOpenChange={setOpen}>
         <M.Trigger asChild>
           <button
@@ -127,7 +119,6 @@ function FileName({ bridge, tab, tabs }: { bridge: Bridge; tab: TabInfo; tabs: T
           </M.Content>
         </M.Portal>
       </M.Root>
-      <span className="font-mono text-[10.5px] text-ink3">{state}</span>
     </div>
   );
 }
