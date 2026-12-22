@@ -106,7 +106,7 @@ export function FileBrowser({ files, bridge }: { files: DashboardFiles; bridge: 
   });
 
   return (
-    <section data-files className="island flex min-h-[320px] flex-1 flex-col px-4 pt-3 pb-4">
+    <section data-files className="island flex min-h-[320px] shrink-0 grow flex-col px-4 pt-3 pb-4">
       <div className="flex h-8 shrink-0 items-center gap-1">
         <div role="tablist" className="flex gap-0.5 rounded-[7px] bg-island2 p-[3px]">
           {(
