@@ -646,12 +646,13 @@ const varIdOf = (v: Vars): number => {
 };
 
 const MAX_TEMPLATES = 32768;
-const engineTemplates = new WeakMap<TextEngine, Map<string, Template>>();
+const engineTemplates = new WeakMap<TextEngine, { fonts: number; templates: Map<string, Template> }>();
 
 function getTplCache(text: TextEngine): Map<string, Template> {
   let m = engineTemplates.get(text);
-  if (!m) engineTemplates.set(text, (m = new Map()));
-  return m;
+  // Templates measured text: once a face that had failed loads, they are made again.
+  if (!m || m.fonts !== text.fonts.generation) engineTemplates.set(text, (m = { fonts: text.fonts.generation, templates: new Map() }));
+  return m.templates;
 }
 
 function sizeKey(v: unknown, vars: Vars): string {
@@ -1879,6 +1880,8 @@ function cloneMapWithShift(src: Map<string, Box>, target: TreeNode, dx: number, 
 // ---- Incremental State & Public API ------------------------------------------------------------
 interface IncrementalState {
   lastVars: Vars | undefined;
+  /** The fonts' generation the kept layouts were measured with (see FontLibrary.generation). */
+  lastFonts: number;
   lastTops: readonly TreeNode[];
   lastById: Map<string, TreeNode>;
   lastBoxes: ChunkedBoxMap | undefined;
@@ -1890,7 +1893,7 @@ const stateOfReuse = new WeakMap<WeakMap<TreeNode, unknown>, IncrementalState>()
 function getState(reuse: WeakMap<TreeNode, unknown>): IncrementalState {
   let st = stateOfReuse.get(reuse);
   if (!st) {
-    st = { lastVars: undefined, lastTops: [], lastById: new Map(), lastBoxes: undefined, innerReuse: new WeakMap() };
+    st = { lastVars: undefined, lastFonts: 0, lastTops: [], lastById: new Map(), lastBoxes: undefined, innerReuse: new WeakMap() };
     stateOfReuse.set(reuse, st);
   }
   return st;
@@ -1914,7 +1917,8 @@ export function layoutIncremental(
   reuse: WeakMap<TreeNode, unknown> = new WeakMap(),
 ): IncrementalLayoutResult {
   const state = getState(reuse);
-  const varsMatch = state.lastVars === vars;
+  // A face that had failed to load has since: what was laid out with the fallback is laid out again.
+  const varsMatch = state.lastVars === vars && state.lastFonts === text.fonts.generation;
   if (!varsMatch) {
     state.lastTops = [];
     state.lastById.clear();
@@ -2007,6 +2011,7 @@ export function layoutIncremental(
 
   const boxes = ChunkedBoxMap.build(tops, topMaps, varsMatch ? state.lastBoxes : undefined, changedIndices, removedMaps, structureExact);
   state.lastVars = vars;
+  state.lastFonts = text.fonts.generation;
   state.lastTops = tops;
   state.lastBoxes = boxes;
 
@@ -2020,7 +2025,7 @@ export function layoutIncremental(
  */
 export function layout(root: TreeNode, vars: Vars, text: TextEngine, reuse?: LayoutReuse): Map<string, Box> {
   const state = reuse ? getState(reuse) : undefined;
-  const varsMatch = state ? state.lastVars === vars : true;
+  const varsMatch = state ? state.lastVars === vars && state.lastFonts === text.fonts.generation : true;
   if (state && !varsMatch) {
     state.lastTops = [];
     state.lastById.clear();
@@ -2069,6 +2074,7 @@ export function layout(root: TreeNode, vars: Vars, text: TextEngine, reuse?: Lay
 
   if (state) {
     state.lastVars = vars;
+    state.lastFonts = text.fonts.generation;
     state.lastTops = tops;
   }
   return boxes;

@@ -705,7 +705,8 @@ function scheduleSettle(delay: number): void {
 let prevVisibleFrames: TreeNode[] = [];
 let prevScaleLow = false;
 
-let shown: { scene: Scene; bounds: Bounds; pages: number; shaders: number; bg: string; dpr: number } | undefined;
+/** What was last drawn, and with what: `fonts` is the fonts' generation (see FontLibrary.generation). */
+let shown: { scene: Scene; bounds: Bounds; pages: number; shaders: number; fonts: number; bg: string; dpr: number } | undefined;
 const boundsCache: BoundsCache = new WeakMap();
 const behind = new Map<string, { key: string; image: Image | null }>();
 let sceneCount = 0;
@@ -930,7 +931,7 @@ function paintScene(s: Scene, scale: number, bg: string, t0: number): boolean {
           }
         }
         if (!dragBackdrop.nestedExclude || nestedOk) {
-        shown = { scene: s, bounds, pages: pagesVersion, shaders: shadersVersion, bg, dpr };
+        shown = { scene: s, bounds, pages: pagesVersion, shaders: shadersVersion, fonts: shown?.fonts ?? engine.fonts.generation, bg, dpr };
         const surfaceCanvas = surfaceNow.getCanvas();
         surfaceCanvas.drawImage(dragBackdrop.image, 0, 0, null);
         if (liveEditTops.length) {
@@ -1106,13 +1107,15 @@ function paintScene(s: Scene, scale: number, bg: string, t0: number): boolean {
   }
 
   // Detect scene / environment changes and perform surgical cache invalidation.
-  if (!shown || shown.scene !== s || (preDrag && !isDragging) || shown.pages !== pagesVersion || shown.shaders !== shadersVersion || shown.bg !== bg || shown.dpr !== dpr) {
+  const fonts = engine.fonts.generation;
+  if (!shown || shown.scene !== s || (preDrag && !isDragging) || shown.pages !== pagesVersion || shown.shaders !== shadersVersion || shown.fonts !== fonts || shown.bg !== bg || shown.dpr !== dpr) {
     const bounds = sceneBounds(s, boundsCache, engine.text);
     const prevScene = preDrag && !isDragging ? preDrag.scene : shown?.scene;
     const prevBounds = preDrag && !isDragging ? preDrag.bounds : shown?.bounds;
     if (!isDragging) preDrag = undefined;
-    if (!shown || shown.bg !== bg || shown.dpr !== dpr || shown.shaders !== shadersVersion) {
-      if (shown && shown.shaders !== shadersVersion) frameCache.clear();
+    if (!shown || shown.bg !== bg || shown.dpr !== dpr || shown.shaders !== shadersVersion || shown.fonts !== fonts) {
+      // Tiles drawn before a font that had failed loaded show its text in the fallback font.
+      if (shown && (shown.shaders !== shadersVersion || shown.fonts !== fonts)) frameCache.clear();
       else frameCache.invalidateImages();
       dropDragBackdrop();
       for (const b of behind.values()) b.image?.delete();
@@ -1174,7 +1177,7 @@ function paintScene(s: Scene, scale: number, bg: string, t0: number): boolean {
       sceneCount++;
       shaders.keepFields((id) => bounds.own.has(id));
     }
-    shown = { scene: s, bounds, pages: pagesVersion, shaders: shadersVersion, bg, dpr };
+    shown = { scene: s, bounds, pages: pagesVersion, shaders: shadersVersion, fonts, bg, dpr };
   }
 
   const bounds = shown.bounds;
