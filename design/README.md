@@ -44,6 +44,7 @@ tile is ringed in its cursor colour, so you can match an avatar to its cursor on
 | Dialogs & feedback | confirmations, toasts, save states, opening, missing fonts, empty canvas, offline — dark and light |
 | App menu | the Lemon ⌄ menu: File, Edit, View, Window, Help, Settings, Quit. File holds new, open, open recent, save, save as, import, export and close tab. Every submenu open, greyed items on Home, keyboard use; the editor and Home with the menu open — dark and light |
 | Explorations | the four directions that were compared: A Citrus warm, B Graphite pro, C Soft glass, D Bold playful |
+| Picaso logo directions | logos for the app's new name: fifteen directions, each a sheet with the mark, the wordmark and the app icon on light and dark and at 64, 32 and 16 px (01 Two views, 02 One line, 03 Facets, 04 Blue period, 05 Palette, 06 Stroke & pointer, 07 The eye, 08 Selection, 09 Collage, 10 Dot matrix, 11 Two cursors, 12 Harlequin, 13 Easel π, 14 Drip P, 15 Fragments); above them, all fifteen icons at dock size on a dark and a light dock; under them, 08 Selection in six one-colour versions (black, white, periwinkle, blue, tone on tone, on periwinkle) |
 
 Colours, fonts and modes are variables themed on two axes, `dir` (citrus / graphite / glass / bold) and
 `mode` (dark / light): a frame with `theme: { dir: "graphite", mode: "light" }` shows the light values.
@@ -79,3 +80,9 @@ G* the Graphite set): `pnpm build:cli`, `lemon serve design/lemon-redesign.pen`,
 5. A text whose content starts with `$` is read as a variable (`"$canvas"` shows the colour's hex).
 6. **`lemon inspect FILE | grep …` panics** ("failed printing to stdout: Resource temporarily unavailable"):
    stdout ends up non-blocking when piped. Redirecting to a file works.
+7. ~~**A font that fails to load once is drawn in Inter for the rest of the session, with no warning.**~~
+   Fixed. A face that fails is now logged with its error. It is tried again after 2 s, 10 s, 1 min, then every
+   5 min. The check reports its text as `font-not-loaded`, and `Font()` lists it under `failedToLoad`. Once it
+   loads, the text is measured, laid out and drawn again with it (`test/font-retry.test.ts`). Bodoni Moda,
+   Playfair Display 800/900 and Urbanist 800 hit this while making the Picaso sheets, though the same downloads
+   work from Node. Why they failed is still unknown; the warning will show it next time.
