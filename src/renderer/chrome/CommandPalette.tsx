@@ -87,9 +87,10 @@ import * as docStore from "../../doc/store.js";
 import { isCanvasRoot, type TreeNode } from "../../doc/schema.js";
 import { bridge, currentScene, doc, edit, history } from "../scene.js";
 import { store, useEditor, type Tool } from "../store.js";
-import { getSettings, setSetting, useSettings, type Settings } from "../settings.js";
+import { effectiveTheme, getSettings, setSetting, toggleTheme, useSettings, type Settings } from "../settings.js";
 import { schedule, setZoom, zoomStep, zoomToFit } from "../canvas/canvas.js";
 import { selectAll, selectChildren, selectParents, unionBox } from "../canvas/pick.js";
+import { zoomToDesign, zoomToSelection } from "../zoom.js";
 import { placedFreely } from "../canvas/place.js";
 import { step } from "../canvas/gestures.js";
 import { deleteSelection, reorder, setLayout } from "./CanvasMenu.js";
@@ -268,12 +269,9 @@ function actions(): Action[] {
     a("View", "Zoom to selection", Search, {
       keys: "⇧ 2",
       blocked: needSelection,
-      run: () => {
-        const s = currentScene();
-        const box = s && unionBox(s.boxes, sel());
-        if (box) zoomToFit(true, box, 32);
-      },
+      run: () => zoomToSelection(),
     }),
+    a("View", "Zoom to design", Frame, { keys: "⇧ 3", run: () => zoomToDesign() }),
     a("View", "Start presentation", Play, { keys: "Ctrl Enter", run: () => startPresenting() }),
     a("View", "Present browser", Play, { blocked: () => (presentableBrowser(sel()[0]) ? null : "Select a browser showing a page"), run: () => presentBrowser() }),
     a("View", "Hide left sidebar", PanelLeft, { run: () => store.set((s) => ({ panelOpen: !s.panelOpen })) }),
@@ -307,7 +305,7 @@ function actions(): Action[] {
     a("Settings", "Show pixel grid", Grid3x3, { keys: "Ctrl '", ...setting("pixelGrid") }),
     a("Settings", "Open settings...", Cog, { run: () => store.set({ settingsOpen: true }) }),
     a("Settings", "Open agent settings...", Cog, { run: () => store.set({ settingsOpen: true }) }),
-    a("Settings", getSettings().theme === "dark" ? "Switch to light mode" : "Switch to dark mode", Sun, { run: () => setSetting("theme", getSettings().theme === "dark" ? "light" : "dark") }),
+    a("Settings", effectiveTheme() === "dark" ? "Switch to light mode" : "Switch to dark mode", Sun, { run: toggleTheme }),
     a("Settings", "Open account...", Folder, { blocked: NOT_YET }),
     a("Settings", "Open usage...", Camera, { blocked: NOT_YET }),
     a("Settings", "Animations & effects", Sparkles, setting("animations")),
