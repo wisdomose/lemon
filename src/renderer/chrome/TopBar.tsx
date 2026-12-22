@@ -118,19 +118,10 @@ function FileName({ bridge, tab, tabs }: { bridge: Bridge; tab: TabInfo; tabs: T
   );
 }
 
-/** Home's tabs: Home, each open file (a dot while it has unsaved changes), and "+". */
+/** Home's tabs: each open file (a dot while it has unsaved changes), and "+". */
 function TabStrip({ bridge, tabs }: { bridge: Bridge; tabs: Tabs }) {
   return (
     <div role="tablist" className="ml-1 flex items-center gap-0.5">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tabs.active === "home"}
-        onClick={() => void bridge.tabs.show("home")}
-        className={cx("flex h-7 items-center gap-1.5 rounded-[6px] px-2.5 text-[12.5px]", tabs.active === "home" ? "bg-island3 text-foreground" : "text-ink2 hover:bg-hover hover:text-foreground")}
-      >
-        <House size={13} strokeWidth={1.75} /> Home
-      </button>
       {tabs.tabs.map((t) => (
         <FileTab key={t.id} tab={t} shown={t.id === tabs.active} bridge={bridge} />
       ))}
