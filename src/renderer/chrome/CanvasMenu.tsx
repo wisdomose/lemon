@@ -7,6 +7,7 @@ import { detachSelected, makeComponents } from "../components.js";
 import { clipboardCommand, frameSelection, groupSelection, pasteHere, pasteToReplace, ungroupSelection } from "../editing.js";
 import { copyAsHtml, copyAsJson, copyAsPng } from "../copyAs.js";
 import { lastMenuPoint } from "../canvas/gestures.js";
+import { zoomToSelection } from "../zoom.js";
 
 const EMPTY: string[] = [];
 
@@ -59,6 +60,13 @@ export function CanvasMenu({ inLayers = false, open = true }: { inLayers?: boole
 
   return (
     <ContextContent>
+      {/* The layers list's way to find a layer on the canvas, whatever the zoom. */}
+      {inLayers && (
+        <>
+          <ContextItem label="Zoom to layer" keys="Shift 2" onSelect={zoomToSelection} />
+          <ContextSeparator />
+        </>
+      )}
       <ContextItem label="Copy" keys="Ctrl C" onSelect={() => clipboardCommand("copy")} />
       <ContextSub label="Copy as">
         <ContextItem label="Copy as HTML + CSS" onSelect={() => void copyAsHtml("css")} />
