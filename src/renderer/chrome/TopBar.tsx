@@ -316,8 +316,7 @@ function Account({ bridge, initial }: { bridge: Bridge; initial: string }) {
   return (
     <>
       <span className="flex h-6 w-6 items-center justify-center rounded-[6px] bg-island3 text-[9.5px] font-bold text-foreground">{initial}</span>
-      <span className="max-w-[160px] truncate text-[12.5px] text-foreground">{who}</span>
-      <span className="w-16" />
+      <span className="whitespace-nowrap text-[12.5px] text-foreground">{who}</span>
       <Tip label="Settings" keys={keys("Mod+,")}>
         <IconButton icon={Settings} aria-label="Settings" onClick={() => store.set({ settingsOpen: true })} />
       </Tip>
