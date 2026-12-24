@@ -566,6 +566,15 @@ describe.skipIf(!playwright)("prototypes in the window", { timeout: 120_000 }, (
 
   it("links a node to a frame by dragging the link handle onto it", async () => {
     await select("Logo");
+    const handle = () =>
+      page.evaluate(() => {
+        const { scene, store, canvas } = (window as unknown as W).lemon;
+        return canvas.linkHandle(scene.currentScene()!, store.store.get().selection);
+      });
+    // The handle is only there in Prototype mode.
+    expect(await handle()).toBeNull();
+    await page.getByRole("radio", { name: "Prototype" }).click();
+    await expect.poll(handle).not.toBeNull();
     const [hx, hy, tx, ty] = await page.evaluate(
       async ([target]: [string]) => {
         const { currentScene } = (window as unknown as W).lemon.scene;
