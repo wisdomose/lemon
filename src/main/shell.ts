@@ -1,7 +1,7 @@
 // The one window, as in Pen: a Home tab (the Dashboard page) and a tab per open file, each tab its own
 // page. Only the chosen tab is shown; each page draws the tab strip in its own top bar from the list
 // this sends it.
-import { app, BaseWindow, WebContentsView, type WebContents } from "electron";
+import { app, BaseWindow, nativeTheme, WebContentsView, type WebContents } from "electron";
 import { join } from "node:path";
 import { PRODUCT } from "../product.js";
 
@@ -52,7 +52,9 @@ export class Shell {
       width: 1600,
       height: 1000,
       title: PRODUCT.name,
-      backgroundColor: "#0c0d0f",
+      // Before the page paints: the canvas colour (theme.css) of the OS's light/dark, which the default
+      // "system" theme follows (the page's setting lives in its local storage, out of reach here).
+      backgroundColor: nativeTheme.shouldUseDarkColors ? "#0c0d0f" : "#ecedf0",
       ...(mac ? { titleBarStyle: "hidden" as const, trafficLightPosition: { x: 22, y: 24 } } : { frame: false }),
     });
     // The top bar's maximise button shows restore while maximised.

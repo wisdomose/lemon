@@ -4,7 +4,8 @@
 import { useSyncExternalStore } from "react";
 
 export interface Settings {
-  theme: "light" | "dark";
+  /** "system" follows the OS light/dark preference, live. */
+  theme: "system" | "light" | "dark";
   animations: boolean;
   pixelGrid: boolean;
   snapToPixels: boolean;
@@ -23,7 +24,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  theme: "dark",
+  theme: "system",
   animations: true,
   pixelGrid: true,
   snapToPixels: true,
@@ -71,7 +72,7 @@ export const CHAT_ZOOM: Record<Settings["chatTextSize"], number> = { small: 1, m
 
 /** Menu commands every page carries out the same way (settings it shares); whether `command` was one. */
 export function sharedCommand(command: string): boolean {
-  if (command === "toggle-theme") setSetting("theme", current.theme === "dark" ? "light" : "dark");
+  if (command === "toggle-theme") toggleTheme();
   else if (command === "chat-small" || command === "chat-medium" || command === "chat-large") setSetting("chatTextSize", command.slice(5) as Settings["chatTextSize"]);
   else return false;
   return true;
@@ -91,7 +92,30 @@ export function useSettings(): Settings {
   );
 }
 
-/** Puts the chosen theme on the document root (the tokens in theme.css switch on `.dark`); Home follows it too. */
-export function applyTheme(): void {
-  document.documentElement.classList.toggle("dark", current.theme === "dark");
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+
+/** The theme in effect: the chosen one, or the OS's when the choice is "system". */
+export function effectiveTheme(s: Settings = current): "light" | "dark" {
+  return s.theme === "system" ? (systemDark.matches ? "dark" : "light") : s.theme;
 }
+
+/** The light/dark switches (menus, palette) flip what is showing, leaving "system" for an explicit choice. */
+export function toggleTheme(): void {
+  setSetting("theme", effectiveTheme() === "dark" ? "light" : "dark");
+}
+
+/** The theme in effect, re-rendering when the setting or (on "system") the OS preference changes. */
+export function useEffectiveTheme(): "light" | "dark" {
+  useSettings();
+  return useSyncExternalStore(
+    (l) => (systemDark.addEventListener("change", l), () => systemDark.removeEventListener("change", l)),
+    () => effectiveTheme(),
+  );
+}
+
+/** Puts the theme in effect on the document root (the tokens in theme.css switch on `.dark`); Home follows it too. */
+export function applyTheme(): void {
+  document.documentElement.classList.toggle("dark", effectiveTheme() === "dark");
+}
+// On "system", follow the OS as it switches.
+systemDark.addEventListener("change", () => current.theme === "system" && applyTheme());

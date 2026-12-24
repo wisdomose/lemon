@@ -28,11 +28,28 @@ export class FontsNeeded extends Error {
   }
 }
 
+/** A face whose file couldn't be loaded: its text is drawn in the fallback font while it is tried again. */
+export interface FontFailure {
+  face: FontFace;
+  /** The last attempt's error. */
+  error: string;
+  attempts: number;
+}
+
+/** How long after each failed attempt a face is tried again; the last delay repeats. */
+export const FONT_RETRY_MS = [2_000, 10_000, 60_000, 300_000];
+
+/** A face as people read it: "Playfair Display 800 italic". */
+export const faceName = (f: FontFace) => `${f.family} ${f.weight}${f.italic ? " italic" : ""}`;
+
 export class FontLibrary {
   readonly provider: TypefaceFontProvider;
-  readonly collection: FontCollection;
+  private coll: FontCollection;
   private loaded = new Set<string>();
-  private unavailable = new Set<string>();
+  /** Faces that failed to load, by key. Layout doesn't wait for them: they are drawn in the fallback font. */
+  private failures = new Map<string, FontFailure & { timer?: ReturnType<typeof setTimeout> }>();
+  private listeners = new Set<() => void>();
+  private gen = 0;
   private resolved = new Map<string, { face: FontFace; key: string }>();
   private resolvedByParts = new Map<string, Map<number, { face: FontFace; key: string; ready: boolean }>>();
   private defaultFaceReady: FontFace | undefined;
@@ -42,9 +59,27 @@ export class FontLibrary {
     private source: FontSource,
   ) {
     this.provider = ck.TypefaceFontProvider.Make();
-    this.collection = ck.FontCollection.Make();
-    this.collection.setDefaultFontManager(this.provider);
-    this.collection.enableFontFallback();
+    this.coll = this.makeCollection();
+  }
+
+  private makeCollection(): FontCollection {
+    const c = this.ck.FontCollection.Make();
+    c.setDefaultFontManager(this.provider);
+    c.enableFontFallback();
+    return c;
+  }
+
+  /** What paragraphs are built with: finds the registered fonts by family. */
+  get collection(): FontCollection {
+    return this.coll;
+  }
+
+  /**
+   * Goes up when a face that had failed loads after all. Text measured or drawn before then used the
+   * fallback font, so whatever keeps measurements or layouts compares this to know they are stale.
+   */
+  get generation(): number {
+    return this.gen;
   }
 
   /** Families registered from bytes the host already has (e.g. the window's own UI font). */
@@ -107,13 +142,13 @@ export class FontLibrary {
 
   isLoaded(face: FontFace): boolean {
     const k = this.resolveEntry(face).key;
-    return this.loaded.has(k) || this.unavailable.has(k);
+    return this.loaded.has(k) || this.failures.has(k);
   }
 
   /** Resolves `face` and throws `FontsNeeded` if it is not loaded yet (single lookup). */
   resolveLoaded(face: FontFace): FontFace {
     const entry = this.resolveEntry(face);
-    if (!this.loaded.has(entry.key) && !this.unavailable.has(entry.key)) throw new FontsNeeded([face]);
+    if (!this.loaded.has(entry.key) && !this.failures.has(entry.key)) throw new FontsNeeded([face]);
     return entry.face;
   }
 
@@ -130,7 +165,7 @@ export class FontLibrary {
         if (family === DEFAULT_FONT && weight === 400 && !italic) this.defaultFaceReady = cached.face;
         return cached.face;
       }
-      if (this.loaded.has(cached.key) || this.unavailable.has(cached.key)) {
+      if (this.loaded.has(cached.key) || this.failures.has(cached.key)) {
         cached.ready = true;
         if (family === DEFAULT_FONT && weight === 400 && !italic) this.defaultFaceReady = cached.face;
         return cached.face;
@@ -139,7 +174,7 @@ export class FontLibrary {
     }
     const req: FontFace = { family, weight, italic };
     const entry = this.resolveEntry(req);
-    const ready = this.loaded.has(entry.key) || this.unavailable.has(entry.key);
+    const ready = this.loaded.has(entry.key) || this.failures.has(entry.key);
     if (!byStyle) {
       byStyle = new Map();
       this.resolvedByParts.set(family, byStyle);
@@ -156,20 +191,65 @@ export class FontLibrary {
     const out = new Map<string, FontFace>();
     for (let i = 0; i < faces.length; i++) {
       const { face, key: k } = this.resolveEntry(faces[i]!);
-      if (!this.loaded.has(k) && !this.unavailable.has(k) && !out.has(k)) out.set(k, face);
+      if (!this.loaded.has(k) && !this.failures.has(k) && !out.has(k)) out.set(k, face);
     }
     return [...out.values()];
   }
 
+  /**
+   * Loads the faces that `faces` need. One that fails doesn't fail the rest: it is drawn in the fallback
+   * font, reported by `failure`, and tried again in the background (see `onChange`).
+   */
   async ensure(faces: FontFace[]): Promise<void> {
     await Promise.all(
       this.missing([...faces, { family: DEFAULT_FONT, weight: 400, italic: false }]).map(async (f) => {
         try {
           this.add(f, await this.source.load(f));
-        } catch {
-          this.unavailable.add(key(f));
+        } catch (e) {
+          this.recordFailure(f, e);
         }
       }),
+    );
+  }
+
+  /** Why `face` (its nearest style, as it is drawn) couldn't be loaded; undefined unless it failed. */
+  failure(face: FontFace): FontFailure | undefined {
+    const hit = this.failures.get(this.resolveEntry(face).key);
+    return hit && { face: hit.face, error: hit.error, attempts: hit.attempts };
+  }
+
+  /** Every face that couldn't be loaded and is drawn in the fallback font for now. */
+  failedFaces(): FontFailure[] {
+    return [...this.failures.values()].map((f) => ({ face: f.face, error: f.error, attempts: f.attempts }));
+  }
+
+  /** Calls `fn` when a face that had failed loads after all (`generation` has gone up); returns a stop function. */
+  onChange(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  /** Records that `face` failed to load, and tries it again later. */
+  private recordFailure(face: FontFace, error: unknown): void {
+    const k = key(face);
+    const was = this.failures.get(k);
+    const attempts = (was?.attempts ?? 0) + 1;
+    const message = error instanceof Error ? error.message : String(error);
+    if (!was) console.warn(`Couldn't load the font ${faceName(face)} (${message}); drawing it in ${DEFAULT_FONT} and trying again.`);
+    const timer = setTimeout(() => this.retry(face), FONT_RETRY_MS[Math.min(attempts, FONT_RETRY_MS.length) - 1]);
+    // A process that is otherwise done (the CLI, a test) doesn't stay up to try again.
+    (timer as { unref?: () => void }).unref?.();
+    this.failures.set(k, { face, error: message, attempts, timer });
+  }
+
+  private retry(face: FontFace): void {
+    const k = key(face);
+    if (!this.failures.has(k)) return;
+    this.source.load(face).then(
+      (bytes) => this.add(face, bytes),
+      (e) => {
+        if (this.failures.has(k)) this.recordFailure(face, e);
+      },
     );
   }
 
@@ -179,6 +259,16 @@ export class FontLibrary {
     if (this.loaded.has(k)) return;
     this.provider.registerFont(bytes, face.family);
     this.loaded.add(k);
+    const was = this.failures.get(k);
+    if (!was) return;
+    // It was drawn in the fallback font until now. The collection remembers looking for it and finding
+    // only the fallback (and keeps paragraphs shaped with that), so a new one finds it.
+    clearTimeout(was.timer);
+    this.failures.delete(k);
+    this.coll.delete();
+    this.coll = this.makeCollection();
+    this.gen++;
+    for (const fn of this.listeners) fn();
   }
 
   loadedFaces(): FontFace[] {

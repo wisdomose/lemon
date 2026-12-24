@@ -679,6 +679,8 @@ export type BoundsCache = WeakMap<
 
 interface SceneBoundsState {
   lastVars: Vars | undefined;
+  /** The fonts' generation the kept bounds were measured with (see FontLibrary.generation). */
+  lastFonts: number;
   lastTops: readonly TreeNode[];
   lastById: Map<string, TreeNode>;
   lastSpecialOwn: ChunkedBoxMap | undefined;
@@ -691,7 +693,7 @@ const sceneBoundsState = new WeakMap<BoundsCache, SceneBoundsState>();
 function getSceneBoundsState(cache: BoundsCache): SceneBoundsState {
   let st = sceneBoundsState.get(cache);
   if (!st) {
-    st = { lastVars: undefined, lastTops: [], lastById: new Map(), lastSpecialOwn: undefined, lastReachDiff: undefined, innerCache: new WeakMap() };
+    st = { lastVars: undefined, lastFonts: 0, lastTops: [], lastById: new Map(), lastSpecialOwn: undefined, lastReachDiff: undefined, innerCache: new WeakMap() };
     sceneBoundsState.set(cache, st);
   }
   return st;
@@ -700,7 +702,8 @@ function getSceneBoundsState(cache: BoundsCache): SceneBoundsState {
 /** The bounds of every node in a scene, worked out again only for top-level frames that changed (zero-copy ChunkedBoxMap). */
 export function sceneBounds(s: Drawn, cache: BoundsCache, text?: TextEngine): Bounds {
   const st = getSceneBoundsState(cache);
-  const varsMatch = st.lastVars === s.vars;
+  const fonts = text?.fonts.generation ?? 0;
+  const varsMatch = st.lastVars === s.vars && st.lastFonts === fonts;
   if (!varsMatch) {
     st.lastTops = [];
     st.lastById.clear();
@@ -791,6 +794,7 @@ export function sceneBounds(s: Drawn, cache: BoundsCache, text?: TextEngine): Bo
   const reachDiff = ChunkedBoxMap.build(tops, reachDiffMaps, varsMatch ? st.lastReachDiff : undefined, changedIndices, removedReachDiff, structureExact);
   const reach = new ReachBoxLookup(own, reachDiff);
   st.lastVars = s.vars;
+  st.lastFonts = fonts;
   st.lastTops = tops;
   st.lastSpecialOwn = specialOwn;
   st.lastReachDiff = reachDiff;
