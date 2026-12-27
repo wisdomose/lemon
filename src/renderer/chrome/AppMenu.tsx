@@ -40,6 +40,7 @@ import {
   RefreshCw,
   Save,
   SaveAll,
+  Frame,
   Scan,
   Scissors,
   Settings,
@@ -55,7 +56,7 @@ import {
 } from "lucide-react";
 import type { AppCommand } from "../../main/menu.js";
 import { bridge } from "../bridge.js";
-import { setSetting, useSettings } from "../settings.js";
+import { setSetting, toggleTheme, useEffectiveTheme, useSettings } from "../settings.js";
 import { MENU_PANEL, MENU_ROW, MenuItem, MenuSeparator } from "../ui/menu.js";
 import { cx } from "../ui/kit.js";
 import { keys, pageCommand, type PageCommand } from "./commands.js";
@@ -95,6 +96,7 @@ function Switch({ on }: { on: boolean }) {
 export function AppMenu({ home, onOpenChange, children }: { home: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }) {
   const [recent, setRecent] = useState<string[]>([]);
   const settings = useSettings();
+  const dark = useEffectiveTheme() === "dark";
   const open = (o: boolean) => {
     if (o) void bridge.recents().then(setRecent);
     onOpenChange?.(o);
@@ -160,6 +162,7 @@ export function AppMenu({ home, onOpenChange, children }: { home: boolean; onOpe
             <MenuSeparator />
             <MenuItem icon={icon(Maximize)} label="Zoom to fit" keys={keys("Shift+1")} disabled={home} onSelect={page("zoom-fit")} />
             <MenuItem icon={icon(Scan)} label="Zoom to selection" keys={keys("Shift+2")} disabled={home} onSelect={page("zoom-selection")} />
+            <MenuItem icon={icon(Frame)} label="Zoom to design" keys={keys("Shift+3")} disabled={home} onSelect={page("zoom-design")} />
             <MenuSeparator />
             <MenuItem icon={icon(Fullscreen)} label="Full screen" keys="F11" onSelect={app("full-screen")} />
           </Sub>
@@ -167,10 +170,10 @@ export function AppMenu({ home, onOpenChange, children }: { home: boolean; onOpe
             <MenuItem icon={icon(Minus)} label="Minimise" keys={keys("Mod+M")} onSelect={app("minimize")} />
             <MenuItem icon={icon(Square)} label="Zoom" onSelect={app("maximize")} />
             <MenuSeparator />
-            <M.Item className={cx(MENU_ROW, "group")} onSelect={(e) => (e.preventDefault(), setSetting("theme", settings.theme === "dark" ? "light" : "dark"))}>
+            <M.Item className={cx(MENU_ROW, "group")} onSelect={(e) => (e.preventDefault(), toggleTheme())}>
               {icon(Moon)}
               <span className="flex-1">Dark mode</span>
-              <Switch on={settings.theme === "dark"} />
+              <Switch on={dark} />
             </M.Item>
             <MenuSeparator />
             <MenuItem icon={icon(ArrowLeft)} label="Previous tab" keys={keys("Mod+PgUp")} onSelect={app("previous-tab")} />

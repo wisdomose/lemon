@@ -64,6 +64,11 @@ export async function boot(): Promise<void> {
     const catalogue = await bridge.fontCatalogue();
     fontFamilies = Object.keys(catalogue).sort((a, b) => a.localeCompare(b));
     engine = await createEngine({ styles: (f) => catalogue[f], load: (face) => bridge.loadFont(face) }, () => wasmUrl);
+    // A face that had failed to load (its text drawn in the fallback font) has: lay out and draw again.
+    engine.fonts.onChange(() => {
+      relayout = true;
+      store.set((st) => ({ docVersion: st.docVersion + 1 }));
+    });
     const [regular, semibold] = await Promise.all([geist400, geist600].map((u) => fetch(u).then((r) => r.arrayBuffer())));
     engine.fonts.addLocal({ family: CANVAS_UI_FONT, weight: 400, italic: false }, regular!);
     engine.fonts.addLocal({ family: CANVAS_UI_FONT, weight: 600, italic: false }, semibold!);

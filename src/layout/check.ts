@@ -1,6 +1,7 @@
 // The automatic layout check: problems a person would see, found by measuring instead of looking.
 import { isCanvasRoot, type Fills, type TreeNode, type Vars } from "../doc/schema.js";
 import { colorOf, contentText, contrast, isVarRef, over, resolveOr, withTheme, type RGBA } from "../doc/values.js";
+import { DEFAULT_FONT, faceName } from "../text/fonts.js";
 import type { TextEngine } from "../text/paragraph.js";
 import { faceOf, isEnabled, textColor, weightOf } from "../text/paragraph.js";
 import { isOff, num, type Box, type Boxes } from "./layout.js";
@@ -13,6 +14,7 @@ export type IssueKind =
   | "contrast"
   | "hard-coded-colour"
   | "unknown-font"
+  | "font-not-loaded"
   | "invisible-text";
 
 export interface Issue {
@@ -119,6 +121,11 @@ export function check(root: TreeNode, boxes: Boxes, vars: Vars, text: TextEngine
       if (n.type === "text") {
         const face = faceOf(n.props, vars);
         if (!text.fonts.known(face.family)) add(n, "unknown-font", `uses "${face.family}", which isn't available; it falls back to another font.`);
+        else {
+          const failed = text.fonts.failure(face);
+          if (failed)
+            add(n, "font-not-loaded", `uses ${faceName(failed.face)}, which couldn't be loaded (${failed.error}); it is drawn in ${DEFAULT_FONT} until a retry loads it.`);
+        }
         try {
           const para = text.paragraph(n.props, vars);
           para.layout((n.props.textGrowth ?? "auto") === "auto" ? 1e7 : Math.max(1, box.w));

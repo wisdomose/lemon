@@ -171,6 +171,17 @@ export class TextEngine {
     readonly fonts: FontLibrary,
   ) {
     this.measureColor4f = ck.Color4f(0, 0, 0, 1);
+    fonts.onChange(() => this.forget());
+  }
+
+  /** Drops every paragraph and measurement: a face that had failed has loaded, and they used the fallback. */
+  private forget(): void {
+    this.cache = new Map();
+    this.styleCache = new Map();
+    this.metricsCache = new Map();
+    this.heightCache = new Map();
+    this.autoByProps = new WeakMap();
+    this.fwByProps = new WeakMap();
   }
 
   /**

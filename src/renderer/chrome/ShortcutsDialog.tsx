@@ -100,6 +100,7 @@ const TABS: { name: string; columns: [Group[], Group[]] }[] = [
             k("Zoom to 100%", "Ctrl 0"),
             k("Zoom to fit", "⇧ 1"),
             k("Zoom to selection", "⇧ 2"),
+            k("Zoom to design", "⇧ 3"),
             k("Zoom in at pointer", "Z Click"),
             k("Zoom out at pointer", "Z Alt Click"),
             k("Zoom to region", "Z Drag"),

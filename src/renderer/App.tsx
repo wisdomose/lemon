@@ -15,7 +15,7 @@ import { store } from "./store.js";
 import { TipProvider } from "./ui/kit.js";
 import { ContextRoot, ContextTrigger } from "./ui/menu.js";
 import { useEditor } from "./store.js";
-import { selectAll, selectChildren, selectParents, unionBox, type Laid } from "./canvas/pick.js";
+import { selectAll, selectChildren, selectParents, type Laid } from "./canvas/pick.js";
 import { SettingsDialog } from "./chrome/SettingsDialog.js";
 import { detachSelected, makeComponents } from "./components.js";
 import { CanvasMenu, deleteSelection, reorder, setLayout } from "./chrome/CanvasMenu.js";
@@ -23,7 +23,7 @@ import { BrowserLiveBar, BrowserUrlField, CardKindMenu } from "./chrome/CanvasFi
 import { pageKey } from "./canvas/live-pages.js";
 import { exportSelection, type ExportFormat } from "./export.js";
 import { exportSelectionPdf } from "./pdf.js";
-import { sharedCommand, useSettings } from "./settings.js";
+import { sharedCommand, useEffectiveTheme } from "./settings.js";
 import { CommentLayer, CommentsPanel } from "./chrome/Comments.js";
 import { ShortcutsDialog } from "./chrome/ShortcutsDialog.js";
 import { VariablesPanel } from "./chrome/VariablesPanel.js";
@@ -34,6 +34,7 @@ import { Presentation } from "./chrome/Presentation.js";
 import { BrowserPresentation } from "./chrome/BrowserPresentation.js";
 import { startPresenting } from "./present.js";
 import { onPageCommand } from "./chrome/commands.js";
+import { zoomToDesign, zoomToSelection } from "./zoom.js";
 import { duplicateSelection, frameSelection, groupSelection, onCopy, onPaste, pasteToReplace, ungroupSelection } from "./editing.js";
 
 export function App({ initial }: { initial: string }) {
@@ -44,7 +45,7 @@ export function App({ initial }: { initial: string }) {
   const commenting = useEditor((s) => s.tool === "comment");
   const mode = useEditor((s) => s.mode);
   const setPanelOpen = (fn: (o: boolean) => boolean) => store.set((s) => ({ panelOpen: fn(s.panelOpen) }));
-  const { theme } = useSettings();
+  const theme = useEffectiveTheme();
   useEffect(() => {
     const detach = [attach(canvasRef.current!), attachGestures(canvasRef.current!)];
     startSidebar();
@@ -89,6 +90,7 @@ export function App({ initial }: { initial: string }) {
       else if (e.key === "Enter") (e.preventDefault(), reselect(e.shiftKey ? selectParents : selectChildren));
       else if (e.shiftKey && e.code === "Digit1") zoomToFit();
       else if (e.shiftKey && e.code === "Digit2") zoomToSelection();
+      else if (e.shiftKey && e.code === "Digit3") zoomToDesign();
       else if (!mod && e.key === "]") reorder(true);
       else if (!mod && e.key === "[") reorder(false);
       else if (mod && (e.key === "=" || e.key === "+")) (e.preventDefault(), zoomStep(1));
@@ -115,6 +117,7 @@ export function App({ initial }: { initial: string }) {
       else if (command === "zoom-in" || command === "zoom-out") zoomStep(command === "zoom-in" ? 1 : -1);
       else if (command === "zoom-50" || command === "zoom-100" || command === "zoom-200") setZoom(Number(command.slice(5)) / 100);
       else if (command === "zoom-selection") zoomToSelection();
+      else if (command === "zoom-design") zoomToDesign();
       else if (command === "duplicate" && !typing) duplicateSelection();
       else if (sharedCommand(command)) return;
       else if (command === "export-pdf") void exportSelectionPdf();
@@ -181,13 +184,6 @@ export function App({ initial }: { initial: string }) {
       <Toaster position="top-center" offset={64} theme={theme} />
     </TipProvider>
   );
-}
-
-/** Fits the view to the selection (Shift+2). */
-function zoomToSelection() {
-  const s = currentScene();
-  const box = s && unionBox(s.boxes, store.get().selection);
-  if (box) zoomToFit(true, box, 32);
 }
 
 /** Replaces the selection by a rule of canvas/pick.ts. */

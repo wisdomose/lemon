@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Dialog as D, Switch as S } from "radix-ui";
-import { Bot, Check, Copy, Image as ImageIcon, MessageSquare, Minus, Moon, Plus, Settings as Cog, Sun, Tag, Terminal, X, type LucideIcon } from "lucide-react";
+import { Bot, Check, Copy, Image as ImageIcon, MessageSquare, Minus, Monitor, Moon, Plus, Settings as Cog, Sun, Tag, Terminal, X, type LucideIcon } from "lucide-react";
 import { PRODUCT } from "../../product.js";
 import { MODELS } from "../../agent/models.js";
 import type { ProviderStatus } from "../../agent/codex.js";
@@ -177,7 +177,7 @@ function General() {
       <H2>Interface</H2>
       <Row label="Appearance">
         <div className="flex h-7 gap-px rounded-[6px] bg-island2 p-[2px] text-[12px]">
-          {(["light", "dark"] as const).map((t) => (
+          {(["system", "light", "dark"] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -187,7 +187,7 @@ function General() {
                 s.theme === t ? "bg-island3 font-semibold text-foreground" : "text-ink2 hover:text-foreground",
               )}
             >
-              {t === "light" ? <Sun size={12} strokeWidth={1.5} /> : <Moon size={12} strokeWidth={1.5} />} {t}
+              {t === "system" ? <Monitor size={12} strokeWidth={1.5} /> : t === "light" ? <Sun size={12} strokeWidth={1.5} /> : <Moon size={12} strokeWidth={1.5} />} {t}
             </button>
           ))}
         </div>

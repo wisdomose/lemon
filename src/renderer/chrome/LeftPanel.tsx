@@ -5,6 +5,7 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   Braces,
+  Check,
   ChevronDown,
   ChevronRight,
   Circle,
@@ -33,9 +34,9 @@ import { store, useEditor, type Tab } from "../store.js";
 import { schedule } from "../canvas/canvas.js";
 import { Island, Tip, cx } from "../ui/kit.js";
 import { COMPONENT_DRAG, COPY_COLOUR, mainComponents, makeComponents, reveal } from "../components.js";
-import { ContextContent, ContextItem, ContextRoot, ContextSeparator, ContextTrigger, MenuContent, MenuItem, MenuSeparator } from "../ui/menu.js";
+import { ContextContent, ContextItem, ContextRoot, ContextSeparator, ContextTrigger, MENU_PANEL, MenuContent, MenuItem, MenuSeparator } from "../ui/menu.js";
 import { deletePage, duplicatePage, movePage, newPage, renamePage, showPage } from "../pages.js";
-import { DropdownMenu } from "radix-ui";
+import { DropdownMenu, Popover } from "radix-ui";
 import { exportSlidesPdf } from "../pdf.js";
 import { sharePrototype } from "../share.js";
 import { CanvasMenu } from "./CanvasMenu.js";
@@ -121,96 +122,155 @@ function VariablesFoot() {
 }
 
 // ---- Pages ----------------------------------------------------------------------------------------
-// The document's pages above its layers (as in Pen): the one the canvas shows is highlighted; click
-// to show another, double-click to rename, drag to reorder, right-click to duplicate or delete.
+// The document's pages above its layers (as in Pen): under the PAGES heading, one row names the page
+// the canvas shows, so a file with many pages doesn't crowd out the layers. Clicking it opens the list
+// to the right of the panel, which works as the old one did: click to show a page, double-click to rename, drag to reorder, right-click to
+// duplicate or delete. Double-click or right-click the trigger to do the same to the shown page.
+
+function PageActions({ id, onRename }: { id: string; onRename: () => void }) {
+  return (
+    <ContextContent>
+      <ContextItem label="Rename" onSelect={onRename} />
+      <ContextItem label="Duplicate" onSelect={() => duplicatePage(id)} />
+      <ContextSeparator />
+      <ContextItem label="Delete" danger onSelect={() => deletePage(id)} />
+    </ContextContent>
+  );
+}
 
 function PagesSection() {
   useEditor((s) => s.docVersion);
+  const [open, setOpen] = useState(false);
   const [naming, setNaming] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<{ id: string; after: boolean } | null>(null);
+  const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(closing.current), []);
   const ids = docStore.pageIds(doc);
   const current = docStore.currentPage(doc);
+  const nameOf = (id: string) => docStore.propsOf(doc, id).name || `Page ${ids.indexOf(id) + 1}`;
+  const rename = (id: string) => (n: string | null) => {
+    if (n !== null) renamePage(id, n);
+    setNaming(null);
+  };
   const drop = (onto: string, after: boolean) => {
     if (!dragging || dragging === onto) return;
     const others = ids.filter((p) => p !== dragging);
     movePage(dragging, others.indexOf(onto) + (after ? 1 : 0));
   };
   return (
-    <div className="mb-1 shrink-0 border-b border-hairline2 px-1.5 pb-2" data-pages>
-      <div className="flex h-7 items-center justify-between pr-0.5 pl-2.5 font-mono text-[10px] tracking-[0.12em] text-ink3 uppercase">
-        <span>Pages</span>
-        <button
-          type="button"
-          aria-label="Add page"
-          onClick={newPage}
-          className="flex h-6 w-6 items-center justify-center rounded-[5px] text-ink2 hover:bg-hover hover:text-foreground"
-        >
-          <Plus size={14} strokeWidth={1.5} />
-        </button>
-      </div>
-      <div className="max-h-[168px] overflow-y-auto">
-        {ids.map((id, i) => {
-          const name = docStore.propsOf(doc, id).name || `Page ${i + 1}`;
-          const shown = id === current;
-          return (
-            <ContextRoot key={id}>
-              <ContextTrigger asChild>
-                <div
-                  data-page={id}
-                  draggable={naming !== id}
-                  onDragStart={(e) => {
-                    e.dataTransfer.effectAllowed = "move";
-                    e.dataTransfer.setDragImage(NO_DRAG_IMAGE, 0, 0);
-                    setDragging(id);
-                  }}
-                  onDragOver={(e) => {
-                    if (!dragging) return;
-                    e.preventDefault();
-                    const r = e.currentTarget.getBoundingClientRect();
-                    const after = e.clientY > r.top + r.height / 2;
-                    if (over?.id !== id || over.after !== after) setOver({ id, after });
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (over) drop(over.id, over.after);
-                    setDragging(null);
-                    setOver(null);
-                  }}
-                  onDragEnd={() => (setDragging(null), setOver(null))}
-                  onClick={() => showPage(id)}
-                  onDoubleClick={() => setNaming(id)}
+    <Popover.Root open={open} onOpenChange={(o) => (setOpen(o), setNaming(null))}>
+      <div className="mb-1 shrink-0 border-b border-hairline2 px-1.5 pb-1.5" data-pages>
+        <div className="flex h-7 items-center justify-between pr-0.5 pl-2.5 font-mono text-[10px] tracking-[0.12em] text-ink3 uppercase">
+          <span>Pages</span>
+          <button
+            type="button"
+            aria-label="Add page"
+            onClick={newPage}
+            className="flex h-6 w-6 items-center justify-center rounded-[5px] text-ink2 hover:bg-hover hover:text-foreground"
+          >
+            <Plus size={14} strokeWidth={1.5} />
+          </button>
+        </div>
+        {naming === current && !open ? (
+          <div className="flex h-[26px] items-center pr-[10px] pl-[7px]">
+            <File size={14} strokeWidth={1.5} className="mr-[10px] shrink-0 text-ink3" />
+            <NameField initial={nameOf(current)} onDone={rename(current)} />
+          </div>
+        ) : (
+          <ContextRoot>
+            <ContextTrigger asChild>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label="Pages"
+                  data-page-picker
+                  onDoubleClick={() => (setOpen(false), setNaming(current))}
                   className={cx(
-                    "relative flex h-[26px] cursor-default items-center rounded-[5px] pr-[10px] pl-[7px] text-[12px]",
-                    shown ? "bg-select-soft font-medium text-foreground" : "text-ink2 hover:bg-hover hover:text-foreground",
+                    "flex h-[26px] w-full min-w-0 cursor-default items-center rounded-[5px] pr-2 pl-[7px] text-[12px] font-medium text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-select",
+                    open ? "bg-hover" : "bg-select-soft",
                   )}
                 >
                   <File size={14} strokeWidth={1.5} className="mr-[10px] shrink-0 text-ink3" />
-                  {naming === id ? (
-                    <NameField
-                      initial={name}
-                      onDone={(n) => {
-                        if (n !== null) renamePage(id, n);
-                        setNaming(null);
-                      }}
-                    />
-                  ) : (
-                    <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">{name}</span>
-                  )}
-                  {over?.id === id && <span className={cx("pointer-events-none absolute right-0 left-0 h-px", over.after ? "bottom-0" : "top-0")} style={{ background: DROP }} />}
-                </div>
-              </ContextTrigger>
-              <ContextContent>
-                <ContextItem label="Rename" onSelect={() => setNaming(id)} />
-                <ContextItem label="Duplicate" onSelect={() => duplicatePage(id)} />
-                <ContextSeparator />
-                <ContextItem label="Delete" danger onSelect={() => deletePage(id)} />
-              </ContextContent>
-            </ContextRoot>
-          );
-        })}
+                  <span className="min-w-0 flex-1 overflow-hidden text-left text-ellipsis whitespace-nowrap">{nameOf(current)}</span>
+                  {ids.length > 1 && <span className="ml-2 shrink-0 font-mono text-[10.5px] text-ink3">{ids.length}</span>}
+                  <ChevronRight size={13} strokeWidth={1.5} className="ml-1 shrink-0 text-ink3" />
+                </button>
+              </Popover.Trigger>
+            </ContextTrigger>
+            <PageActions id={current} onRename={() => setNaming(current)} />
+          </ContextRoot>
+        )}
       </div>
-    </div>
+      <Popover.Portal>
+        <Popover.Content
+          // To the right of the panel, level with the picker (clearing the panel's padding and edge).
+          side="right"
+          align="start"
+          sideOffset={14}
+          alignOffset={-5}
+          collisionPadding={10}
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          className={cx(MENU_PANEL, "max-h-[min(420px,var(--radix-popover-content-available-height))] w-[220px] min-w-0 overflow-y-auto outline-none")}
+          data-pages-list
+        >
+          {ids.map((id) => {
+            const shown = id === current;
+            return (
+              <ContextRoot key={id}>
+                <ContextTrigger asChild>
+                  <div
+                    data-page={id}
+                    draggable={naming !== id}
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setDragImage(NO_DRAG_IMAGE, 0, 0);
+                      setDragging(id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!dragging) return;
+                      e.preventDefault();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      const after = e.clientY > r.top + r.height / 2;
+                      if (over?.id !== id || over.after !== after) setOver({ id, after });
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (over) drop(over.id, over.after);
+                      setDragging(null);
+                      setOver(null);
+                    }}
+                    onDragEnd={() => (setDragging(null), setOver(null))}
+                    onClick={(e) => {
+                      if (e.detail > 1 || naming === id) return;
+                      showPage(id);
+                      // Close once it's clear this wasn't the first click of a double-click (rename).
+                      clearTimeout(closing.current);
+                      closing.current = setTimeout(() => setOpen(false), 250);
+                    }}
+                    onDoubleClick={() => (clearTimeout(closing.current), setNaming(id))}
+                    className={cx(
+                      "relative flex h-[26px] shrink-0 cursor-default items-center rounded-[5px] pr-[10px] pl-[7px] text-[12px]",
+                      shown ? "bg-select-soft font-medium text-foreground" : "text-ink2 hover:bg-hover hover:text-foreground",
+                    )}
+                  >
+                    <File size={14} strokeWidth={1.5} className="mr-[10px] shrink-0 text-ink3" />
+                    {naming === id ? (
+                      <NameField initial={nameOf(id)} onDone={rename(id)} />
+                    ) : (
+                      <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{nameOf(id)}</span>
+                    )}
+                    {shown && naming !== id && <Check size={13} strokeWidth={1.5} className="ml-2 shrink-0 text-ink2" />}
+                    {over?.id === id && <span className={cx("pointer-events-none absolute right-0 left-0 h-px", over.after ? "bottom-0" : "top-0")} style={{ background: DROP }} />}
+                  </div>
+                </ContextTrigger>
+                <PageActions id={id} onRename={() => setNaming(id)} />
+              </ContextRoot>
+            );
+          })}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

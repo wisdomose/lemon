@@ -4,7 +4,7 @@ import type { WindowCommand } from "../../main/menu.js";
 import { bridge } from "../bridge.js";
 
 /** The menu bar's commands, and the few the Lemon ⌄ menu adds (they have keys but no native item). */
-export type PageCommand = WindowCommand | "duplicate" | "shortcuts" | "zoom-in" | "zoom-out" | "zoom-fit" | "zoom-selection" | "zoom-50" | "zoom-100" | "zoom-200";
+export type PageCommand = WindowCommand | "duplicate" | "shortcuts" | "zoom-in" | "zoom-out" | "zoom-fit" | "zoom-selection" | "zoom-design" | "zoom-50" | "zoom-100" | "zoom-200";
 
 let handler: ((command: PageCommand) => void) | undefined;
 

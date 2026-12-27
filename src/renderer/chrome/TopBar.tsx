@@ -1,13 +1,13 @@
 // The top bar: three islands over the canvas, and no title bar or menu strip. The empty strip between
 // them drags the window.
-//   Left, the file island: the mark (→ Home), Lemon ⌄ (the whole app menu), then on a file the folder,
-//   the file's name (→ the open tabs) and whether it is saved; on Home, the tabs and "+".
+//   Left, the file island: the mark (→ Home), Lemon ⌄ (the whole app menu), then on a file its name
+//   (→ the open tabs), with a dot while it has unsaved changes; on Home, the tabs and "+".
 //   Centre (a file): Design / Prototype / Code.
 //   Right: who is here, the zoom, present, Share and Export on a file; the account and Settings on
 //   Home; then the window buttons (macOS keeps its traffic lights, in the file island).
 import { useEffect, useState, type ReactNode } from "react";
 import { DropdownMenu as M } from "radix-ui";
-import { ChevronDown, ChevronUp, CodeXml, Copy, Globe, House, Minus, PenTool, Play, Plus, Settings, Sparkles, Square, X } from "lucide-react";
+import { ChevronDown, ChevronUp, ChevronsUpDown, CodeXml, Copy, Globe, Minus, PenTool, Play, Plus, Settings, Sparkles, Square, X } from "lucide-react";
 import { PRODUCT } from "../../product.js";
 import logoUrl from "../../../assets/icon.png?url";
 import type { TabInfo, Tabs } from "../../main/shell.js";
@@ -83,54 +83,87 @@ function FileIsland({ bridge, tabs, home, shown }: { bridge: Bridge; tabs: Tabs;
   );
 }
 
-/** The file shown: its folder, its name (which lists the open tabs to switch to) and its saved state. */
+/** The unsaved-changes dot, before a file's name. */
+const EditedDot = ({ edited }: { edited: boolean }) => <span aria-hidden className={cx("h-[6px] w-[6px] shrink-0 rounded-full", edited && "bg-ink2")} />;
+
+/** A file's folder for the switcher: "~/Desktop/design", or "Draft, not saved yet". */
+function whereLabel(path: string | null): string {
+  if (!path) return "Draft, not saved yet";
+  const dir = path.replace(/[\\/][^\\/]*$/, "");
+  return dir.replace(/^(\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/]|$)/, "~");
+}
+
+/** The file shown: its name (a button for the open tabs, ⇅), with the unsaved dot before it. */
 function FileName({ bridge, tab, tabs }: { bridge: Bridge; tab: TabInfo; tabs: Tabs }) {
-  const folder = tab.path?.split(/[\\/]/).slice(-2, -1)[0];
-  const state = !tab.path ? "draft" : tab.edited ? "edited" : "saved";
+  const [open, setOpen] = useState(false);
   return (
-    <div className="flex min-w-0 items-center gap-2 text-[13px]">
-      {folder && (
-        <>
-          <span className="max-w-[140px] truncate text-ink2">{folder}</span>
-          <span className="text-ink3">/</span>
-        </>
-      )}
-      <M.Root>
+    <div className="flex min-w-0 items-center text-[13px]">
+      <M.Root open={open} onOpenChange={setOpen}>
         <M.Trigger asChild>
-          <button type="button" title={tab.path ?? tab.name} className="max-w-[220px] truncate rounded-[5px] px-1 -mx-1 font-semibold text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-select data-[state=open]:bg-island3">
-            {tab.name}
+          <button
+            type="button"
+            aria-label={`${tab.name}, switch file`}
+            title={tab.path ?? tab.name}
+            className="-mx-1 flex h-[26px] min-w-0 items-center gap-[5px] rounded-[6px] pr-1 pl-[7px] font-semibold text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-select data-[state=open]:bg-island3"
+          >
+            {tab.edited && <EditedDot edited />}
+            <span className="max-w-[220px] truncate">{tab.name}</span>
+            <ChevronsUpDown size={14} strokeWidth={1.75} className={cx("shrink-0", open ? "text-foreground" : "text-ink3")} />
           </button>
         </M.Trigger>
         <M.Portal>
-          <M.Content align="start" sideOffset={10} className={MENU_PANEL} style={{ minWidth: 220 }}>
-            <MenuItem icon={<House size={14} strokeWidth={1.5} />} label="Home" keys={keys("Mod+N")} onSelect={() => void bridge.tabs.show("home")} />
-            <MenuSeparator />
+          <M.Content align="start" sideOffset={10} className={MENU_PANEL} style={{ minWidth: 240, maxWidth: 360 }}>
             {tabs.tabs.map((t) => (
-              <MenuItem key={t.id} label={t.name} current={t.id === tab.id} plain hint={t.edited ? <span className="h-[5px] w-[5px] rounded-full bg-ink3" /> : undefined} onSelect={() => void bridge.tabs.show(t.id)} />
+              <OpenFile key={t.id} tab={t} current={t.id === tab.id} bridge={bridge} />
             ))}
-            <MenuSeparator />
-            <MenuItem icon={<Plus size={14} strokeWidth={1.5} />} label="New file" keys={keys("Mod+Shift+N")} onSelect={() => void bridge.tabs.newFile()} />
           </M.Content>
         </M.Portal>
       </M.Root>
-      <span className="font-mono text-[10.5px] text-ink3">{state}</span>
     </div>
   );
 }
 
-/** Home's tabs: Home, each open file (a dot while it has unsaved changes), and "+". */
+/**
+ * An open file in the switcher: the unsaved dot, its name over its folder, and × to close it
+ * (Delete or Backspace closes the highlighted one). The menu stays open after a close, to close more.
+ */
+function OpenFile({ tab, current, bridge }: { tab: TabInfo; current: boolean; bridge: Bridge }) {
+  const close = () => void bridge.tabs.close(tab.id);
+  return (
+    <M.Item
+      title={tab.path ?? tab.name}
+      onSelect={() => void bridge.tabs.show(tab.id)}
+      onKeyDown={(e) => (e.key === "Delete" || e.key === "Backspace") && (e.preventDefault(), close())}
+      className={cx(
+        "group relative flex min-h-[34px] cursor-default select-none items-center gap-2 rounded-[5px] py-[5px] pr-2 pl-2 outline-none data-[highlighted]:bg-hover",
+        current && "!bg-island3",
+      )}
+    >
+      <EditedDot edited={tab.edited} />
+      <span className="flex min-w-0 flex-1 flex-col leading-[1.3]">
+        <span className={cx("truncate", current && "font-semibold")}>{tab.name}</span>
+        <span className="truncate text-[11px] text-ink3">{whereLabel(tab.path)}</span>
+      </span>
+      <button
+        type="button"
+        aria-label={`Close ${tab.name}`}
+        title="Close"
+        tabIndex={-1}
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
+        onClick={(e) => (e.stopPropagation(), e.preventDefault(), close())}
+        className="ml-2 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[5px] text-ink2 hover:bg-foreground/[0.12] hover:text-foreground"
+      >
+        <X size={14} strokeWidth={1.75} />
+      </button>
+    </M.Item>
+  );
+}
+
+/** Home's tabs: each open file (a dot while it has unsaved changes), and "+". */
 function TabStrip({ bridge, tabs }: { bridge: Bridge; tabs: Tabs }) {
   return (
     <div role="tablist" className="ml-1 flex items-center gap-0.5">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tabs.active === "home"}
-        onClick={() => void bridge.tabs.show("home")}
-        className={cx("flex h-7 items-center gap-1.5 rounded-[6px] px-2.5 text-[12.5px]", tabs.active === "home" ? "bg-island3 text-foreground" : "text-ink2 hover:bg-hover hover:text-foreground")}
-      >
-        <House size={13} strokeWidth={1.75} /> Home
-      </button>
       {tabs.tabs.map((t) => (
         <FileTab key={t.id} tab={t} shown={t.id === tabs.active} bridge={bridge} />
       ))}
@@ -266,6 +299,7 @@ function ZoomMenu() {
         <MenuSeparator />
         <MenuItem label="Zoom to fit" keys={keys("Shift+1")} onSelect={() => pageCommand("zoom-fit")} />
         <MenuItem label="Zoom to selection" keys={keys("Shift+2")} onSelect={() => pageCommand("zoom-selection")} />
+        <MenuItem label="Zoom to design" keys={keys("Shift+3")} onSelect={() => pageCommand("zoom-design")} />
         <MenuSeparator />
         <MenuItem label="50%" onSelect={() => pageCommand("zoom-50")} />
         <MenuItem label="100%" keys={keys("Mod+0")} onSelect={() => pageCommand("zoom-100")} />
@@ -282,8 +316,7 @@ function Account({ bridge, initial }: { bridge: Bridge; initial: string }) {
   return (
     <>
       <span className="flex h-6 w-6 items-center justify-center rounded-[6px] bg-island3 text-[9.5px] font-bold text-foreground">{initial}</span>
-      <span className="max-w-[160px] truncate text-[12.5px] text-foreground">{who}</span>
-      <span className="w-16" />
+      <span className="whitespace-nowrap text-[12.5px] text-foreground">{who}</span>
       <Tip label="Settings" keys={keys("Mod+,")}>
         <IconButton icon={Settings} aria-label="Settings" onClick={() => store.set({ settingsOpen: true })} />
       </Tip>

@@ -18,10 +18,9 @@ const KEEP_EVENTS: usize = 400;
 const KEEP_PICTURES: usize = 160;
 
 /// The app's interface fonts, so the page looks like it.
-const FONTS: [(&str, &[u8]); 3] = [
-    ("selawk.ttf", include_bytes!("../../src/renderer/ui-fonts/selawk.ttf")),
-    ("selawksl.ttf", include_bytes!("../../src/renderer/ui-fonts/selawksl.ttf")),
-    ("selawksb.ttf", include_bytes!("../../src/renderer/ui-fonts/selawksb.ttf")),
+const FONTS: [(&str, &[u8]); 2] = [
+    ("Geist-Variable.woff2", include_bytes!("../../src/renderer/ui-fonts/Geist-Variable.woff2")),
+    ("GeistMono-Variable.woff2", include_bytes!("../../src/renderer/ui-fonts/GeistMono-Variable.woff2")),
 ];
 
 struct State {
@@ -189,7 +188,7 @@ fn answer(state: &State, req: Request) {
     let response = match path.as_str() {
         "/" => Response::from_data(PAGE.as_bytes().to_vec()).with_header(header("Content-Type", "text/html; charset=utf-8")),
         p if p.starts_with("/fonts/") => match FONTS.iter().find(|(name, _)| p == format!("/fonts/{name}")) {
-            Some((_, bytes)) => Response::from_data(bytes.to_vec()).with_header(header("Content-Type", "font/ttf")).with_header(header("Cache-Control", "max-age=86400")),
+            Some((_, bytes)) => Response::from_data(bytes.to_vec()).with_header(header("Content-Type", "font/woff2")).with_header(header("Cache-Control", "max-age=86400")),
             None => Response::from_string("not found").with_status_code(404),
         },
         "/api/files" => {

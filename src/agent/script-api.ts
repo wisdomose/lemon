@@ -575,7 +575,13 @@ export class ScriptSession {
       case "font": {
         const family = String(args[0] ?? "");
         const styles = this.engine.fonts.styles(family);
-        return styles ? { family, available: true, styles } : { family, available: false };
+        if (!styles) return { family, available: false };
+        // Styles whose file couldn't be loaded: their text is drawn in the fallback font until a retry loads it.
+        const failed = this.engine.fonts
+          .failedFaces()
+          .filter((f) => f.face.family === family)
+          .map((f) => `${f.face.weight}${f.face.italic ? "i" : ""}`);
+        return { family, available: true, styles, ...(failed.length ? { failedToLoad: failed } : {}) };
       }
       case "print": {
         const line = String(args[0] ?? "");

@@ -85,7 +85,7 @@ FindEmptySpace({ width, height, direction?, padding?, nodeId? }): { x, y }
 Print(...values)                      // a line in the result
 TakeScreenshot(ids)                   // attach pictures to the result (up to 4 per call)
 Check(id?)                            // the automatic check, now
-Font(family)                          // whether a Google Fonts family exists, and its styles
+Font(family)                          // whether a Google Fonts family exists, its styles, and failedToLoad: styles drawn in Inter for now
 Generate("ai", nodeId, prompt): void  // make a picture as the node's image fill (see Pictures)
 \`\`\`
 
